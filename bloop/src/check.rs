@@ -129,7 +129,8 @@ impl Checker {
             _ => return Err("rewrite: a path starts with A or B".into()),
         };
         let side = if left { lhs } else { rhs };
-        let part = self.store.at(side, path).ok_or("rewrite: the path doesn't exist")?;
+        let (part, context) =
+            self.store.focus(side, path).ok_or("rewrite: the path doesn't exist")?;
         let new = match eqn {
             None => normalize(&mut self.store, &self.defs, &mut self.memo, part),
             Some(eqn) => {
@@ -141,7 +142,7 @@ impl Checker {
                 self.store.subst(to, &s)
             }
         };
-        let side = self.store.replace_at(side, path, new).expect("the path exists");
+        let side = context.fill(&mut self.store, new);
         Ok(if left { (side, rhs) } else { (lhs, side) })
     }
 

@@ -67,12 +67,13 @@ fn paths() {
         (f0(), vec![], f0(), var(9)),
     ] {
         let (t, part, new, replaced) = (s.add(&t), s.add(&part), s.var(9), s.add(&replaced));
-        assert_eq!(s.at(t, &path), Some(part), "{path:?}");
-        assert_eq!(s.replace_at(t, &path, new), Some(replaced), "{path:?}");
+        let (found, context) = s.focus(t, &path).unwrap();
+        assert_eq!(found, part, "{path:?}");
+        assert_eq!(context.fill(&mut s, new), replaced, "{path:?}");
     }
-    let (literal, new) = (s.add(&bits("0110", e())), s.var(9));
-    assert_eq!(s.at(literal, &[A]), None);
-    assert_eq!(s.replace_at(literal, &[S, B], new), None);
+    let literal = s.add(&bits("0110", e()));
+    assert!(s.focus(literal, &[A]).is_none());
+    assert!(s.focus(literal, &[S, B]).is_none());
 }
 
 /// Checks that substituting `bindings` in `t` gives `expected`.
@@ -145,8 +146,9 @@ fn long_runs_of_bits_need_no_stack() {
     let path = vec![Step::S; n];
     assert_eq!(s.subst(open, &Subst::from_iter([(0, e)])), closed);
     assert_eq!(s.pattern_match(open, closed), Some(Subst::from_iter([(0, e)])));
-    assert_eq!(s.at(open, &path), Some(v0));
-    assert_eq!(s.replace_at(open, &path, e), Some(closed));
+    let (part, context) = s.focus(open, &path).unwrap();
+    assert_eq!(part, v0);
+    assert_eq!(context.fill(&mut s, e), closed);
     assert_eq!(normalize(&mut s, &[], &mut Memo::default(), open), open);
 }
 

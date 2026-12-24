@@ -42,6 +42,25 @@ pub enum Node {
     Call(u32, Id, Id),
 }
 
+/// A term with one hole. Save only what is needed to fill it, outermost first.
+pub struct Context(Vec<Parent>);
+
+enum Parent {
+    Bit(bool),
+    First(u32, Id),  // fN _ b
+    Second(u32, Id), // fN a _
+}
+
+impl Context {
+    pub fn fill(self, store: &mut Store, part: Id) -> Id {
+        self.0.into_iter().rev().fold(part, |t, parent| match parent {
+            Parent::Bit(b) => store.bit(b, t),
+            Parent::First(f, b) => store.call(f, t, b),
+            Parent::Second(f, a) => store.call(f, a, t),
+        })
+    }
+}
+
 /// What the table holds: a term with no leading bits, or a block.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Shape {
@@ -245,32 +264,20 @@ impl Store {
         (bits, t)
     }
 
-    /// The part of `t` that `path` picks, if it exists.
-    pub fn at(&self, t: Id, path: &[Step]) -> Option<Id> {
-        path.iter().try_fold(t, |t, step| match (step, self.node(t)) {
-            (Step::S, Node::Bit(_, part))
-            | (Step::A, Node::Call(_, part, _))
-            | (Step::B, Node::Call(_, _, part)) => Some(part),
-            _ => None,
-        })
-    }
-
-    /// `t` with the part at `path` replaced by `new`, if that part exists.
-    pub fn replace_at(&mut self, t: Id, path: &[Step], new: Id) -> Option<Id> {
-        // Walk down to the part, then rebuild each node on the way back up.
-        let mut above = Vec::with_capacity(path.len());
-        let mut part = t;
+    /// Follow the path once, keeping the parents needed to rebuild the term.
+    pub fn focus(&self, mut t: Id, path: &[Step]) -> Option<(Id, Context)> {
+        let mut parents = Vec::with_capacity(path.len());
         for step in path {
-            above.push(self.node(part));
-            part = self.at(part, &[*step])?;
+            let (part, parent) = match (step, self.node(t)) {
+                (Step::S, Node::Bit(b, rest)) => (rest, Parent::Bit(b)),
+                (Step::A, Node::Call(f, a, b)) => (a, Parent::First(f, b)),
+                (Step::B, Node::Call(f, a, b)) => (b, Parent::Second(f, a)),
+                _ => return None,
+            };
+            parents.push(parent);
+            t = part;
         }
-        let nodes = above.into_iter().zip(path).rev();
-        Some(nodes.fold(new, |new, (node, step)| match (node, step) {
-            (Node::Bit(b, _), _) => self.bit(b, new),
-            (Node::Call(f, _, b), Step::A) => self.call(f, new, b),
-            (Node::Call(f, a, _), _) => self.call(f, a, new),
-            _ => unreachable!("the path exists"),
-        }))
+        Some((t, Context(parents)))
     }
 
     /// Applies `s` to `t`, replacing all bound variables simultaneously.
