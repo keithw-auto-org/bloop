@@ -45,17 +45,20 @@ pub fn check(text: &str) -> Result<()> {
 
 /// Checks that the Bloop printer prints the bits of `program`, which need
 /// not be a well-formed program, as exactly `text`.
-///
-/// The check is a Bloop program: the printer, then a normalizing rewrite of
-/// `f60 program e` and a `qed` confirming the text.
 pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
+    bloop::check_bits(&certificate(program, text)?)
+}
+
+/// The Bloop program that `check_printed` checks: the printer, then a
+/// normalizing rewrite of `f60 program e` and a `qed` confirming the text.
+pub fn certificate(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
     let program = Term::literal(program.to_vec());
     let printed = Term::literal(text_bits(text).collect());
     let print = |x: &Term| Term::call(PRINT, x.clone(), Term::e());
     let mut certificate = parse(PRINTER)?;
     certificate.push(Command::Rewrite(Fact::Term(print(&program)), vec![Step::B], None));
     certificate.push(Command::Qed(Eqn::Thm(0), print(&program), printed));
-    bloop::check_bits(&bloop::encode(&certificate))
+    Ok(bloop::encode(&certificate))
 }
 
 /// Text as bits: each byte, least significant bit first.
