@@ -3,7 +3,6 @@
 #![allow(dead_code)]
 
 use bloop::{Case, Command, Eqn, Fact, Step, Term};
-use std::rc::Rc;
 
 /// A small deterministic random generator (xorshift), so the tests need no dependencies.
 pub struct Rng(pub u64);
@@ -29,13 +28,16 @@ impl Rng {
         }
     }
 
-    pub fn term(&mut self, depth: u32) -> Rc<Term> {
-        Rc::new(match self.below(if depth == 0 { 3 } else { 5 }) {
-            0 => Term::E,
-            1 => Term::Var(self.index()),
-            2 | 3 => Term::Bit(self.below(2) == 1, self.term(depth.saturating_sub(1))),
-            _ => Term::Call(self.index(), self.term(depth - 1), self.term(depth - 1)),
-        })
+    pub fn term(&mut self, depth: u32) -> Term {
+        match self.below(if depth == 0 { 3 } else { 5 }) {
+            0 => Term::e(),
+            1 => Term::var(self.index()),
+            2 | 3 => {
+                let b = self.below(2) == 1;
+                self.term(depth.saturating_sub(1)).push_front(b)
+            }
+            _ => Term::call(self.index(), self.term(depth - 1), self.term(depth - 1)),
+        }
     }
 
     pub fn eqn(&mut self) -> Eqn {

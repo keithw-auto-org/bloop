@@ -93,6 +93,38 @@ fn conditional_pattern() {
     }
 }
 
+#[test]
+fn normalization_with_variables() {
+    // f1 is and, f2 tail, f5 append, and f7 successor.
+    let cases = [
+        // A second argument that the chosen body discards.
+        ("f1 e f5 v0 v1", "e"),
+        // A second argument that is needed, and is itself stuck.
+        ("f1 1 f5 v0 v1", "f5 v0 v1"),
+        // A stuck call, whose second argument is still normalized.
+        ("f5 v0 f7 0110 e", "f5 v0 1110"),
+        // A call stuck on a stuck call.
+        ("f2 f5 v0 v1 e", "f2 f5 v0 v1 e"),
+        // Leading bits combine with bits from a result.
+        ("f5 01 0.v0", "010.v0"),
+        // A variable bound to a variable, passed along unchanged.
+        ("f5 0110 v1", "0110.v1"),
+    ];
+    for (term, normal) in cases {
+        accepts(&format!("{BASIC_DEFINITIONS}rewrite {term} B\nqed t0 {term} {normal}\n"));
+    }
+}
+
+#[test]
+fn deep_recursion() {
+    // Appending a long string recurses once per bit. The program is checked
+    // directly, without certifying its text, since printing it would be slow.
+    let bits: String = (0..100_000).map(|i| if i % 3 == 0 { '1' } else { '0' }).collect();
+    let src = format!("{BASIC_DEFINITIONS}rewrite f5 {bits} e B\nqed t0 f5 {bits} e {bits}\n");
+    let program = bloop::encode(&bloop_ascii::parse(&src).unwrap());
+    bloop::check_bits(&program).unwrap();
+}
+
 // Rejections.
 
 #[test]

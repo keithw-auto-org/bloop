@@ -1,6 +1,6 @@
 //! Encoding commands in the binary format: the inverse of `decode`.
 
-use crate::{Case, Command, Eqn, Fact, Step, Term};
+use crate::{Case, Command, Eqn, Fact, Step, Tail, Term};
 
 /// Encodes a program's commands as its bits.
 pub fn encode(commands: &[Command]) -> Vec<bool> {
@@ -78,17 +78,16 @@ impl Writer {
     }
 
     fn term(&mut self, t: &Term) {
-        match t {
-            Term::E => self.bits("00"),
-            Term::Bit(b, rest) => {
-                self.bits(if *b { "011" } else { "010" });
-                self.term(rest);
-            }
-            Term::Var(x) => {
+        for b in t.bits.iter() {
+            self.bits(if b { "011" } else { "010" });
+        }
+        match &t.tail {
+            Tail::E => self.bits("00"),
+            Tail::Var(x) => {
                 self.bits("10");
                 self.index(*x);
             }
-            Term::Call(f, a, b) => {
+            Tail::Call(f, a, b) => {
                 self.bits("11");
                 self.index(*f);
                 self.term(a);

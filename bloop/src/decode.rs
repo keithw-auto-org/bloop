@@ -1,8 +1,6 @@
 //! Decoding the binary format: a prefix code read in one left-to-right pass.
 
-use crate::term::{bit, call, e, var};
 use crate::{Case, Command, Eqn, Fact, Result, Step, Term};
-use std::rc::Rc;
 
 /// Strips the storage padding (a `1`, then zeros to the byte boundary) and
 /// returns the program's bits.
@@ -85,13 +83,21 @@ impl Reader<'_> {
         })
     }
 
-    fn term(&mut self) -> Result<Rc<Term>> {
-        Ok(match self.tag()? {
-            (false, false) => e(),
-            (false, true) => bit(self.bit()?, self.term()?),
-            (true, false) => var(self.index()?),
-            (true, true) => call(self.index()?, self.term()?, self.term()?),
-        })
+    /// A term: leading bits (`01 b` each), then `e`, a variable, or a call.
+    fn term(&mut self) -> Result<Term> {
+        let mut bits = Vec::new();
+        loop {
+            let tail = match self.tag()? {
+                (false, true) => {
+                    bits.push(self.bit()?);
+                    continue;
+                }
+                (false, false) => Term::e(),
+                (true, false) => Term::var(self.index()?),
+                (true, true) => Term::call(self.index()?, self.term()?, self.term()?),
+            };
+            return Ok(tail.after(&bits.into_iter().collect()));
+        }
     }
 
     fn fact(&mut self) -> Result<Fact> {

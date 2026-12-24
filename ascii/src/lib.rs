@@ -15,8 +15,7 @@
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
 //! other whitespace, no leading zeros, and `e` only on its own.
 
-use bloop::{Case, Command, Eqn, Fact, Result, Step, Term};
-use std::rc::Rc;
+use bloop::{Bits, Case, Command, Eqn, Fact, Result, Step, Tail, Term};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII:
 /// `lib/decimal.bloop`, then `printer.bloop`, which the build script
@@ -34,70 +33,34 @@ pub const PRINT: u32 = 60;
 /// printer prints that program as exactly `text`.
 pub fn certify(text: &str) -> Result<Vec<Command>> {
     let commands = parse(text)?;
-    check_printed(bloop::encode(&commands), text.as_bytes().to_vec())?;
+    check_printed(&bloop::encode(&commands), text.as_bytes())?;
     Ok(commands)
 }
 
 /// Checks a program given in canonical ASCII: certifies the parse, then
 /// checks the program.
 pub fn check(text: &str) -> Result<()> {
-    let program = bloop::encode(&certify(text)?);
-    on_large_stack(move || bloop::check_bits(&program))
-}
-
-/// Runs `f` on a thread with a large stack, since the checker's
-/// normalization recurses once per bit of a long input.
-fn on_large_stack(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
-    std::thread::Builder::new()
-        .stack_size(1 << 30)
-        .spawn(f)
-        .map_err(|e| e.to_string())?
-        .join()
-        .map_err(|_| "the checker panicked".to_string())?
+    bloop::check_bits(&bloop::encode(&certify(text)?))
 }
 
 /// Checks that the Bloop printer prints the bits of `program`, which need
 /// not be a well-formed program, as exactly `text`.
 ///
 /// The check is a Bloop program: the printer, then a normalizing rewrite of
-/// `f60 program e` and a `qed` confirming the text. Building, encoding, and
-/// normalizing its literals recurse once per bit, so it runs on a large stack.
-pub fn check_printed(program: Vec<bool>, text: Vec<u8>) -> Result<()> {
-    on_large_stack(move || {
-        let program = literal(&program);
-        let printed = literal(&text_bits(&text));
-        let call = |x: &Rc<Term>| call(PRINT, x.clone(), e());
-        let mut certificate = parse(PRINTER)?;
-        certificate.push(Command::Rewrite(Fact::Term(call(&program)), vec![Step::B], None));
-        certificate.push(Command::Qed(Eqn::Thm(0), call(&program), printed));
-        bloop::check_bits(&bloop::encode(&certificate))
-    })
-}
-
-/// Bits as a Bloop literal.
-fn literal(bits: &[bool]) -> Rc<Term> {
-    bits.iter().rev().fold(e(), |t, &b| bit(b, t))
+/// `f60 program e` and a `qed` confirming the text.
+pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
+    let program = Term::literal(program.iter().copied().collect());
+    let printed = Term::literal(text_bits(text).collect());
+    let print = |x: &Term| Term::call(PRINT, x.clone(), Term::e());
+    let mut certificate = parse(PRINTER)?;
+    certificate.push(Command::Rewrite(Fact::Term(print(&program)), vec![Step::B], None));
+    certificate.push(Command::Qed(Eqn::Thm(0), print(&program), printed));
+    bloop::check_bits(&bloop::encode(&certificate))
 }
 
 /// Text as bits: each byte, least significant bit first.
-fn text_bits(text: &[u8]) -> Vec<bool> {
-    text.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1)).collect()
-}
-
-fn e() -> Rc<Term> {
-    Rc::new(Term::E)
-}
-
-fn bit(b: bool, t: Rc<Term>) -> Rc<Term> {
-    Rc::new(Term::Bit(b, t))
-}
-
-fn var(x: u32) -> Rc<Term> {
-    Rc::new(Term::Var(x))
-}
-
-fn call(f: u32, a: Rc<Term>, b: Rc<Term>) -> Rc<Term> {
-    Rc::new(Term::Call(f, a, b))
+fn text_bits(text: &[u8]) -> impl Iterator<Item = bool> + '_ {
+    text.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1))
 }
 
 /// Prints a program in canonical ASCII. Fails only for a program with an
@@ -134,11 +97,11 @@ fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) -> Result<()> {
     match cmd {
         Command::Define(bodies) => {
             atoms.push("define".into());
-            bodies.iter().try_for_each(|t| term_atoms(t, atoms))?;
+            bodies.iter().for_each(|t| term_atoms(t, atoms));
         }
         Command::Rewrite(fact, path, eqn) => {
             atoms.push("rewrite".into());
-            fact_atoms(fact, atoms)?;
+            fact_atoms(fact, atoms);
             if path.is_empty() {
                 return Err("an empty path has no canonical form".into());
             }
@@ -150,15 +113,15 @@ fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) -> Result<()> {
         Command::Induct(f, p, t, facts) => {
             atoms.push("induct".into());
             atoms.push(format!("f{f}"));
-            term_atoms(p, atoms)?;
-            term_atoms(t, atoms)?;
-            facts.iter().try_for_each(|fact| fact_atoms(fact, atoms))?;
+            term_atoms(p, atoms);
+            term_atoms(t, atoms);
+            facts.iter().for_each(|fact| fact_atoms(fact, atoms));
         }
         Command::Qed(eqn, lhs, rhs) => {
             atoms.push("qed".into());
             atoms.push(eqn_atom(*eqn));
-            term_atoms(lhs, atoms)?;
-            term_atoms(rhs, atoms)?;
+            term_atoms(lhs, atoms);
+            term_atoms(rhs, atoms);
         }
     }
     Ok(())
@@ -174,34 +137,26 @@ fn step_letter(step: Step) -> char {
 
 /// A term's atoms: leading bits are written together, followed by a dot
 /// before a variable or call, or nothing before `e`.
-fn term_atoms(t: &Term, atoms: &mut Vec<String>) -> Result<()> {
-    let mut bits = String::new();
-    let mut t = t;
-    while let Term::Bit(b, rest) = t {
-        bits.push(if *b { '1' } else { '0' });
-        t = rest;
-    }
+fn term_atoms(t: &Term, atoms: &mut Vec<String>) {
+    let bits: String = t.bits.iter().map(|b| if b { '1' } else { '0' }).collect();
     let dot = if bits.is_empty() { "" } else { "." };
-    match t {
-        Term::E if bits.is_empty() => atoms.push("e".into()),
-        Term::E => atoms.push(bits),
-        Term::Var(x) => atoms.push(format!("{bits}{dot}v{x}")),
-        Term::Call(f, a, b) => {
+    match &t.tail {
+        Tail::E if bits.is_empty() => atoms.push("e".into()),
+        Tail::E => atoms.push(bits),
+        Tail::Var(x) => atoms.push(format!("{bits}{dot}v{x}")),
+        Tail::Call(f, a, b) => {
             atoms.push(format!("{bits}{dot}f{f}"));
-            term_atoms(a, atoms)?;
-            term_atoms(b, atoms)?;
+            term_atoms(a, atoms);
+            term_atoms(b, atoms);
         }
-        Term::Bit(..) => unreachable!("leading bits were consumed above"),
     }
-    Ok(())
 }
 
-fn fact_atoms(fact: &Fact, atoms: &mut Vec<String>) -> Result<()> {
+fn fact_atoms(fact: &Fact, atoms: &mut Vec<String>) {
     match fact {
         Fact::Eqn(eqn) => atoms.push(eqn_atom(*eqn)),
-        Fact::Term(t) => term_atoms(t, atoms)?,
+        Fact::Term(t) => term_atoms(t, atoms),
     }
-    Ok(())
 }
 
 fn eqn_atom(eqn: Eqn) -> String {
@@ -291,14 +246,14 @@ impl<'a> Line<'a> {
         }
     }
 
-    fn term(&mut self) -> Result<Rc<Term>> {
+    fn term(&mut self) -> Result<Term> {
         let atom = self.next()?;
         self.term_from(atom)
     }
 
     /// A term starting with `atom`: `e`, bits, or optional bits and a dot
     /// followed by a variable or a call, whose arguments are the next atoms.
-    fn term_from(&mut self, atom: &'a str) -> Result<Rc<Term>> {
+    fn term_from(&mut self, atom: &'a str) -> Result<Term> {
         let is_bits = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'0' || b == b'1');
         let (bits, name) = match atom.split_once('.') {
             Some((bits, name)) if is_bits(bits) => (bits, Some(name)),
@@ -308,20 +263,21 @@ impl<'a> Line<'a> {
             None => ("", Some(atom)),
         };
         let rest = match name {
-            None => e(),
+            None => Term::e(),
             Some(name) => {
                 if let Some(n) = name.strip_prefix('v') {
-                    var(parse_number(n)?)
+                    Term::var(parse_number(n)?)
                 } else if let Some(n) = name.strip_prefix('f') {
                     let f = parse_number(n)?;
                     let a = self.term()?;
-                    call(f, a, self.term()?)
+                    Term::call(f, a, self.term()?)
                 } else {
                     return Err(format!("{atom:?} is not a term"));
                 }
             }
         };
-        Ok(bits.bytes().rev().fold(rest, |t, b| bit(b == b'1', t)))
+        let bits: Bits = bits.bytes().map(|b| b == b'1').collect();
+        Ok(rest.after(&bits))
     }
 }
 

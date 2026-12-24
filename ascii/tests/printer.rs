@@ -8,7 +8,6 @@ mod common;
 use bloop::{Command, Fact, Term, check_bits, encode};
 use bloop_ascii::{PRINTER, certify, check_printed, parse, print};
 use common::Rng;
-use std::rc::Rc;
 
 /// Checks that the Bloop printer agrees with the reference printer on `commands`.
 fn agrees(commands: &[Command]) {
@@ -21,8 +20,12 @@ fn agrees(commands: &[Command]) {
 
 /// Checks that the Bloop printer prints these bits as exactly `text`.
 fn prints_bits(bits: &str, text: &[u8]) {
-    let bits = bits.bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| b == b'1').collect();
-    if let Err(e) = check_printed(bits, text.to_vec()) {
+    let bits: Vec<bool> = bits
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| b == b'1')
+        .collect();
+    if let Err(e) = check_printed(&bits, text) {
         panic!("expected {text:?}: {e}");
     }
 }
@@ -81,7 +84,7 @@ fn malformed_programs_print_an_error_byte() {
     // A program cut off partway through a command.
     prints_bits("00", b"define\0");
     // An empty rewrite path, which has no canonical form.
-    let empty_path = encode(&[Command::Rewrite(Fact::Term(Rc::new(Term::E)), vec![], None)]);
+    let empty_path = encode(&[Command::Rewrite(Fact::Term(Term::e()), vec![], None)]);
     let bits: String = empty_path.iter().map(|&b| if b { '1' } else { '0' }).collect();
     prints_bits(&bits, b"rewrite e\0\0");
     // An index with a trailing 0: `define v1 e e`, with v1's index written 1 0 0.
@@ -93,8 +96,8 @@ fn malformed_programs_print_an_error_byte() {
 #[test]
 fn a_wrong_text_is_not_certified() {
     let program = encode(&parse("define e e e\n").unwrap());
-    assert!(check_printed(program.clone(), b"define e e e\n".to_vec()).is_ok());
-    assert!(check_printed(program, b"define e e 0\n".to_vec()).is_err());
+    assert!(check_printed(&program, b"define e e e\n").is_ok());
+    assert!(check_printed(&program, b"define e e 0\n").is_err());
 }
 
 #[test]

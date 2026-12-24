@@ -1,9 +1,7 @@
 //! `encode` and `pack`, as the inverses of `decode` and `unpad`.
 
 use super::to_bits;
-use crate::term::{bit, call, e, var};
 use crate::{Case, Command, Eqn, Fact, Step, Term, decode, encode, pack, unpad};
-use std::rc::Rc;
 
 #[test]
 fn append_encodes_to_its_bits() {
@@ -42,12 +40,15 @@ impl Rng {
         }
     }
 
-    fn term(&mut self, depth: u32) -> Rc<Term> {
+    fn term(&mut self, depth: u32) -> Term {
         match self.below(if depth == 0 { 3 } else { 5 }) {
-            0 => e(),
-            1 => var(self.index()),
-            2 | 3 => bit(self.below(2) == 1, self.term(depth.saturating_sub(1))),
-            _ => call(self.index(), self.term(depth - 1), self.term(depth - 1)),
+            0 => Term::e(),
+            1 => Term::var(self.index()),
+            2 | 3 => {
+                let b = self.below(2) == 1;
+                self.term(depth.saturating_sub(1)).push_front(b)
+            }
+            _ => Term::call(self.index(), self.term(depth - 1), self.term(depth - 1)),
         }
     }
 

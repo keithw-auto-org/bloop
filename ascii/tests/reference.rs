@@ -5,7 +5,6 @@ mod common;
 use bloop::{Command, Fact, Term, check_bits, decode, encode};
 use bloop_ascii::{parse, print};
 use common::Rng;
-use std::rc::Rc;
 
 /// Examples from the design doc, in canonical ASCII.
 const EXAMPLES: [&str; 4] = [
@@ -58,10 +57,10 @@ fn non_canonical_text_is_rejected() {
 
 #[test]
 fn only_an_empty_path_has_no_canonical_form() {
-    let e = Rc::new(Term::E);
+    let e = Term::e();
     let empty_path = Command::Rewrite(Fact::Term(e.clone()), vec![], None);
     assert!(print(&[empty_path]).is_err());
-    let big = Command::Define([Rc::new(Term::Var(u32::MAX)), e.clone(), e]);
+    let big = Command::Define([Term::var(u32::MAX), e.clone(), e]);
     let text = print(&[big.clone()]).unwrap();
     assert_eq!(text, "define v4294967295 e e\n");
     assert_eq!(parse(&text).unwrap(), vec![big]);

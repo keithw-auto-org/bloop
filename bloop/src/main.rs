@@ -18,8 +18,10 @@ fn read_input() -> io::Result<Vec<u8>> {
 }
 
 fn main() -> ExitCode {
-    // Terms are recursive, so check on a thread with a generous stack.
-    // A panic there (which would be a checker bug) still means reject.
+    // Normalization keeps its own stack on the heap, but decoding and other
+    // operations on terms recurse on the nesting of calls, so check on a
+    // thread with a generous stack. A panic there (which would be a checker
+    // bug) still means reject.
     let result = thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(|| bloop::check_bytes(&read_input().map_err(|e| e.to_string())?))

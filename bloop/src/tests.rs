@@ -1,15 +1,27 @@
 //! Unit tests of the checker's term operations and of `encode`. Tests that
 //! check whole programs, written in canonical ASCII, are in the `ascii` crate.
 
+mod bits;
 mod encode;
 
-use crate::term::{at, bit, call, e, pattern_match, subst, var};
+use crate::term::{at, pattern_match, subst};
 use crate::{Command, Step, Term, decode};
-use std::rc::Rc;
 
 /// Bits, then `rest`.
-fn bits(bits: &str, rest: Rc<Term>) -> Rc<Term> {
-    bits.bytes().rev().fold(rest, |t, b| bit(b == b'1', t))
+fn bits(bits: &str, rest: Term) -> Term {
+    rest.after(&bits.bytes().map(|b| b == b'1').collect())
+}
+
+fn e() -> Term {
+    Term::e()
+}
+
+fn var(x: u32) -> Term {
+    Term::var(x)
+}
+
+fn call(f: u32, a: Term, b: Term) -> Term {
+    Term::call(f, a, b)
 }
 
 /// Bits written as text, ignoring spaces.
@@ -40,7 +52,7 @@ fn paths() {
         (bits("0110", e()), vec![S], bits("110", e())),
         (bits("0", e()), vec![S], e()),
     ] {
-        assert_eq!(at(&t, &p), Some(&part), "{t:?} at {p:?}");
+        assert_eq!(at(&t, &p), Some(part), "{t:?} at {p:?}");
     }
     assert_eq!(at(&bits("0110", e()), &[A]), None);
 }
