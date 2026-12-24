@@ -83,7 +83,18 @@ fn random_programs() {
 }
 
 #[test]
+fn printer_indices_are_not_limited_to_u32() {
+    // The numeral for 2^32 is 32 zeros followed by one. Supply raw bits
+    // because neither the Rust parser nor Command can represent this index.
+    let program = format!("01 0 10 {}11 0 11 00 1", "10".repeat(32));
+    prints_bits(&program, b"rewrite v4294967296 B\n");
+}
+
+#[test]
 fn malformed_programs_print_an_error_byte() {
+    // Either one-bit prefix of a command gives the same error output.
+    prints_bits("0", b"\0");
+    prints_bits("1", b"\0");
     // A program cut off partway through a command.
     prints_bits("00", b"define\0");
     // An empty rewrite path, which has no canonical form.

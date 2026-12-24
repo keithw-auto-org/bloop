@@ -1,8 +1,8 @@
 # `printer.bloop`: the printer that defines canonical ASCII
 
 Canonical ASCII is defined by this printer. A text is the canonical form of
-a program exactly when `f60`, applied to the program's bits, normalizes to
-that text:
+a program exactly when it contains no NUL and `f60`, applied to the
+program's bits, normalizes to that text:
 
 ```
 rewrite f60 PROGRAM e B
@@ -26,12 +26,23 @@ result, after `decimal.bloop`.
 
 ## What it prints
 
-For a well-formed program, `f60` prints exactly what the reference printer
-in `src/lib.rs` prints: each command's atoms separated by single spaces,
-then a line feed. For bits that are not a well-formed program, it prints a
-0x00 byte, which never appears in canonical ASCII, so no malformed program
-can be certified as any text. That covers a program cut off partway through
-a command, an empty rewrite path, and an index with a trailing 0.
+The input to `f60` is a sequence of complete binary commands, without
+the storage padding. Each index is canonical and every rewrite path is
+nonempty. The output has one space between atoms and one line feed after
+each command, including the last. The empty program prints nothing.
+
+This is a syntactic condition. For example, `rewrite e S` has a spelling
+even though the checker requires the first step to select a side. The
+binary decoder can also read an empty path, but it has no ASCII spelling.
+Indices in Bloop are unbounded. The Rust reference printer and parser
+cover the subset whose indices fit in `u32`.
+
+On other inputs the result contains a NUL byte. For instance, both
+one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
+claim must restrict the domain, for example to inputs whose output is
+NUL-free. The low-level `check_printed` checks exact output even for
+errors. The higher-level `certify` first parses canonical text, which
+excludes NUL.
 
 The printer prints itself: certifying `decimal.bloop` followed by
 `printer.bloop` succeeds, so the printer's own text is the canonical form
@@ -111,5 +122,5 @@ is always `e`, so their definitions have one real body, the base case.
 
 `f24` and `f25` read an index code with their second argument recording
 whether the next bit is a marker or a bit. Each makes exactly one recursive
-call per bit: since normalization evaluates both branches of a conditional,
-a recursive call in each branch would double the work at every bit.
+call per bit. This keeps the work linear in the length of the code even
+with an evaluator that evaluates both branches of a conditional.
