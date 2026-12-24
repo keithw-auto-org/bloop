@@ -151,6 +151,12 @@ impl Checker {
         let (p, t) = (self.term(p)?, self.term(t)?);
         let (v0, v1) = (self.store.var(0), self.store.var(1));
         if p != v1 {
+            // At a step, v0 names the suffix. A fixed parameter must have
+            // the same value there as in the conclusion on the whole word.
+            ensure(
+                self.store.all(p, |node| node != Node::Var(0)),
+                "induct: the parameter may not contain v0",
+            )?;
             let changes_v1 = |node| matches!(node, Node::Call(g, _, q) if g == f && q != v1);
             let passes_v1 = |body| self.store.all(body, |node| !changes_v1(node));
             ensure(

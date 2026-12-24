@@ -52,6 +52,8 @@ pub enum Command {
     /// `rewrite fact PATH EQN?`, where no equation means normalize.
     Rewrite(Fact, Vec<Step>, Option<Eqn>),
     /// `induct fN P T fact-e fact-0 fact-1`
+    /// P must be independent of v0. Unless P is v1, recursive calls
+    /// must pass v1 unchanged.
     Induct(u32, Term, Term, [Fact; 3]),
     /// `qed EQN lhs rhs`
     Qed(Eqn, Term, Term),

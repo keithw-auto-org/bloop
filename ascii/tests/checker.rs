@@ -170,6 +170,27 @@ fn bad_inductions_are_rejected() {
 }
 
 #[test]
+fn induction_keeps_the_parameter_fixed() {
+    // f0 returns its parameter on nonempty words. f1 returns the suffix.
+    // With P = v0, the three equations of f1 would suffice to conclude
+    // f0 v0 v0 = f1 v0 v1, which at v0 = 0 says 0 = e.
+    rejects(concat!(
+        "define e v1 v1\n",
+        "define e v0 v0\n",
+        "induct f0 v0 f1 v0 v1 f1@e f1@0 f1@1\n",
+    ));
+
+    // The restriction is on occurrences, even under leading bits.
+    rejects(concat!(
+        "define e v1 v1\n",
+        "define e 1.v0 1.v0\n",
+        "induct f0 1.v0 f1 v0 v1 f1@e f1@0 f1@1\n",
+    ));
+    // Other free variables can still occur in a fixed parameter.
+    accepts("define v1 v1 v1\ninduct f0 1.v2 1.v2 1.v2 1.v2 1.v2\n");
+}
+
+#[test]
 fn qed_checks_order() {
     rejects(&APPEND_ASSOCIATIVE.replace(
         "qed t4 f0 f0 v0 v1 v2 f0 v0 f0 v1 v2",
