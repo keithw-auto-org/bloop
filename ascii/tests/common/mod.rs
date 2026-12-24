@@ -34,7 +34,7 @@ impl Rng {
             1 => Term::var(self.index()),
             2 | 3 => {
                 let b = self.below(2) == 1;
-                self.term(depth.saturating_sub(1)).push_front(b)
+                self.term(depth.saturating_sub(1)).after([b])
             }
             _ => Term::call(self.index(), self.term(depth - 1), self.term(depth - 1)),
         }

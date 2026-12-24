@@ -1,18 +1,22 @@
 //! Validating and checking commands against the table of facts.
 
-use crate::eval::{Def, normalize};
-use crate::term::{Tail, at, pattern_match, replace_at, subst};
+use crate::eval::{Def, Memo, normalize};
+use crate::store::{Id, Node, Store, Subst};
 use crate::{Case, Command, Eqn, Fact, Result, Step, Term};
 
 /// An equation `lhs = rhs`.
-type Equation = (Term, Term);
+type Equation = (Id, Id);
 
-/// The checker's entire state: the functions defined and the theorems derived so far.
+/// The functions defined and the theorems derived so far, whose terms are
+/// all in one store.
 #[derive(Default)]
 pub struct Checker {
+    store: Store,
     /// Each function's `[base, step0, step1]`.
     defs: Vec<Def>,
     theorems: Vec<Equation>,
+    /// Calls already unfolded: a cache, with no effect on what is accepted.
+    memo: Memo,
 }
 
 fn ensure(ok: bool, msg: &str) -> Result<()> {
@@ -32,158 +36,148 @@ impl Checker {
         Ok(())
     }
 
-    fn num_defs(&self) -> u32 {
-        self.defs.len() as u32
-    }
-
-    fn define(&mut self, [base, step0, step1]: &Def) -> Result<()> {
-        let n = self.num_defs();
-        let base_ok = base.all(&|t| match &t.tail {
-            Tail::Var(x) => *x == 1,
-            Tail::Call(f, ..) => *f < n,
-            Tail::E => true,
+    fn define(&mut self, bodies: &[Term; 3]) -> Result<()> {
+        let n = self.defs.len() as u32;
+        let def @ [base, step0, step1] = bodies.each_ref().map(|t| self.store.add(t));
+        let base_ok = self.store.all(base, |node| match node {
+            Node::Var(x) => x == 1,
+            Node::Call(f, ..) => f < n,
+            Node::E | Node::Bit(..) => true,
         });
-        ensure(
-            base_ok,
-            "define: base may use only v1 and earlier functions",
-        )?;
+        ensure(base_ok, "define: base may use only v1 and earlier functions")?;
         // Guarded calls: a recursive call's first argument is exactly `v0`.
-        let step_ok = |body: &Term| {
-            body.all(&|t| match &t.tail {
-                Tail::Var(x) => *x <= 1,
-                Tail::Call(f, a, _) => *f < n || *f == n && a.is_var(0),
-                Tail::E => true,
+        let step_ok = |body| {
+            self.store.all(body, |node| match node {
+                Node::Var(x) => x <= 1,
+                Node::Call(f, a, _) => f < n || f == n && self.store.node(a) == Node::Var(0),
+                Node::E | Node::Bit(..) => true,
             })
         };
         ensure(
             step_ok(step0) && step_ok(step1),
             "define: a step may use only v0, v1, earlier functions, and guarded recursive calls",
         )?;
-        self.defs.push([base.clone(), step0.clone(), step1.clone()]);
+        self.defs.push(def);
         Ok(())
     }
 
-    /// Validates that every call in `t` is of a function already defined.
-    fn known(&self, t: &Term) -> Result<()> {
-        let n = self.num_defs();
-        ensure(
-            t.all(&|t| !matches!(t.tail, Tail::Call(f, ..) if f >= n)),
-            "call of an undefined function",
-        )
+    /// Adds a term to the store, validating that its functions are all defined.
+    fn term(&mut self, t: &Term) -> Result<Id> {
+        let t = self.store.add(t);
+        let known = self.store.fns(t) <= self.defs.len() as u64;
+        ensure(known, "call of an undefined function")?;
+        Ok(t)
     }
 
-    fn equation(&self, eqn: Eqn) -> Result<Equation> {
+    fn equation(&mut self, eqn: Eqn) -> Result<Equation> {
         match eqn {
             Eqn::Fn(f, case) => {
-                let body = self
-                    .defs
-                    .get(f as usize)
-                    .ok_or("equation of an undefined function")?;
+                let def = self.defs.get(f as usize).ok_or("equation of an undefined function")?;
+                let body = def[case as usize];
+                let (v0, v1) = (self.store.var(0), self.store.var(1));
                 let arg = match case {
-                    Case::E => Term::e(),
-                    Case::Zero => Term::var(0).push_front(false),
-                    Case::One => Term::var(0).push_front(true),
+                    Case::E => self.store.e(),
+                    Case::Zero => self.store.bit(false, v0),
+                    Case::One => self.store.bit(true, v0),
                 };
-                Ok((Term::call(f, arg, Term::var(1)), body[case as usize].clone()))
+                Ok((self.store.call(f, arg, v1), body))
             }
-            Eqn::Thm(n) => self
-                .theorems
-                .get(n as usize)
-                .cloned()
-                .ok_or_else(|| "no such theorem yet".into()),
+            Eqn::Thm(n) => {
+                let theorem = self.theorems.get(n as usize);
+                theorem.copied().ok_or_else(|| "no such theorem yet".into())
+            }
         }
     }
 
-    fn fact(&self, fact: &Fact) -> Result<Equation> {
+    fn fact(&mut self, fact: &Fact) -> Result<Equation> {
         match fact {
             Fact::Eqn(eqn) => self.equation(*eqn),
-            Fact::Term(t) => {
-                self.known(t)?;
-                Ok((t.clone(), t.clone()))
-            }
+            Fact::Term(t) => self.term(t).map(|t| (t, t)),
         }
     }
 
-    fn rewrite(&self, fact: &Fact, path: &[Step], eqn: Option<Eqn>) -> Result<Equation> {
+    fn rewrite(&mut self, fact: &Fact, path: &[Step], eqn: Option<Eqn>) -> Result<Equation> {
         let (lhs, rhs) = self.fact(fact)?;
-        let (left, rest) = match path.split_first() {
-            Some((Step::A, rest)) => (true, rest),
-            Some((Step::B, rest)) => (false, rest),
+        let (left, path) = match path.split_first() {
+            Some((Step::A, path)) => (true, path),
+            Some((Step::B, path)) => (false, path),
             _ => return Err("rewrite: a path starts with A or B".into()),
         };
-        let side = if left { &lhs } else { &rhs };
-        let part = at(side, rest).ok_or("rewrite: the path doesn't exist")?;
+        let side = if left { lhs } else { rhs };
+        let part = self.store.at(side, path).ok_or("rewrite: the path doesn't exist")?;
         let new = match eqn {
-            None => normalize(&self.defs, &part),
+            None => normalize(&mut self.store, &self.defs, &mut self.memo, part),
             Some(eqn) => {
                 let (p, q) = self.equation(eqn)?;
-                let instance = |from, to| pattern_match(from, &part).map(|s| subst(to, &s));
-                instance(&p, &q)
-                    .or_else(|| instance(&q, &p))
-                    .ok_or("rewrite: neither side of the equation matches")?
+                let forward = self.store.pattern_match(p, part).map(|s| (q, s));
+                let (to, s) = forward
+                    .or_else(|| self.store.pattern_match(q, part).map(|s| (p, s)))
+                    .ok_or("rewrite: neither side of the equation matches")?;
+                self.store.subst(to, &s)
             }
         };
-        let side = replace_at(side, rest, new).expect("the path exists");
+        let side = self.store.replace_at(side, path, new).expect("the path exists");
         Ok(if left { (side, rhs) } else { (lhs, side) })
     }
 
-    fn induct(&self, f: u32, p: &Term, t: &Term, facts: &[Fact; 3]) -> Result<Equation> {
-        let [base, step0, step1] = self
-            .defs
-            .get(f as usize)
-            .ok_or("induct: undefined function")?;
-        self.known(p)?;
-        self.known(t)?;
-        if !p.is_var(1) {
-            let passes_v1 = |body: &Term| {
-                body.all(&|t| !matches!(&t.tail, Tail::Call(g, _, q) if *g == f && !q.is_var(1)))
-            };
+    fn induct(&mut self, f: u32, p: &Term, t: &Term, facts: &[Fact; 3]) -> Result<Equation> {
+        let [base, step0, step1] =
+            *self.defs.get(f as usize).ok_or("induct: undefined function")?;
+        let (p, t) = (self.term(p)?, self.term(t)?);
+        let (v0, v1) = (self.store.var(0), self.store.var(1));
+        if p != v1 {
+            let changes_v1 = |node| matches!(node, Node::Call(g, _, q) if g == f && q != v1);
+            let passes_v1 = |body| self.store.all(body, |node| !changes_v1(node));
             ensure(
                 passes_v1(step0) && passes_v1(step1),
                 "induct: with P other than v1, recursive calls must pass v1 unchanged",
             )?;
         }
-        let expected = [
-            (subst(t, &[(0, Term::e())]), subst(base, &[(1, p.clone())])),
-            (
-                subst(t, &[(0, Term::var(0).push_front(false))]),
-                hypothesis(f, p, t, step0),
-            ),
-            (
-                subst(t, &[(0, Term::var(0).push_front(true))]),
-                hypothesis(f, p, t, step1),
-            ),
+        let (e, zero, one) =
+            (self.store.e(), self.store.bit(false, v0), self.store.bit(true, v0));
+        let mut case = |shape| self.store.subst(t, &Subst::from_iter([(0, shape)]));
+        let lhs = [case(e), case(zero), case(one)];
+        let rhs = [
+            self.store.subst(base, &Subst::from_iter([(1, p)])),
+            self.hypothesis(f, p, t, step0),
+            self.hypothesis(f, p, t, step1),
         ];
-        for (fact, expected) in facts.iter().zip(expected) {
+        for (fact, expected) in facts.iter().zip(lhs.into_iter().zip(rhs)) {
             ensure(
                 self.fact(fact)? == expected,
                 "induct: a case doesn't state what the recursion requires",
             )?;
         }
-        Ok((Term::call(f, Term::var(0), p.clone()), t.clone()))
+        Ok((self.store.call(f, v0, p), t))
     }
 
-    fn qed(&self, eqn: Eqn, lhs: &Term, rhs: &Term) -> Result<()> {
-        self.known(lhs)?;
-        self.known(rhs)?;
-        ensure(
-            self.equation(eqn)? == (lhs.clone(), rhs.clone()),
-            "qed: the fact states something else",
-        )
+    /// A step body of `fN` with `v1` replaced by `p`, and each recursive call
+    /// replaced by the induction hypothesis: `t` itself, or, when `p` is `v1`,
+    /// `t` with `v1` replaced by the call's (already replaced) second argument.
+    fn hypothesis(&mut self, f: u32, p: Id, t: Id, body: Id) -> Id {
+        let (bits, tail) = self.store.split_bits(body);
+        let new = match self.store.node(tail) {
+            Node::Call(g, _, q) if g == f => {
+                if p == self.store.var(1) {
+                    let q = self.hypothesis(f, p, t, q);
+                    self.store.subst(t, &Subst::from_iter([(1, q)]))
+                } else {
+                    t
+                }
+            }
+            Node::Call(g, a, b) => {
+                let a = self.hypothesis(f, p, t, a);
+                let b = self.hypothesis(f, p, t, b);
+                self.store.call(g, a, b)
+            }
+            Node::Var(1) => p,
+            _ => tail,
+        };
+        self.store.bits(&bits, new)
     }
-}
 
-/// A step body of `fN` with `v1` replaced by `p`, and each recursive call
-/// replaced by the induction hypothesis: `t` itself, or, when `p` is `v1`,
-/// `t` with `v1` replaced by the call's (already replaced) second argument.
-fn hypothesis(f: u32, p: &Term, t: &Term, body: &Term) -> Term {
-    let go = |u: &Term| hypothesis(f, p, t, u);
-    let tail = match &body.tail {
-        Tail::Call(g, _, q) if *g == f && p.is_var(1) => subst(t, &[(1, go(q))]),
-        Tail::Call(g, ..) if *g == f => t.clone(),
-        Tail::Call(g, a, b) => Term::call(*g, go(a), go(b)),
-        Tail::Var(1) => p.clone(),
-        Tail::E | Tail::Var(_) => return body.clone(),
-    };
-    tail.after(&body.bits)
+    fn qed(&mut self, eqn: Eqn, lhs: &Term, rhs: &Term) -> Result<()> {
+        let stated = (self.term(lhs)?, self.term(rhs)?);
+        ensure(self.equation(eqn)? == stated, "qed: the fact states something else")
+    }
 }

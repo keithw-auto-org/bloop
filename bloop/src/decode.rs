@@ -96,7 +96,7 @@ impl Reader<'_> {
                 (true, false) => Term::var(self.index()?),
                 (true, true) => Term::call(self.index()?, self.term()?, self.term()?),
             };
-            return Ok(tail.after(&bits.into_iter().collect()));
+            return Ok(tail.after(bits));
         }
     }
 

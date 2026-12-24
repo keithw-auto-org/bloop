@@ -2,12 +2,15 @@
 //!
 //! Checking mirrors the design doc: decode the binary format (`decode`), then
 //! validate and check each command in order (`check`), normalizing terms
-//! with `eval`. `encode` is the inverse of `decode`.
+//! with `eval`. The checker's terms are hash-consed, in a `store`. `encode`
+//! is the inverse of `decode`.
 
 mod check;
 mod decode;
 mod encode;
 mod eval;
+mod hash;
+mod store;
 mod term;
 
 #[cfg(test)]
@@ -16,7 +19,7 @@ mod tests;
 pub use check::Checker;
 pub use decode::{decode, unpad};
 pub use encode::{encode, pack};
-pub use term::{Bits, Step, Tail, Term};
+pub use term::{Step, Tail, Term};
 
 pub type Result<T> = std::result::Result<T, String>;
 

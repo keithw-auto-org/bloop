@@ -15,7 +15,7 @@
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
 //! other whitespace, no leading zeros, and `e` only on its own.
 
-use bloop::{Bits, Case, Command, Eqn, Fact, Result, Step, Tail, Term};
+use bloop::{Case, Command, Eqn, Fact, Result, Step, Tail, Term};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII:
 /// `lib/decimal.bloop`, then `printer.bloop`, which the build script
@@ -49,7 +49,7 @@ pub fn check(text: &str) -> Result<()> {
 /// The check is a Bloop program: the printer, then a normalizing rewrite of
 /// `f60 program e` and a `qed` confirming the text.
 pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
-    let program = Term::literal(program.iter().copied().collect());
+    let program = Term::literal(program.to_vec());
     let printed = Term::literal(text_bits(text).collect());
     let print = |x: &Term| Term::call(PRINT, x.clone(), Term::e());
     let mut certificate = parse(PRINTER)?;
@@ -138,7 +138,7 @@ fn step_letter(step: Step) -> char {
 /// A term's atoms: leading bits are written together, followed by a dot
 /// before a variable or call, or nothing before `e`.
 fn term_atoms(t: &Term, atoms: &mut Vec<String>) {
-    let bits: String = t.bits.iter().map(|b| if b { '1' } else { '0' }).collect();
+    let bits: String = t.bits.iter().map(|&b| if b { '1' } else { '0' }).collect();
     let dot = if bits.is_empty() { "" } else { "." };
     match &t.tail {
         Tail::E if bits.is_empty() => atoms.push("e".into()),
@@ -276,8 +276,7 @@ impl<'a> Line<'a> {
                 }
             }
         };
-        let bits: Bits = bits.bytes().map(|b| b == b'1').collect();
-        Ok(rest.after(&bits))
+        Ok(rest.after(bits.bytes().map(|b| b == b'1')))
     }
 }
 

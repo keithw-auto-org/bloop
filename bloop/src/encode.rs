@@ -78,7 +78,7 @@ impl Writer {
     }
 
     fn term(&mut self, t: &Term) {
-        for b in t.bits.iter() {
+        for &b in &t.bits {
             self.bits(if b { "011" } else { "010" });
         }
         match &t.tail {
