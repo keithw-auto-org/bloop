@@ -43,6 +43,15 @@ impl Checker {
         Ok(())
     }
 
+    /// What a fact states, if it exists: its left and right sides.
+    ///
+    /// This is for looking at proofs. The checker itself never needs it, and
+    /// a term that shares subterms can be far larger written out like this.
+    pub fn statement(&mut self, eqn: Eqn) -> Option<(Term, Term)> {
+        let (lhs, rhs) = self.equation(eqn).ok()?;
+        Some((self.store.term(lhs), self.store.term(rhs)))
+    }
+
     /// Forgets theorem `tN`, which no later command may cite, and drops the
     /// terms no longer in use once they may be half of the store.
     pub fn forget(&mut self, n: u32) {

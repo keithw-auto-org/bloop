@@ -51,6 +51,17 @@ fn identical_terms_have_equal_indices() {
 }
 
 #[test]
+fn terms_survive_the_store() {
+    let mut s = Store::default();
+    let long = "01101".repeat(40);
+    let nested = call(1, bits("0", var(2)), bits(&long, e()));
+    for t in [e(), var(3), bits(&long, e()), bits(&long, nested)] {
+        let id = s.add(&t);
+        assert_eq!(s.term(id), t);
+    }
+}
+
+#[test]
 fn paths() {
     use Step::{A, B, S};
     let mut s = Store::default();

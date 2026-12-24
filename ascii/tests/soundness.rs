@@ -1,16 +1,16 @@
 //! Whether what the checker accepts is true.
 //!
 //! The other tests say which proofs the checker should accept or reject.
-//! This one makes random definitions and inductions, and tests every theorem
-//! the checker accepts on concrete strings. It needs no evaluator of its
-//! own: for a theorem `l = r` and some strings, it asks the checker to
+//! These make random definitions, inductions, and rewrites, and test every
+//! theorem the checker accepts on concrete strings. They need no evaluator of
+//! their own: for a theorem `l = r` and some strings, they ask the checker to
 //! normalize `equal l r`, which must be `1`.
 //!
 //! For a longer run: `SOUNDNESS_CASES=1000000 cargo test --release --test soundness`.
 
 mod common;
 
-use bloop::{Case, Command, Eqn, Fact, Step, Tail, Term, check_bits, encode};
+use bloop::{Case, Checker, Command, Eqn, Fact, Step, Tail, Term, check_bits, encode};
 use bloop_ascii::{parse, print};
 use common::Rng;
 
@@ -163,9 +163,14 @@ fn holds(rng: &mut Rng, definitions: &[Command], left: &Term, right: &Term) -> b
     check_bits(&encode(&program)).is_ok()
 }
 
+/// How many random attempts each test makes.
+fn cases() -> u32 {
+    std::env::var("SOUNDNESS_CASES").map_or(5000, |n| n.parse().unwrap())
+}
+
 #[test]
 fn accepted_inductions_are_true() {
-    let cases = std::env::var("SOUNDNESS_CASES").map_or(5000, |n| n.parse().unwrap());
+    let cases = cases();
     let mut rng = Rng(0x50d4_b100);
     let mut accepted = 0;
     for _ in 0..cases {
@@ -184,5 +189,103 @@ fn accepted_inductions_are_true() {
     }
     eprintln!("{accepted} of {cases} random inductions accepted");
     // The test means nothing if it hardly ever gets a theorem to try.
+    assert!(accepted > cases / 10, "only {accepted} of {cases} were accepted");
+}
+
+/// A random substitution for `v0`, `v1`, and `v2`. It uses only the basic
+/// functions, whose results are never much longer than their arguments.
+fn values(rng: &mut Rng) -> [(u32, Term); 3] {
+    let vars = &[0, 1, 2];
+    let scope = Scope { vars, firsts: vars, fns: FIRST, own: None };
+    [0, 1, 2].map(|x| (x, term(rng, 1, scope)))
+}
+
+/// `pattern` with its variables given `values`, except that the variable
+/// that comes `odd`th, if there is one, gets a value of its own.
+fn instance(pattern: &Term, values: &[(u32, Term)], odd: Option<(u32, Term)>) -> Term {
+    let seen = std::cell::Cell::new(0);
+    replace(pattern, &|tail| match tail {
+        Tail::Var(x) => {
+            let i = seen.replace(seen.get() + 1);
+            let odd = odd.as_ref().filter(|(n, _)| *n == i).map(|(_, u)| u);
+            odd.or_else(|| values.iter().find(|(y, _)| x == y).map(|(_, u)| u)).cloned()
+        }
+        _ => None,
+    })
+}
+
+/// Puts `part` inside a few random bits and calls, and returns the path to it.
+fn bury(rng: &mut Rng, part: Term, fns: u32) -> (Term, Vec<Step>) {
+    let (mut t, mut path) = (part, Vec::new());
+    let vars = &[0, 1, 2];
+    for _ in 0..rng.below(4) {
+        let other = term(rng, 1, Scope { vars, firsts: vars, fns: FIRST, own: None });
+        let step;
+        (t, step) = match rng.below(3) {
+            0 => (t.after([rng.below(2) == 1]), Step::S),
+            1 => (Term::call(rng.below(u64::from(FIRST)) as u32, t, other), Step::A),
+            _ => (Term::call(rng.below(u64::from(fns)) as u32, other, t), Step::B),
+        };
+        path.insert(0, step);
+    }
+    (t, path)
+}
+
+#[test]
+fn accepted_rewrites_are_true() {
+    let cases = cases();
+    let mut rng = Rng(0x50d4_b101);
+    let mut accepted = 0;
+    let basic = parse(BASIC_DEFINITIONS).unwrap();
+    for _ in 0..cases {
+        // One random function, and two theorems that random terms equal
+        // their normal forms, so that equations come in many shapes.
+        let vars = &[0, 1, 2];
+        let step = Scope { vars: &[0, 1], firsts: &[0], fns: FIRST, own: Some(FIRST) };
+        let base = term(&mut rng, 1, Scope { vars: &[1], firsts: &[], fns: FIRST, own: None });
+        let bodies = [base, term(&mut rng, 2, step), term(&mut rng, 2, step)];
+        let mut program = basic.clone();
+        program.push(Command::Define(bodies));
+        let definitions = program.clone();
+        let fns = FIRST + 1;
+        for _ in 0..2 {
+            let t = term(&mut rng, 2, Scope { vars, firsts: vars, fns, own: None });
+            program.push(Command::Rewrite(Fact::Term(t), vec![Step::B], None));
+        }
+        let mut checker = Checker::default();
+        program.iter().for_each(|cmd| checker.run(cmd).unwrap());
+
+        // Choose an equation, and bury an instance of one of its sides.
+        let eqn = match rng.below(2) {
+            0 => Eqn::Thm(rng.below(2) as u32),
+            _ => {
+                let case = [Case::E, Case::Zero, Case::One][rng.below(3) as usize];
+                Eqn::Fn(rng.below(u64::from(fns)) as u32, case)
+            }
+        };
+        let (left, right) = checker.statement(eqn).unwrap();
+        let pattern = if rng.below(2) == 0 { left } else { right };
+        let odd = (rng.below(4) == 0).then(|| (rng.below(3) as u32, values(&mut rng)[0].1.clone()));
+        let part = instance(&pattern, &values(&mut rng), odd);
+        let (t, inner) = bury(&mut rng, part, fns);
+        let side = if rng.below(2) == 0 { Step::A } else { Step::B };
+        let path = [side].into_iter().chain(inner).collect();
+        let rewrite = Command::Rewrite(Fact::Term(t), path, Some(eqn));
+        program.push(rewrite.clone());
+        if checker.run(&rewrite).is_err() {
+            continue;
+        }
+        // Test the first normalizing rewrite too, along with this one.
+        for n in [0, 2] {
+            let (left, right) = checker.statement(Eqn::Thm(n)).unwrap();
+            accepted += u32::from(n == 2 && left != right);
+            assert!(
+                holds(&mut rng, &definitions, &left, &right),
+                "the checker proved something false, t{n}:\n{}",
+                print(&program).unwrap()
+            );
+        }
+    }
+    eprintln!("{accepted} of {cases} random rewrites accepted");
     assert!(accepted > cases / 10, "only {accepted} of {cases} were accepted");
 }

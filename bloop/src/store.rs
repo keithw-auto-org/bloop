@@ -165,6 +165,17 @@ impl Store {
         self.bits(&t.bits, tail)
     }
 
+    /// A term written out as syntax, undoing `add`.
+    pub fn term(&self, t: Id) -> Term {
+        let (bits, tail) = self.split_bits(t);
+        let tail = match self.node(tail) {
+            Node::Var(x) => Tail::Var(x),
+            Node::Call(f, a, b) => Tail::Call(f, Box::new(self.term(a)), Box::new(self.term(b))),
+            Node::E | Node::Bit(..) => Tail::E,
+        };
+        Term { bits, tail }
+    }
+
     pub fn node(&self, t: Id) -> Node {
         if t.bits != 1 {
             return Node::Bit(t.bits & 1 == 1, Id { bits: t.bits >> 1, ..t });
