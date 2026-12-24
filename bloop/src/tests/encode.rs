@@ -1,18 +1,14 @@
 //! `encode` and `pack`, as the inverses of `decode` and `unpad`.
 
-use super::asm::program;
-use super::{APPEND_ASSOCIATIVE, BASIC_DEFINITIONS, NOT_NOT, REVERSE_TWICE};
+use super::to_bits;
 use crate::term::{bit, call, e, var};
 use crate::{Case, Command, Eqn, Fact, Step, Term, decode, encode, pack, unpad};
 use std::rc::Rc;
 
 #[test]
-fn doc_examples_encode_to_their_bits() {
-    let with_proof = format!("{BASIC_DEFINITIONS}{NOT_NOT}");
-    for src in [APPEND_ASSOCIATIVE, REVERSE_TWICE, BASIC_DEFINITIONS, &with_proof] {
-        let bits = program(src);
-        assert_eq!(encode(&decode(&bits).unwrap()), bits);
-    }
+fn append_encodes_to_its_bits() {
+    let bits = to_bits("00  10 110  01 0 11 0 10 0 10 110  01 1 11 0 10 0 10 110");
+    assert_eq!(encode(&decode(&bits).unwrap()), bits);
 }
 
 #[test]

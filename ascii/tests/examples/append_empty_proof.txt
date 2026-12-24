@@ -1,0 +1,8 @@
+define e 0.f8 v0 v1 1.f8 v0 v1
+rewrite f5 e e B f5@e
+rewrite f5 0.v0 e B f5@0
+rewrite f5 1.v0 e B f5@1
+induct f8 v1 f5 v0 e t5 t6 t7
+induct f8 v1 v0 e 0.v0 1.v0
+rewrite t9 A t8
+qed t10 f5 v0 e v0

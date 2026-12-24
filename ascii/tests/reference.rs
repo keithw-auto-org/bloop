@@ -7,54 +7,17 @@ use bloop_ascii::{parse, print};
 use common::Rng;
 use std::rc::Rc;
 
-/// The worked examples from the design doc, in canonical ASCII.
-const APPEND_ASSOCIATIVE: &str = "\
-define v1 0.f0 v0 v1 1.f0 v0 v1
-rewrite f0 f0 e v1 v2 B
-rewrite f0 f0 0.v0 v1 v2 B
-rewrite f0 f0 1.v0 v1 v2 B
-induct f0 f0 v1 v2 f0 f0 v0 v1 v2 t0 t1 t2
-rewrite f0 f0 v0 v1 v2 B t3
-qed t4 f0 f0 v0 v1 v2 f0 v0 f0 v1 v2
-";
-
-const REVERSE_TWICE: &str = "\
-define v1 f0 v0 0.v1 f0 v0 1.v1
-define f0 v1 e f1 v0 0.v1 f1 v0 1.v1
-rewrite f0 f0 e v1 e BA f0@e
-rewrite f0 f0 0.v0 v1 e BA f0@0
-rewrite f0 f0 1.v0 v1 e BA f0@1
-induct f1 v1 f0 f0 v0 v1 e t0 t1 t2
-rewrite f0 0.v1 v0 A f0@0
-rewrite f0 1.v1 v0 A f0@1
-induct f1 v1 f0 v1 v0 f0 v1 e t4 t5
-rewrite t6 A t3
-qed t7 f0 f0 v0 v1 e f0 v1 v0
-rewrite f0 f0 v0 e e B t7
-rewrite t8 B f0@e
-qed t9 f0 f0 v0 e e v0
-";
-
-const BASIC_DEFINITIONS_AND_NOT_NOT: &str = "\
-define 1 e e
-define e v1 v1
-define e v0 v0
-define e 1 e
-define e e 1
-define v1 0.f5 v0 v1 1.f5 v0 v1
-define f0 v1 e f1 f3 v1 e f6 v0 f2 v1 e f1 f4 v1 e f6 v0 f2 v1 e
-define 1 1.v0 0.f7 v0 e
-rewrite f0 f0 e e e B
-rewrite f0 f0 0.v0 e e B
-rewrite f0 f0 1.v0 e e B
-induct f1 1 f0 f0 v0 e e t0 t1 t2
-rewrite f0 f0 v0 e e B t3
-qed t4 f0 f0 v0 e e f1 v0 1
-";
+/// Examples from the design doc, in canonical ASCII.
+const EXAMPLES: [&str; 4] = [
+    include_str!("examples/append_associative.txt"),
+    include_str!("examples/reverse_twice.txt"),
+    include_str!("examples/addition.txt"),
+    include_str!("examples/basic_definitions.txt"),
+];
 
 #[test]
 fn doc_examples_parse_check_and_print_back() {
-    for text in [APPEND_ASSOCIATIVE, REVERSE_TWICE, BASIC_DEFINITIONS_AND_NOT_NOT] {
+    for text in EXAMPLES {
         let commands = parse(text).unwrap();
         check_bits(&encode(&commands)).unwrap();
         assert_eq!(print(&commands).unwrap(), text);

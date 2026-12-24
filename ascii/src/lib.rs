@@ -38,28 +38,40 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
     Ok(commands)
 }
 
+/// Checks a program given in canonical ASCII: certifies the parse, then
+/// checks the program.
+pub fn check(text: &str) -> Result<()> {
+    let program = bloop::encode(&certify(text)?);
+    on_large_stack(move || bloop::check_bits(&program))
+}
+
+/// Runs `f` on a thread with a large stack, since the checker's
+/// normalization recurses once per bit of a long input.
+fn on_large_stack(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(f)
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "the checker panicked".to_string())?
+}
+
 /// Checks that the Bloop printer prints the bits of `program`, which need
 /// not be a well-formed program, as exactly `text`.
 ///
 /// The check is a Bloop program: the printer, then a normalizing rewrite of
-/// `f60 program e` and a `qed` confirming the text. It runs on a thread with
-/// a large stack, since building, encoding, and normalizing its literals
-/// recurse once per bit.
+/// `f60 program e` and a `qed` confirming the text. Building, encoding, and
+/// normalizing its literals recurse once per bit, so it runs on a large stack.
 pub fn check_printed(program: Vec<bool>, text: Vec<u8>) -> Result<()> {
-    std::thread::Builder::new()
-        .stack_size(1 << 30)
-        .spawn(move || {
-            let program = literal(&program);
-            let printed = literal(&text_bits(&text));
-            let call = |x: &Rc<Term>| call(PRINT, x.clone(), e());
-            let mut certificate = parse(PRINTER)?;
-            certificate.push(Command::Rewrite(Fact::Term(call(&program)), vec![Step::B], None));
-            certificate.push(Command::Qed(Eqn::Thm(0), call(&program), printed));
-            bloop::check_bits(&bloop::encode(&certificate))
-        })
-        .map_err(|e| e.to_string())?
-        .join()
-        .map_err(|_| "the checker panicked".to_string())?
+    on_large_stack(move || {
+        let program = literal(&program);
+        let printed = literal(&text_bits(&text));
+        let call = |x: &Rc<Term>| call(PRINT, x.clone(), e());
+        let mut certificate = parse(PRINTER)?;
+        certificate.push(Command::Rewrite(Fact::Term(call(&program)), vec![Step::B], None));
+        certificate.push(Command::Qed(Eqn::Thm(0), call(&program), printed));
+        bloop::check_bits(&bloop::encode(&certificate))
+    })
 }
 
 /// Bits as a Bloop literal.

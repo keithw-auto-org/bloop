@@ -56,10 +56,13 @@ fn every_kind_of_atom() {
 
 #[test]
 fn doc_examples() {
+    let basic = include_str!("examples/basic_definitions.txt");
+    let not_not = format!("{basic}{}", include_str!("examples/not_not_proof.txt"));
     for text in [
         include_str!("examples/append_associative.txt"),
         include_str!("examples/reverse_twice.txt"),
-        include_str!("examples/not_not.txt"),
+        include_str!("examples/addition.txt"),
+        &not_not,
     ] {
         assert_eq!(certify(text).unwrap(), parse(text).unwrap());
     }
