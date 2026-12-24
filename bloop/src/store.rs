@@ -31,6 +31,7 @@ pub enum Node {
 }
 
 /// A node, and facts about the term it is the root of.
+#[derive(Clone)]
 struct Entry {
     node: Node,
     /// The term has no variables.
@@ -39,7 +40,7 @@ struct Entry {
     fns: u64,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Store {
     entries: Vec<Entry>,
     index: HashMap<Node, Id>,
@@ -117,6 +118,42 @@ impl Store {
     /// Whether `t` has no variables or calls: just bits, then `e`.
     pub fn is_literal(&self, t: Id) -> bool {
         self.is_closed(t) && self.fns(t) == 0
+    }
+
+    /// How many distinct terms there are.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Drops every term that is not part of one of `roots`, and renumbers
+    /// the rest. Returns each old term's new index, if it was kept.
+    pub fn collect(&mut self, roots: impl IntoIterator<Item = Id>) -> Vec<Option<Id>> {
+        let mut keep = vec![false; self.len()];
+        roots.into_iter().for_each(|t| keep[t as usize] = true);
+        // A term's parts are always added before it. So going down from the
+        // newest term reaches each one after every term it is part of...
+        for t in (0..self.len()).rev() {
+            match self.entries[t].node {
+                Node::Bit(_, a) if keep[t] => keep[a as usize] = true,
+                Node::Call(_, a, b) if keep[t] => {
+                    keep[a as usize] = true;
+                    keep[b as usize] = true;
+                }
+                _ => {}
+            }
+        }
+        // ...and going back up reaches each one after its parts.
+        let old = std::mem::take(self);
+        let mut moved = vec![None; keep.len()];
+        for (t, entry) in old.entries.into_iter().enumerate().filter(|(t, _)| keep[*t]) {
+            let part = |a: Id| moved[a as usize].expect("a kept term's parts are kept");
+            moved[t] = Some(self.intern(match entry.node {
+                Node::Bit(b, a) => Node::Bit(b, part(a)),
+                Node::Call(f, a, b) => Node::Call(f, part(a), part(b)),
+                node => node,
+            }));
+        }
+        moved
     }
 
     /// Whether `ok` holds of every node in `t`.

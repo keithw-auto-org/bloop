@@ -5,7 +5,7 @@ mod encode;
 
 use crate::eval::{Memo, normalize};
 use crate::store::{Id, Store, Subst};
-use crate::{Command, Step, Term, decode};
+use crate::{Case, Command, Eqn, Fact, Step, Term, check_bits, decode, encode as to_program};
 
 /// Bits, then `rest`.
 fn bits(bits: &str, rest: Term) -> Term {
@@ -148,4 +148,80 @@ fn long_runs_of_bits_need_no_stack() {
     assert_eq!(s.at(open, &path), Some(v0));
     assert_eq!(s.replace_at(open, &path, e), Some(closed));
     assert_eq!(normalize(&mut s, &[], &mut Memo::default(), open), open);
+}
+
+#[test]
+fn collecting_keeps_exactly_what_roots_need() {
+    let mut s = Store::default();
+    let kept = [call(2, bits("01", var(0)), bits("0110", e())), bits("110", e()), var(7)];
+    let dropped = [call(2, var(0), var(7)), bits("0110", var(7)), call(3, e(), e())];
+    let mut roots = Vec::new();
+    for (k, d) in kept.iter().zip(&dropped) {
+        s.add(d);
+        roots.push(s.add(k));
+    }
+    let moved = s.collect(roots.iter().copied());
+    // Nothing is left but the kept terms and their parts...
+    let mut fresh = Store::default();
+    kept.iter().for_each(|t| _ = fresh.add(t));
+    assert_eq!(s.len(), fresh.len());
+    // ...at the indices reported, where adding them again finds them.
+    for (t, old) in kept.iter().zip(roots) {
+        assert_eq!(Some(s.add(t)), moved[old as usize]);
+    }
+    assert_eq!(s.len(), fresh.len());
+}
+
+#[test]
+fn the_memo_survives_a_collection() {
+    // f0 is append. The first terms are garbage, so that collecting moves the rest.
+    let mut s = Store::default();
+    s.add(&call(9, bits("0011", var(8)), bits("1010", var(9))));
+    let step = |b| bits(b, call(0, var(0), var(1)));
+    let def = [var(1), step("0"), step("1")].map(|t| s.add(&t));
+    let (t, normal) = (call(0, bits("01", e()), bits("10", var(5))), bits("0110", var(5)));
+    let mut memo = Memo::default();
+    let old = s.add(&t);
+    let v = normalize(&mut s, &[def], &mut memo, old);
+    for keep_result in [true, false] {
+        let (mut s, mut memo) = (s.clone(), memo.clone());
+        let roots = def.into_iter().chain([old]).chain(keep_result.then_some(v));
+        let moved = s.collect(roots);
+        memo.update(&moved);
+        let def = def.map(|t| moved[t as usize].unwrap());
+        let result = normalize(&mut s, &[def], &mut memo, moved[old as usize].unwrap());
+        assert_eq!(result, s.add(&normal));
+    }
+}
+
+/// Appending `n` bits to `v0`, one unfolding per command, then a `qed` of
+/// the last theorem and one of the first, which `first` says how to state.
+fn chain(n: usize, first: Term) -> Vec<bool> {
+    let lit = |k: usize| Term::literal(vec![true; k]);
+    let ones = |k: usize, t: Term| t.after(vec![true; k]);
+    let step = |b| bits(b, call(0, var(0), var(1)));
+    let mut program = vec![Command::Define([var(1), step("0"), step("1")])];
+    let start = call(0, lit(n), var(0));
+    for i in 0..=n {
+        let fact = match i {
+            0 => Fact::Term(start.clone()),
+            _ => Fact::Eqn(Eqn::Thm(i as u32 - 1)),
+        };
+        let path = [Step::B].into_iter().chain(vec![Step::S; i]).collect();
+        let case = if i < n { Case::One } else { Case::E };
+        program.push(Command::Rewrite(fact, path, Some(Eqn::Fn(0, case))));
+    }
+    program.push(Command::Qed(Eqn::Thm(n as u32), start.clone(), ones(n, var(0))));
+    program.push(Command::Qed(Eqn::Thm(0), start, first));
+    to_program(&program)
+}
+
+#[test]
+fn a_long_proof_outlives_its_early_terms() {
+    // Long enough to collect many times over, in any build, while the first
+    // theorem is still needed.
+    let n = 600;
+    let first = |k| call(0, Term::literal(vec![true; k]), var(0)).after([true]);
+    assert_eq!(check_bits(&chain(n, first(n - 1))), Ok(()));
+    assert!(check_bits(&chain(n, first(n - 2))).is_err());
 }

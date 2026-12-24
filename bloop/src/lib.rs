@@ -65,9 +65,63 @@ pub fn check_bytes(bytes: &[u8]) -> Result<()> {
 
 /// Checks a program given as its bits.
 pub fn check_bits(bits: &[bool]) -> Result<()> {
-    let mut checker = Checker::default();
-    for (i, cmd) in decode(bits)?.iter().enumerate() {
-        checker.run(cmd).map_err(|e| format!("command {i}: {e}"))?;
+    let commands = decode(bits)?;
+    let last_use = last_uses(&commands);
+    let (mut checker, mut made) = (Checker::default(), 0);
+    for (i, cmd) in commands.into_iter().enumerate() {
+        checker.run(&cmd).map_err(|e| format!("command {i}: {e}"))?;
+        // Forget the theorems this command was the last to use, or made for no use.
+        let mut done = cmd.theorems();
+        if cmd.makes_theorem() {
+            done.push(made);
+            made += 1;
+        }
+        done.retain(|&n| last_use[n as usize] == i);
+        done.into_iter().for_each(|n| checker.forget(n));
     }
     Ok(())
+}
+
+/// For each theorem a program makes, the last command that cites it, or the
+/// command that makes it if none does.
+fn last_uses(commands: &[Command]) -> Vec<usize> {
+    let mut last = Vec::new();
+    for (i, cmd) in commands.iter().enumerate() {
+        for n in cmd.theorems() {
+            // Citing a theorem that doesn't exist yet is an error, found later.
+            if let Some(last) = last.get_mut(n as usize) {
+                *last = i;
+            }
+        }
+        if cmd.makes_theorem() {
+            last.push(i);
+        }
+    }
+    last
+}
+
+impl Command {
+    /// Whether this command makes a theorem.
+    fn makes_theorem(&self) -> bool {
+        matches!(self, Command::Rewrite(..) | Command::Induct(..))
+    }
+
+    /// The theorems this command cites.
+    fn theorems(&self) -> Vec<u32> {
+        let (facts, eqn): (&[Fact], _) = match self {
+            Command::Define(_) => (&[], None),
+            Command::Rewrite(fact, _, eqn) => (std::slice::from_ref(fact), *eqn),
+            Command::Induct(_, _, _, facts) => (facts, None),
+            Command::Qed(eqn, ..) => (&[], Some(*eqn)),
+        };
+        let in_facts = facts.iter().filter_map(|fact| match fact {
+            Fact::Eqn(eqn) => Some(*eqn),
+            Fact::Term(_) => None,
+        });
+        let theorem = |eqn| match eqn {
+            Eqn::Thm(n) => Some(n),
+            Eqn::Fn(..) => None,
+        };
+        in_facts.chain(eqn).filter_map(theorem).collect()
+    }
 }

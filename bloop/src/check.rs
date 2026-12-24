@@ -14,10 +14,17 @@ pub struct Checker {
     store: Store,
     /// Each function's `[base, step0, step1]`.
     defs: Vec<Def>,
-    theorems: Vec<Equation>,
+    /// `None` for a theorem that has been forgotten.
+    theorems: Vec<Option<Equation>>,
     /// Calls already unfolded: a cache, with no effect on what is accepted.
     memo: Memo,
+    /// How many terms the store held after the last collection.
+    kept: usize,
 }
+
+/// Collections wait until the store has at least this many terms, except in
+/// debug builds, so that every test exercises them.
+const MIN_COLLECTION: usize = if cfg!(debug_assertions) { 0 } else { 1 << 16 };
 
 fn ensure(ok: bool, msg: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(msg.into()) }
@@ -32,8 +39,26 @@ impl Checker {
             Command::Rewrite(fact, path, eqn) => self.rewrite(fact, path, *eqn)?,
             Command::Induct(f, p, t, facts) => self.induct(*f, p, t, facts)?,
         };
-        self.theorems.push(theorem);
+        self.theorems.push(Some(theorem));
         Ok(())
+    }
+
+    /// Forgets theorem `tN`, which no later command may cite, and drops the
+    /// terms no longer in use once they may be half of the store.
+    pub fn forget(&mut self, n: u32) {
+        self.theorems[n as usize] = None;
+        if self.store.len() < MIN_COLLECTION.max(2 * self.kept) {
+            return;
+        }
+        let theorems = self.theorems.iter_mut().flatten();
+        let mut roots: Vec<&mut Id> = theorems.flat_map(|(lhs, rhs)| [lhs, rhs]).collect();
+        roots.extend(self.defs.iter_mut().flatten());
+        let moved = self.store.collect(roots.iter().map(|t| **t));
+        for t in roots {
+            *t = moved[*t as usize].expect("roots are kept");
+        }
+        self.memo.update(&moved);
+        self.kept = self.store.len();
     }
 
     fn define(&mut self, bodies: &[Term; 3]) -> Result<()> {
@@ -83,8 +108,8 @@ impl Checker {
                 Ok((self.store.call(f, arg, v1), body))
             }
             Eqn::Thm(n) => {
-                let theorem = self.theorems.get(n as usize);
-                theorem.copied().ok_or_else(|| "no such theorem yet".into())
+                let theorem = self.theorems.get(n as usize).copied().flatten();
+                theorem.ok_or_else(|| "no such theorem".into())
             }
         }
     }

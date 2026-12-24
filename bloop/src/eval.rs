@@ -21,13 +21,25 @@ pub type Def = [Id; 3];
 
 /// Normal forms already found. Definitions never change, so an entry stays
 /// right for the whole check.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Memo {
     /// For calls `fN a b` of normal terms.
     calls: HashMap<(u32, Id, Id), Id>,
     /// For calls outside any body, so that a shared subterm of the term
     /// being normalized is evaluated once.
     terms: HashMap<Id, Id>,
+}
+
+impl Memo {
+    /// Updates the memo after a collection that `moved` each term, dropping
+    /// what it knew about terms that are gone.
+    pub fn update(&mut self, moved: &[Option<Id>]) {
+        let to = |t: Id| moved[t as usize];
+        let calls = std::mem::take(&mut self.calls).into_iter();
+        let terms = std::mem::take(&mut self.terms).into_iter();
+        self.calls = calls.filter_map(|((f, a, b), v)| Some(((f, to(a)?, to(b)?), to(v)?))).collect();
+        self.terms = terms.filter_map(|(t, v)| Some((to(t)?, to(v)?))).collect();
+    }
 }
 
 /// The variables of the body being evaluated, as an index into the

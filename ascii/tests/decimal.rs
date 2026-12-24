@@ -49,6 +49,18 @@ fn small_numbers() {
 }
 
 #[test]
+fn many_numbers_in_one_program() {
+    // Each number twice, far apart, so that remembered results are used
+    // again after the checker has collected the terms in between.
+    let mut src = DECIMAL.to_string();
+    for i in 0..600 {
+        let (n, s) = (numeral(i % 300), text(&(i % 300).to_string()));
+        src += &format!("rewrite f16 {n} e B\nqed t{i} f16 {n} e {s}\n");
+    }
+    bloop::check_bits(&bloop::encode(&parse(&src).unwrap())).unwrap();
+}
+
+#[test]
 fn large_numbers() {
     for n in [999, 1000, 1009, 4096, 65535, 99999, 123_456_789, (1 << 31) - 1, u32::MAX as u64] {
         check(&prints(&numeral(n), &n.to_string())).unwrap();
