@@ -1,15 +1,15 @@
-//! Canonical ASCII: a reference printer and parser, in Rust.
+//! Canonical ASCII: the Bloop printer that defines it, and a reference
+//! printer and parser in Rust.
 //!
-//! Canonical ASCII is defined by a printer written in Bloop (in `lib/`, so
-//! far only its decimal numbers): a text is the canonical form of a program
-//! exactly when the Bloop printer prints that program as that text. Parsing
-//! needs no Bloop parser. Any parser, such as the one here, finds a
-//! candidate program, and normalizing the Bloop printer on it certifies the
-//! result.
+//! Canonical ASCII is defined by a printer written in Bloop, `PRINTER`: a
+//! text is the canonical form of a program exactly when the Bloop printer
+//! prints that program as that text. Parsing needs no Bloop parser. Any
+//! parser, such as the one here, finds a candidate program, and `certify`
+//! confirms it with a Bloop proof, checked by the Bloop checker.
 //!
-//! So nothing here is trusted. The printer is the oracle that the Bloop
-//! printer is tested against, and the parser is a convenience whose answers
-//! the Bloop printer checks.
+//! So the Rust code here is not trusted. Its printer is the oracle that the
+//! Bloop printer is tested against, and its parser is a convenience whose
+//! answers `certify` checks.
 //!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
@@ -17,6 +17,60 @@
 
 use bloop::{Case, Command, Eqn, Fact, Result, Step, Term};
 use std::rc::Rc;
+
+/// The Bloop printer that defines canonical ASCII, in canonical ASCII:
+/// `lib/decimal.bloop`, then `printer.bloop`, which the build generates
+/// with `tools/gen_printer.py`. See `lib/printer.md`.
+pub const PRINTER: &str = concat!(
+    include_str!("../lib/decimal.bloop"),
+    include_str!(concat!(env!("OUT_DIR"), "/printer.bloop"))
+);
+
+/// The printer's main function: `f60 x e` is the canonical text of the program x.
+pub const PRINT: u32 = 60;
+
+/// Parses canonical ASCII and certifies the result. The reference parser
+/// finds a program; then the Bloop checker checks a proof that the Bloop
+/// printer prints that program as exactly `text`.
+pub fn certify(text: &str) -> Result<Vec<Command>> {
+    let commands = parse(text)?;
+    check_printed(bloop::encode(&commands), text.as_bytes().to_vec())?;
+    Ok(commands)
+}
+
+/// Checks that the Bloop printer prints the bits of `program`, which need
+/// not be a well-formed program, as exactly `text`.
+///
+/// The check is a Bloop program: the printer, then a normalizing rewrite of
+/// `f60 program e` and a `qed` confirming the text. It runs on a thread with
+/// a large stack, since building, encoding, and normalizing its literals
+/// recurse once per bit.
+pub fn check_printed(program: Vec<bool>, text: Vec<u8>) -> Result<()> {
+    std::thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || {
+            let program = literal(&program);
+            let printed = literal(&text_bits(&text));
+            let call = |x: &Rc<Term>| call(PRINT, x.clone(), e());
+            let mut certificate = parse(PRINTER)?;
+            certificate.push(Command::Rewrite(Fact::Term(call(&program)), vec![Step::B], None));
+            certificate.push(Command::Qed(Eqn::Thm(0), call(&program), printed));
+            bloop::check_bits(&bloop::encode(&certificate))
+        })
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "the checker panicked".to_string())?
+}
+
+/// Bits as a Bloop literal.
+fn literal(bits: &[bool]) -> Rc<Term> {
+    bits.iter().rev().fold(e(), |t, &b| bit(b, t))
+}
+
+/// Text as bits: each byte, least significant bit first.
+fn text_bits(text: &[u8]) -> Vec<bool> {
+    text.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1)).collect()
+}
 
 fn e() -> Rc<Term> {
     Rc::new(Term::E)
