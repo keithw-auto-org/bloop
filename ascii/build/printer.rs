@@ -19,7 +19,7 @@ const DROP: u32 = 6;
 const DECIMAL: u32 = 16;
 
 /// The first function number after `decimal.bloop`'s.
-const FIRST: u32 = 17;
+const FIRST: u32 = DECIMAL + 1;
 
 /// A byte that never appears in canonical ASCII, printed for malformed programs.
 const ERROR_BYTE: &str = "00000000";
@@ -75,27 +75,35 @@ fn error_state(text: &str) -> Term {
     lit(&format!("{}{}", code_of(text), Err.code()), E)
 }
 
-/// The stack symbols, whose 5-bit codes are their positions. `Err`, at
-/// 00000, is also what an empty stack reads as.
-#[derive(Clone, Copy)]
-enum Sym {
+// Derive the encoding (enum discriminant) and the dispatch order together.
+macro_rules! symbols {
+    ($($name:ident),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        enum Sym { $($name),+ }
+        const SYMBOLS: &[Sym] = &[$(Sym::$name),+];
+    };
+}
+
+// An empty stack reads as all zeros, so Err must come first.
+symbols! {
     Err, Cmd, Cmd0, Cmd1, Nl,
     TermF, TermF0, TermF1, TermR, TermR0, TermR1, BitF, BitR,
     IdxM, IdxD, Fact, Eqn, Case, Case1,
     PathS, PathS0, PathS1, Path, Path0, Path1, Just,
 }
-
 use Sym::*;
 
-const SYMBOLS: [Sym; 26] = [
-    Err, Cmd, Cmd0, Cmd1, Nl, TermF, TermF0, TermF1, TermR, TermR0, TermR1, BitF, BitR,
-    IdxM, IdxD, Fact, Eqn, Case, Case1, PathS, PathS0, PathS1, Path, Path0, Path1, Just,
-];
+const SYMBOL_BITS: usize = 5;
+const _: () = assert!(Err as usize == 0 && SYMBOLS.len() <= 1 << SYMBOL_BITS);
 
 impl Sym {
     fn code(self) -> String {
-        format!("{:05b}", self as u8)
+        format!("{:0width$b}", self as usize, width = SYMBOL_BITS)
     }
+}
+
+fn stack_code(syms: &[Sym]) -> String {
+    syms.iter().map(|s| s.code()).collect()
 }
 
 /// `zero` or `one`, by the bit `b`.
@@ -190,34 +198,34 @@ impl Helpers {
     /// the input bit followed by the stack below the symbol.
     fn action(&self, sym: Sym, b: bool) -> Term {
         let rest = || call(TAIL, V1, E);
-        // Print `text`, then push `syms` (with `extra` bits after the first) onto the rest.
-        let say = |text: &str, syms: &[Sym], extra: &str| {
-            let codes: Vec<String> = syms.iter().map(|s| s.code()).collect();
-            let (first, others) = codes.split_first().map_or(("", &[][..]), |(f, o)| (f, o));
-            lit(&format!("{}{first}{extra}{}", code_of(&ascii(text)), others.concat()), rest())
+        let emit = |text: &str, stack: String| {
+            lit(&format!("{}{stack}", code_of(&ascii(text))), rest())
         };
-        let pop = |text: &str| say(text, &[], "");
-        let push = |syms: &[Sym]| say("", syms, "");
-        // Print `text`, then begin reading an index (an empty code after IdxM), then `then`.
-        let index = |text: &str, then: &[Sym]| say(text, &[&[IdxM], then].concat(), "0");
+        let say = |text: &str, syms: &[Sym]| emit(text, stack_code(syms));
+        let pop = |text: &str| say(text, &[]);
+        let push = |syms: &[Sym]| say("", syms);
+        // Only IdxM and IdxD carry data. Start with the empty index code.
+        let index = |text: &str, then: &[Sym]| {
+            emit(text, format!("{}0{}", IdxM.code(), stack_code(then)))
+        };
         let error = || error_state(ERROR_BYTE);
         let digit = if b { "1" } else { "0" };
         match sym {
             Err => error_state(""),
             Cmd => push(&[pick(b, Cmd0, Cmd1)]),
-            Nl => say("\n", &[pick(b, Cmd0, Cmd1)], ""),
-            Cmd0 if !b => say("define", &[TermF, TermF, TermF, Nl], ""),
-            Cmd0 => say("rewrite", &[Fact, PathS, Just, Nl], ""),
+            Nl => say("\n", &[pick(b, Cmd0, Cmd1)]),
+            Cmd0 if !b => say("define", &[TermF, TermF, TermF, Nl]),
+            Cmd0 => say("rewrite", &[Fact, PathS, Just, Nl]),
             Cmd1 if !b => index("induct f", &[TermF, TermF, Fact, Fact, Fact, Nl]),
-            Cmd1 => say("qed", &[Eqn, TermF, TermF, Nl], ""),
+            Cmd1 => say("qed", &[Eqn, TermF, TermF, Nl]),
             TermF => push(&[pick(b, TermF0, TermF1)]),
             TermF0 => if b { push(&[BitF]) } else { pop(" e") },
             TermF1 => if b { index(" f", &[TermF, TermF]) } else { index(" v", &[]) },
             TermR => push(&[pick(b, TermR0, TermR1)]),
             TermR0 => if b { push(&[BitR]) } else { pop("") },
             TermR1 => if b { index(".f", &[TermF, TermF]) } else { index(".v", &[]) },
-            BitF => say(&format!(" {digit}"), &[TermR], ""),
-            BitR => say(digit, &[TermR], ""),
+            BitF => say(&format!(" {digit}"), &[TermR]),
+            BitR => say(digit, &[TermR]),
             IdxM if b => push(&[IdxD]),
             IdxM => {
                 // The index is complete, and its code is the rest. Print its
@@ -228,17 +236,17 @@ impl Helpers {
                 let good = append(decimal, call(self.after, rest(), E));
                 concat([and(ok(), good), and(not(ok()), error())])
             }
-            IdxD => say("", &[IdxM], &format!("1{digit}")),
+            IdxD => emit("", format!("{}1{digit}", IdxM.code())),
             Fact => push(&[pick(b, TermF, Eqn)]),
             Eqn => if b { index(" t", &[]) } else { index(" f", &[Case]) },
             Case => if b { push(&[Case1]) } else { pop("@e") },
             Case1 => pop(&format!("@{digit}")),
             PathS => push(&[pick(b, PathS0, PathS1)]),
-            PathS0 => if b { say(" S", &[Path], "") } else { error() }, // no empty paths
-            PathS1 => say(pick(b, " A", " B"), &[Path], ""),
+            PathS0 => if b { say(" S", &[Path]) } else { error() }, // no empty paths
+            PathS1 => say(pick(b, " A", " B"), &[Path]),
             Path => push(&[pick(b, Path0, Path1)]),
-            Path0 => if b { say("S", &[Path], "") } else { pop("") },
-            Path1 => say(pick(b, "A", "B"), &[Path], ""),
+            Path0 => if b { say("S", &[Path]) } else { pop("") },
+            Path1 => say(pick(b, "A", "B"), &[Path]),
             Just => if b { pop("") } else { push(&[Eqn]) },
         }
     }
@@ -261,10 +269,10 @@ pub fn generate() -> Vec<Command> {
     let mut d = Defs::default();
     let h = Helpers::define(&mut d);
 
-    // The dispatch tree: a function for each code prefix of length 4, 3, 2,
-    // 1, and 0, children first. Those for length 4 hold the actions.
+    // Define one function per proper prefix, children first. The deepest
+    // level holds the actions for the two possible final bits.
     let mut level: Vec<u32> = Vec::new();
-    for len in (0..5).rev() {
+    for len in (0..SYMBOL_BITS).rev() {
         level = (0..1usize << len)
             .map(|i| {
                 let [s0, s1] = [0, 1].map(|b| match level.get(2 * i + b) {
@@ -288,9 +296,10 @@ pub fn generate() -> Vec<Command> {
     // run: print the pending text, then dispatch on the next bit: the top
     // symbol is the stack's first five bits, and the bit goes before the rest.
     let stack = || call(h.after, V1, E);
-    let five = || lit("11111", E);
+    let width = Term::literal(vec![true; SYMBOL_BITS]);
     let step = |b: &str| {
-        let (top, below) = (call(h.take, five(), stack()), call(DROP, five(), stack()));
+        let top = call(h.take, width.clone(), stack());
+        let below = call(DROP, width.clone(), stack());
         call(dispatch, top, lit(b, below))
     };
     let pending = || call(h.unpair, V1, E);

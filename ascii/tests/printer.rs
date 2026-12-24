@@ -6,7 +6,7 @@
 mod common;
 
 use bloop::{Command, Fact, Term, check_bits, encode};
-use bloop_ascii::{PRINTER, certify, check_printed, parse, print};
+use bloop_ascii::{PRINT, PRINTER, certify, check_printed, parse, print};
 use common::Rng;
 
 /// Checks that the Bloop printer agrees with the reference printer on `commands`.
@@ -32,8 +32,11 @@ fn prints_bits(bits: &str, text: &[u8]) {
 
 #[test]
 fn printer_is_canonical_and_accepted() {
-    assert_eq!(print(&parse(PRINTER).unwrap()).unwrap(), PRINTER);
-    check_bits(&encode(&parse(PRINTER).unwrap())).unwrap();
+    let commands = parse(PRINTER).unwrap();
+    assert!(commands.iter().all(|cmd| matches!(cmd, Command::Define(_))));
+    assert_eq!(commands.len(), PRINT as usize + 1);
+    assert_eq!(print(&commands).unwrap(), PRINTER);
+    check_bits(&encode(&commands)).unwrap();
 }
 
 #[test]
