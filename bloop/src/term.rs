@@ -28,16 +28,16 @@ pub enum Step {
 }
 
 impl Term {
-    pub fn e() -> Term {
+    pub const fn e() -> Term {
         Term::literal(Vec::new())
     }
 
     /// The literal for some bits: the bits, then `e`.
-    pub fn literal(bits: Vec<bool>) -> Term {
+    pub const fn literal(bits: Vec<bool>) -> Term {
         Term { bits, tail: Tail::E }
     }
 
-    pub fn var(x: u32) -> Term {
+    pub const fn var(x: u32) -> Term {
         Term { bits: Vec::new(), tail: Tail::Var(x) }
     }
 

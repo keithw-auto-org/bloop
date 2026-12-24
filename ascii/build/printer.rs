@@ -8,7 +8,7 @@
 //! handled by a dispatch tree, one function per prefix of a symbol code,
 //! whose leaves are the actions.
 
-use std::fmt;
+use bloop::{Command, Term};
 
 /// Functions from `decimal.bloop`.
 const TAIL: u32 = 0;
@@ -24,53 +24,21 @@ const FIRST: u32 = 17;
 /// A byte that never appears in canonical ASCII, printed for malformed programs.
 const ERROR_BYTE: &str = "00000000";
 
-/// A term, displayed in canonical ASCII.
-#[derive(Clone)]
-enum Term {
-    E,
-    Bits(String, Box<Term>),
-    Var(u8),
-    Call(u32, Box<Term>, Box<Term>),
-}
-
-use Term::{E, Var};
-
-const V0: Term = Var(0);
-const V1: Term = Var(1);
-
-impl Term {
-    /// Appends this term's atoms, after leading `bits`.
-    fn atoms(&self, bits: &str, out: &mut Vec<String>) {
-        let dotted = |name: String| if bits.is_empty() { name } else { format!("{bits}.{name}") };
-        match self {
-            E if bits.is_empty() => out.push("e".into()),
-            E => out.push(bits.into()),
-            Term::Bits(more, rest) => rest.atoms(&format!("{bits}{more}"), out),
-            Var(x) => out.push(dotted(format!("v{x}"))),
-            Term::Call(f, a, b) => {
-                out.push(dotted(format!("f{f}")));
-                a.atoms("", out);
-                b.atoms("", out);
-            }
-        }
-    }
-}
-
-impl fmt::Display for Term {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let mut atoms = Vec::new();
-        self.atoms("", &mut atoms);
-        f.write_str(&atoms.join(" "))
-    }
-}
+const E: Term = Term::e();
+const V0: Term = Term::var(0);
+const V1: Term = Term::var(1);
 
 fn call(f: u32, a: Term, b: Term) -> Term {
-    Term::Call(f, Box::new(a), Box::new(b))
+    Term::call(f, a, b)
 }
 
 /// `bits`, then `rest`.
 fn lit(bits: &str, rest: Term) -> Term {
-    if bits.is_empty() { rest } else { Term::Bits(bits.into(), Box::new(rest)) }
+    rest.after(bits.bytes().map(|b| match b {
+        b'0' => false,
+        b'1' => true,
+        _ => panic!("invalid bit in {bits:?}"),
+    }))
 }
 
 fn and(c: Term, x: Term) -> Term {
@@ -87,9 +55,9 @@ fn append(x: Term, y: Term) -> Term {
 
 /// Appends several terms.
 fn concat<const N: usize>(parts: [Term; N]) -> Term {
-    let mut parts: Vec<Term> = parts.into_iter().filter(|p| !matches!(p, E)).collect();
-    let last = parts.pop().unwrap_or(E);
-    parts.into_iter().rev().fold(last, |rest, p| append(p, rest))
+    parts.into_iter().rev().filter(|p| *p != E)
+        .reduce(|rest, p| append(p, rest))
+        .unwrap_or(E)
 }
 
 /// ASCII text: each byte's bits, least significant first.
@@ -137,7 +105,7 @@ fn pick<T>(b: bool, zero: T, one: T) -> T {
 
 /// The definitions so far, numbered from `FIRST`.
 #[derive(Default)]
-struct Defs(Vec<[Term; 3]>);
+struct Defs(Vec<Command>);
 
 impl Defs {
     /// The number the next definition will get.
@@ -146,7 +114,7 @@ impl Defs {
     }
 
     fn define(&mut self, base: Term, step0: Term, step1: Term) -> u32 {
-        self.0.push([base, step0, step1]);
+        self.0.push(Command::Define([base, step0, step1]));
         self.next() - 1
     }
 
@@ -288,8 +256,8 @@ impl Helpers {
     }
 }
 
-/// The text of `printer.bloop`: one `define` per line.
-pub fn generate() -> String {
+/// Definitions for `printer.bloop`, in function number order.
+pub fn generate() -> Vec<Command> {
     let mut d = Defs::default();
     let h = Helpers::define(&mut d);
 
@@ -338,5 +306,5 @@ pub fn generate() -> String {
     let print = |x: Term| call(run, x, start());
     d.define(print(E), print(lit("0", V0)), print(lit("1", V0)));
 
-    d.0.iter().map(|[base, s0, s1]| format!("define {base} {s0} {s1}\n")).collect()
+    d.0
 }
