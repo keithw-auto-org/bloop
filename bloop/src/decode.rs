@@ -1,0 +1,201 @@
+//! Decoding the binary format: a prefix code read in one left-to-right pass.
+
+use crate::term::{bit, call, e, var};
+use crate::{Case, Command, Eqn, Fact, Result, Step, Term};
+use std::rc::Rc;
+
+/// Strips the storage padding (a `1`, then zeros to the byte boundary) and
+/// returns the program's bits.
+///
+/// Bits are read least significant first, so bit `i` of the program is bit
+/// `i % 8` of byte `i / 8`. Read as one little-endian integer, the file is
+/// then the program's bits as a Bloop numeral, followed by a final 1 bit as the end marker.
+pub fn unpad(bytes: &[u8]) -> Result<Vec<bool>> {
+    let mut bits: Vec<bool> = bytes
+        .iter()
+        .flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1))
+        .collect();
+    match bits.iter().rposition(|&b| b) {
+        Some(end) if bits.len() - end <= 8 => {
+            bits.truncate(end);
+            Ok(bits)
+        }
+        _ => Err("missing or misplaced end-of-program marker".into()),
+    }
+}
+
+/// Decodes a whole program into its commands.
+pub fn decode(bits: &[bool]) -> Result<Vec<Command>> {
+    let mut r = Reader { bits, pos: 0 };
+    let mut commands = Vec::new();
+    while r.pos < bits.len() {
+        commands.push(r.command()?);
+    }
+    Ok(commands)
+}
+
+struct Reader<'a> {
+    bits: &'a [bool],
+    pos: usize,
+}
+
+impl Reader<'_> {
+    fn bit(&mut self) -> Result<bool> {
+        let b = *self
+            .bits
+            .get(self.pos)
+            .ok_or("program ends partway through a command")?;
+        self.pos += 1;
+        Ok(b)
+    }
+
+    fn tag(&mut self) -> Result<(bool, bool)> {
+        Ok((self.bit()?, self.bit()?))
+    }
+
+    /// `(1 b)* 0`: a binary numeral, least significant bit first, with no trailing zero.
+    fn index(&mut self) -> Result<u32> {
+        let (mut n, mut width, mut last) = (0u32, 0, true);
+        while self.bit()? {
+            if width == u32::BITS {
+                return Err("index too large".into());
+            }
+            last = self.bit()?;
+            n |= u32::from(last) << width;
+            width += 1;
+        }
+        if last {
+            Ok(n)
+        } else {
+            Err("index has a trailing zero".into())
+        }
+    }
+
+    fn command(&mut self) -> Result<Command> {
+        Ok(match self.tag()? {
+            (false, false) => Command::Define([self.term()?, self.term()?, self.term()?]),
+            (false, true) => Command::Rewrite(self.fact()?, self.path()?, self.just()?),
+            (true, false) => Command::Induct(
+                self.index()?,
+                self.term()?,
+                self.term()?,
+                [self.fact()?, self.fact()?, self.fact()?],
+            ),
+            (true, true) => Command::Qed(self.eqn()?, self.term()?, self.term()?),
+        })
+    }
+
+    fn term(&mut self) -> Result<Rc<Term>> {
+        Ok(match self.tag()? {
+            (false, false) => e(),
+            (false, true) => bit(self.bit()?, self.term()?),
+            (true, false) => var(self.index()?),
+            (true, true) => call(self.index()?, self.term()?, self.term()?),
+        })
+    }
+
+    fn fact(&mut self) -> Result<Fact> {
+        Ok(if self.bit()? {
+            Fact::Eqn(self.eqn()?)
+        } else {
+            Fact::Term(self.term()?)
+        })
+    }
+
+    /// An equation to rewrite by, or `None` to normalize.
+    fn just(&mut self) -> Result<Option<Eqn>> {
+        Ok(if self.bit()? { None } else { Some(self.eqn()?) })
+    }
+
+    fn eqn(&mut self) -> Result<Eqn> {
+        if self.bit()? {
+            return Ok(Eqn::Thm(self.index()?));
+        }
+        let f = self.index()?;
+        let case = match self.bit()? {
+            false => Case::E,
+            true if self.bit()? => Case::One,
+            true => Case::Zero,
+        };
+        Ok(Eqn::Fn(f, case))
+    }
+
+    fn path(&mut self) -> Result<Vec<Step>> {
+        let mut path = Vec::new();
+        loop {
+            path.push(match self.tag()? {
+                (false, false) => return Ok(path),
+                (false, true) => Step::S,
+                (true, false) => Step::A,
+                (true, true) => Step::B,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bits(s: &str) -> Vec<bool> {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .map(|c| c == '1')
+            .collect()
+    }
+
+    fn index(s: &str) -> Result<u32> {
+        let bits = bits(s);
+        let mut r = Reader {
+            bits: &bits,
+            pos: 0,
+        };
+        let n = r.index()?;
+        assert_eq!(r.pos, bits.len(), "index must use every bit");
+        Ok(n)
+    }
+
+    /// The numeral table in “Binary format”, with each numeral bit preceded by `1`.
+    #[test]
+    fn numerals() {
+        let codes = [
+            "0",
+            "11 0",
+            "10 11 0",
+            "11 11 0",
+            "10 10 11 0",
+            "11 10 11 0",
+            "10 11 11 0",
+            "11 11 11 0",
+        ];
+        for (n, code) in codes.iter().enumerate() {
+            assert_eq!(index(code), Ok(n as u32));
+        }
+    }
+
+    #[test]
+    fn trailing_zero_index_is_rejected() {
+        assert!(index("10 0").is_err());
+        assert!(index("11 10 0").is_err());
+    }
+
+    #[test]
+    fn padding() {
+        // Byte literals are written most significant bit first, so they read backwards.
+        assert_eq!(unpad(&[0b0000_0001]), Ok(vec![]));
+        assert_eq!(unpad(&[0b0001_0110]), Ok(bits("0110")));
+        assert_eq!(unpad(&[0b1000_0000]), Ok(bits("0000000")));
+        assert_eq!(unpad(&[0b1111_1111, 0b0000_0010]), Ok(bits("11111111 0")));
+        assert!(unpad(&[]).is_err());
+        assert!(
+            unpad(&[0b0000_0001, 0]).is_err(),
+            "padding longer than a byte"
+        );
+    }
+
+    #[test]
+    fn truncated_program_is_rejected() {
+        assert!(decode(&bits("00 00 00")).is_err());
+        assert!(decode(&bits("0")).is_err());
+    }
+}
