@@ -20,8 +20,9 @@ functions `f0` through `f16` it uses, so its own are numbered from `f17`.
 It is canonical ASCII, so it has no comments; this file explains it.
 
 `printer.bloop` is not stored in the repository. The crate's build script
-generates it by running `tools/gen_printer.py` (so building needs
-`python3`), and `python3 tools/gen_printer.py` prints it.
+generates it with `build/printer.rs`, which writes its longer terms from
+a table of the state machine's actions; `bloop_ascii::PRINTER` holds the
+result, after `decimal.bloop`.
 
 ## What it prints
 

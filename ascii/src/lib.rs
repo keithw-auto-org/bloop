@@ -19,8 +19,8 @@ use bloop::{Case, Command, Eqn, Fact, Result, Step, Term};
 use std::rc::Rc;
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII:
-/// `lib/decimal.bloop`, then `printer.bloop`, which the build generates
-/// with `tools/gen_printer.py`. See `lib/printer.md`.
+/// `lib/decimal.bloop`, then `printer.bloop`, which the build script
+/// generates (see `build/printer.rs`). See `lib/printer.md`.
 pub const PRINTER: &str = concat!(
     include_str!("../lib/decimal.bloop"),
     include_str!(concat!(env!("OUT_DIR"), "/printer.bloop"))
