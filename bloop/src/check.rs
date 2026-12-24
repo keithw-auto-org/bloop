@@ -18,11 +18,11 @@ pub struct Checker {
     theorems: Vec<Option<Equation>>,
     /// Calls already unfolded: a cache, with no effect on what is accepted.
     memo: Memo,
-    /// How many terms the store held after the last collection.
+    /// How many entries the store had after the last collection.
     kept: usize,
 }
 
-/// Collections wait until the store has at least this many terms, except in
+/// Collections wait until the store has at least this many entries, except in
 /// debug builds, so that every test exercises them.
 const MIN_COLLECTION: usize = if cfg!(debug_assertions) { 0 } else { 1 << 16 };
 
@@ -55,7 +55,7 @@ impl Checker {
         roots.extend(self.defs.iter_mut().flatten());
         let moved = self.store.collect(roots.iter().map(|t| **t));
         for t in roots {
-            *t = moved[*t as usize].expect("roots are kept");
+            *t = moved.get(*t).expect("roots are kept");
         }
         self.memo.update(&moved);
         self.kept = self.store.len();

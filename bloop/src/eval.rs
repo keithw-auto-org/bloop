@@ -14,7 +14,7 @@
 //!   it returns, since a result is a term and never refers to them.
 
 use crate::hash::HashMap;
-use crate::store::{Id, Node, Store};
+use crate::store::{Id, Moved, Node, Store};
 
 /// A function's bodies: `[base, step0, step1]`.
 pub type Def = [Id; 3];
@@ -33,11 +33,12 @@ pub struct Memo {
 impl Memo {
     /// Updates the memo after a collection that `moved` each term, dropping
     /// what it knew about terms that are gone.
-    pub fn update(&mut self, moved: &[Option<Id>]) {
-        let to = |t: Id| moved[t as usize];
+    pub fn update(&mut self, moved: &Moved) {
+        let to = |t| moved.get(t);
         let calls = std::mem::take(&mut self.calls).into_iter();
         let terms = std::mem::take(&mut self.terms).into_iter();
-        self.calls = calls.filter_map(|((f, a, b), v)| Some(((f, to(a)?, to(b)?), to(v)?))).collect();
+        let call = |((f, a, b), v)| Some(((f, to(a)?, to(b)?), to(v)?));
+        self.calls = calls.filter_map(call).collect();
         self.terms = terms.filter_map(|(t, v)| Some((to(t)?, to(v)?))).collect();
     }
 }

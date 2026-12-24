@@ -4,7 +4,7 @@
 mod encode;
 
 use crate::eval::{Memo, normalize};
-use crate::store::{Id, Store, Subst};
+use crate::store::{Id, Node, Store, Subst};
 use crate::{Case, Command, Eqn, Fact, Step, Term, check_bits, decode, encode as to_program};
 
 /// Bits, then `rest`.
@@ -167,7 +167,7 @@ fn collecting_keeps_exactly_what_roots_need() {
     assert_eq!(s.len(), fresh.len());
     // ...at the indices reported, where adding them again finds them.
     for (t, old) in kept.iter().zip(roots) {
-        assert_eq!(Some(s.add(t)), moved[old as usize]);
+        assert_eq!(Some(s.add(t)), moved.get(old));
     }
     assert_eq!(s.len(), fresh.len());
 }
@@ -188,10 +188,35 @@ fn the_memo_survives_a_collection() {
         let roots = def.into_iter().chain([old]).chain(keep_result.then_some(v));
         let moved = s.collect(roots);
         memo.update(&moved);
-        let def = def.map(|t| moved[t as usize].unwrap());
-        let result = normalize(&mut s, &[def], &mut memo, moved[old as usize].unwrap());
+        let def = def.map(|t| moved.get(t).unwrap());
+        let result = normalize(&mut s, &[def], &mut memo, moved.get(old).unwrap());
         assert_eq!(result, s.add(&normal));
     }
+}
+
+#[test]
+fn the_memo_forgets_collected_terms() {
+    // f0 is append. Normalize a term with v8, then collect it, so that v9
+    // and the next term take over the indices the memo knew v8 and it by.
+    let mut s = Store::default();
+    let step = |b| bits(b, call(0, var(0), var(1)));
+    let def = [var(1), step("0"), step("1")].map(|t| s.add(&t));
+    let term = |x| call(0, bits("0", var(x)), e());
+    let normal = |x| bits("0", call(0, var(x), e()));
+    let (mut memo, empty) = (Memo::default(), s.e());
+    let v8 = s.var(8);
+    let old = s.add(&term(8));
+    assert_eq!(normalize(&mut s, &[def], &mut memo, old), s.add(&normal(8)));
+    let v9 = s.var(9);
+    let moved = s.collect(def.into_iter().chain([empty, v9]));
+    memo.update(&moved);
+    assert_eq!(moved.get(v9), Some(v8), "v9 took over v8's index");
+    let new = s.add(&term(9));
+    assert_eq!(new, old, "and the new term the old one's");
+    // Something else takes the old result's index, so a stale answer is wrong.
+    s.var(7);
+    let def = def.map(|t| moved.get(t).unwrap());
+    assert_eq!(normalize(&mut s, &[def], &mut memo, new), s.add(&normal(9)));
 }
 
 /// Appending `n` bits to `v0`, one unfolding per command, then a `qed` of
@@ -224,4 +249,33 @@ fn a_long_proof_outlives_its_early_terms() {
     let first = |k| call(0, Term::literal(vec![true; k]), var(0)).after([true]);
     assert_eq!(check_bits(&chain(n, first(n - 1))), Ok(()));
     assert!(check_bits(&chain(n, first(n - 2))).is_err());
+}
+
+#[test]
+fn bits_are_the_same_however_they_are_grouped() {
+    // Around the lengths where bits move between the word and the table.
+    let mut s = Store::default();
+    for n in [0, 1, 62, 63, 64, 65, 127, 128, 129, 200] {
+        let bits: Vec<bool> = (0..n).map(|i| (i * 7 + i / 3) % 5 < 2).collect();
+        for tail in [e(), var(3), call(1, e(), var(2))] {
+            let t = s.add(&tail.clone().after(bits.clone()));
+            // Taken apart from the front, one bit at a time...
+            let mut rest = t;
+            for (i, &b) in bits.iter().enumerate() {
+                let suffix = s.add(&tail.clone().after(bits[i + 1..].to_vec()));
+                assert_eq!(s.node(rest), Node::Bit(b, suffix), "bit {i} of {n}");
+                rest = suffix;
+            }
+            assert_eq!(rest, s.add(&tail));
+            // ...and put back together from the end.
+            let again = bits.iter().rev().fold(rest, |t, &b| s.bit(b, t));
+            assert_eq!(again, t);
+            // Changing any bit makes a different term.
+            for i in 0..n {
+                let mut other = bits.clone();
+                other[i] = !other[i];
+                assert_ne!(s.add(&tail.clone().after(other)), t, "bit {i} of {n}");
+            }
+        }
+    }
 }

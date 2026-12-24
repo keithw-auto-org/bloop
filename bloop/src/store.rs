@@ -1,24 +1,36 @@
 //! The checker's terms, hash-consed, and the purely syntactic operations on
 //! them: parts, substitution, and matching.
 //!
-//! Every distinct node is stored once, in a table that lives for a whole
-//! check. So a term is the index of its node, two terms are identical
-//! exactly when their indices are equal, and identical subterms are shared.
+//! A table that lives for a whole check holds every distinct variable and
+//! call once, and every distinct block of 64 leading bits. A term is up to
+//! 63 leading bits, held in a word, and the index of what follows them. So
+//! two terms are identical exactly when those are equal, identical subterms
+//! are shared, and a short string takes no space in the table.
+//!
 //! A term can be exponentially larger as a tree than in the table, so every
-//! operation here visits a shared subterm once.
+//! operation here visits a shared call once.
 
 use crate::hash::{HashMap, HashSet};
 use crate::term::{Step, Tail, Term};
 
+/// A term.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Id {
+    /// Up to 63 leading bits: the first is the lowest bit of the word, and
+    /// a 1 follows the last, so no bits is the word 1.
+    bits: u64,
+    /// The index of the entry for what follows them.
+    entry: u32,
+}
 
-/// A term: the index of its node in the store.
-pub type Id = u32;
+/// The top bit of a word.
+const TOP: u64 = 1 << 63;
 
 /// A substitution: the variables it binds, and to what.
 pub type Subst = HashMap<u32, Id>;
 
-/// A term node, whose children are the indices of other nodes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The shape of a term.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Node {
     /// The empty string.
     E,
@@ -30,10 +42,20 @@ pub enum Node {
     Call(u32, Id, Id),
 }
 
-/// A node, and facts about the term it is the root of.
+/// What the table holds: a term with no leading bits, or a block.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shape {
+    E,
+    Var(u32),
+    Call(u32, Id, Id),
+    /// 64 bits, the first lowest, followed by the entry with this index.
+    Block(u64, u32),
+}
+
+/// A shape, and facts about the term it is the root of.
 #[derive(Clone)]
 struct Entry {
-    node: Node,
+    shape: Shape,
     /// The term has no variables.
     closed: bool,
     /// Every function in the term is numbered below this.
@@ -43,44 +65,67 @@ struct Entry {
 #[derive(Clone, Default)]
 pub struct Store {
     entries: Vec<Entry>,
-    index: HashMap<Node, Id>,
+    index: HashMap<Shape, u32>,
+}
+
+/// Where a collection moved each entry, if it kept it.
+pub struct Moved(Vec<Option<u32>>);
+
+impl Moved {
+    /// Where a term is now, if it was kept.
+    pub fn get(&self, t: Id) -> Option<Id> {
+        self.0[t.entry as usize].map(|entry| Id { entry, ..t })
+    }
 }
 
 impl Store {
-    /// The index of `node`, adding it if it is new.
-    fn intern(&mut self, node: Node) -> Id {
-        if let Some(&id) = self.index.get(&node) {
-            return id;
+    /// The index of the entry for `shape`, adding it if it is new.
+    fn intern(&mut self, shape: Shape) -> u32 {
+        if let Some(&entry) = self.index.get(&shape) {
+            return entry;
         }
-        let (closed, fns) = match node {
-            Node::E => (true, 0),
-            Node::Var(_) => (false, 0),
-            Node::Bit(_, t) => (self.is_closed(t), self.fns(t)),
-            Node::Call(f, a, b) => (
+        let (closed, fns) = match shape {
+            Shape::E => (true, 0),
+            Shape::Var(_) => (false, 0),
+            Shape::Block(_, rest) => {
+                let rest = &self.entries[rest as usize];
+                (rest.closed, rest.fns)
+            }
+            Shape::Call(f, a, b) => (
                 self.is_closed(a) && self.is_closed(b),
                 (u64::from(f) + 1).max(self.fns(a)).max(self.fns(b)),
             ),
         };
-        let id = Id::try_from(self.entries.len()).expect("fewer than 2^32 distinct terms");
-        self.entries.push(Entry { node, closed, fns });
-        self.index.insert(node, id);
-        id
+        let entry = u32::try_from(self.entries.len()).expect("fewer than 2^32 entries");
+        self.entries.push(Entry { shape, closed, fns });
+        self.index.insert(shape, entry);
+        entry
+    }
+
+    /// The term for `shape`, with no bits in front of it.
+    fn whole(&mut self, shape: Shape) -> Id {
+        Id { bits: 1, entry: self.intern(shape) }
     }
 
     pub fn e(&mut self) -> Id {
-        self.intern(Node::E)
+        self.whole(Shape::E)
     }
 
     pub fn var(&mut self, x: u32) -> Id {
-        self.intern(Node::Var(x))
+        self.whole(Shape::Var(x))
     }
 
     pub fn bit(&mut self, b: bool, t: Id) -> Id {
-        self.intern(Node::Bit(b, t))
+        let bits = t.bits << 1 | u64::from(b);
+        if t.bits & TOP == 0 {
+            return Id { bits, ..t };
+        }
+        // That makes 64 bits, and pushed the 1 that ends them off the top.
+        self.whole(Shape::Block(bits, t.entry))
     }
 
     pub fn call(&mut self, f: u32, a: Id, b: Id) -> Id {
-        self.intern(Node::Call(f, a, b))
+        self.whole(Shape::Call(f, a, b))
     }
 
     /// `bits`, first to last, followed by `t`.
@@ -102,17 +147,27 @@ impl Store {
     }
 
     pub fn node(&self, t: Id) -> Node {
-        self.entries[t as usize].node
+        if t.bits != 1 {
+            return Node::Bit(t.bits & 1 == 1, Id { bits: t.bits >> 1, ..t });
+        }
+        match self.entries[t.entry as usize].shape {
+            Shape::E => Node::E,
+            Shape::Var(x) => Node::Var(x),
+            Shape::Call(f, a, b) => Node::Call(f, a, b),
+            Shape::Block(bits, entry) => {
+                Node::Bit(bits & 1 == 1, Id { bits: bits >> 1 | TOP, entry })
+            }
+        }
     }
 
     /// Whether `t` has no variables.
     pub fn is_closed(&self, t: Id) -> bool {
-        self.entries[t as usize].closed
+        self.entries[t.entry as usize].closed
     }
 
     /// Every function in `t` is numbered below this.
     pub fn fns(&self, t: Id) -> u64 {
-        self.entries[t as usize].fns
+        self.entries[t.entry as usize].fns
     }
 
     /// Whether `t` has no variables or calls: just bits, then `e`.
@@ -120,38 +175,42 @@ impl Store {
         self.is_closed(t) && self.fns(t) == 0
     }
 
-    /// How many distinct terms there are.
+    /// How many entries the table has.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
-    /// Drops every term that is not part of one of `roots`, and renumbers
-    /// the rest. Returns each old term's new index, if it was kept.
-    pub fn collect(&mut self, roots: impl IntoIterator<Item = Id>) -> Vec<Option<Id>> {
+    /// Drops every entry that is not part of one of `roots`, and renumbers
+    /// the rest. Terms from before must be updated with the result.
+    pub fn collect(&mut self, roots: impl IntoIterator<Item = Id>) -> Moved {
         let mut keep = vec![false; self.len()];
-        roots.into_iter().for_each(|t| keep[t as usize] = true);
+        roots.into_iter().for_each(|t| keep[t.entry as usize] = true);
         // A term's parts are always added before it. So going down from the
-        // newest term reaches each one after every term it is part of...
-        for t in (0..self.len()).rev() {
-            match self.entries[t].node {
-                Node::Bit(_, a) if keep[t] => keep[a as usize] = true,
-                Node::Call(_, a, b) if keep[t] => {
-                    keep[a as usize] = true;
-                    keep[b as usize] = true;
+        // newest entry reaches each one after everything it is part of...
+        for i in (0..self.len()).rev() {
+            match self.entries[i].shape {
+                Shape::Block(_, rest) if keep[i] => keep[rest as usize] = true,
+                Shape::Call(_, a, b) if keep[i] => {
+                    keep[a.entry as usize] = true;
+                    keep[b.entry as usize] = true;
                 }
                 _ => {}
             }
         }
         // ...and going back up reaches each one after its parts.
         let old = std::mem::take(self);
-        let mut moved = vec![None; keep.len()];
-        for (t, entry) in old.entries.into_iter().enumerate().filter(|(t, _)| keep[*t]) {
-            let part = |a: Id| moved[a as usize].expect("a kept term's parts are kept");
-            moved[t] = Some(self.intern(match entry.node {
-                Node::Bit(b, a) => Node::Bit(b, part(a)),
-                Node::Call(f, a, b) => Node::Call(f, part(a), part(b)),
-                node => node,
-            }));
+        let mut moved = Moved(vec![None; keep.len()]);
+        for (i, entry) in old.entries.into_iter().enumerate().filter(|(i, _)| keep[*i]) {
+            let part = |a| moved.get(a).expect("a kept term's parts are kept");
+            let shape = match entry.shape {
+                Shape::Block(bits, rest) => {
+                    let rest = part(Id { bits: 1, entry: rest });
+                    Shape::Block(bits, rest.entry)
+                }
+                Shape::Call(f, a, b) => Shape::Call(f, part(a), part(b)),
+                shape => shape,
+            };
+            moved.0[i] = Some(self.intern(shape));
         }
         moved
     }
