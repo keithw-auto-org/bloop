@@ -21,8 +21,10 @@ pub fn all() -> Vec<Workload> {
         // Many small normalizations over a library, with and without repeats.
         ("distinct_rewrites", rewrites(2000, 2000)),
         ("repeated_rewrites", rewrites(2000, 100)),
-        // A generated proof that unfolds one call per command.
-        ("long_chain", chain(1000)),
+        // Generated proofs that unfold one call per command: at the top of the
+        // term, and deep inside it, as when stepping a machine's large state.
+        ("long_chain", chain(1000, 0)),
+        ("deep_chain", chain(1000, 500)),
     ]
     .map(|(name, program)| Workload { name, program })
     .into()
@@ -48,17 +50,19 @@ fn rewrites(n: u32, distinct: u32) -> Vec<bool> {
     encode(&src)
 }
 
-/// A proof that appending `n` bits to `v0` puts them in front of it, in which
-/// each command unfolds one call in the theorem before.
-fn chain(n: usize) -> Vec<bool> {
+/// A proof that appending `n` bits to `v0` puts them in front of it, inside
+/// `depth` calls that can't unfold. Each command unfolds one call in the
+/// theorem before.
+fn chain(n: usize, depth: usize) -> Vec<bool> {
     let bits: String = (0..n).map(|i| if i % 3 == 0 { '1' } else { '0' }).collect();
     let mut src = "define v1 0.f0 v0 v1 1.f0 v0 v1\n".to_string();
-    let mut fact = format!("f0 {bits} v0");
+    let (around, down) = ("f0 v1 ".repeat(depth), "B".repeat(depth));
+    let mut fact = format!("{around}f0 {bits} v0");
     for (i, case) in bits.chars().chain(['e']).enumerate() {
-        writeln!(src, "rewrite {fact} B{} f0@{case}", "S".repeat(i)).unwrap();
+        writeln!(src, "rewrite {fact} B{down}{} f0@{case}", "S".repeat(i)).unwrap();
         fact = format!("t{i}");
     }
-    writeln!(src, "qed {fact} f0 {bits} v0 {bits}.v0").unwrap();
+    writeln!(src, "qed {fact} {around}f0 {bits} v0 {around}{bits}.v0").unwrap();
     encode(&src)
 }
 
