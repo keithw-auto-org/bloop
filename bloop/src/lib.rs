@@ -1,10 +1,12 @@
 //! A checker for Bloop, a quantifier-free equational logic of finite bitstrings.
 //!
 //! Checking mirrors the design doc: decode the binary format (`decode`), then
-//! validate and check each command in order (`check`).
+//! validate and check each command in order (`check`). `encode` is the
+//! inverse of `decode`.
 
 mod check;
 mod decode;
+mod encode;
 mod term;
 
 #[cfg(test)]
@@ -14,6 +16,7 @@ use std::rc::Rc;
 
 pub use check::Checker;
 pub use decode::{decode, unpad};
+pub use encode::{encode, pack};
 pub use term::{Step, Term};
 
 pub type Result<T> = std::result::Result<T, String>;

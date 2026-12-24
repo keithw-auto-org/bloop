@@ -2,6 +2,7 @@
 //! to the binary format by the unofficial test assembler in `asm`.
 
 mod asm;
+mod encode;
 
 use crate::term::{at, pattern_match, subst, var};
 use crate::{Command, check_bits, decode};
@@ -17,7 +18,7 @@ fn rejects(src: &str) {
     assert!(check_bits(&program(src)).is_err(), "accepted:\n{src}");
 }
 
-const APPEND_ASSOCIATIVE: &str = "
+pub(crate) const APPEND_ASSOCIATIVE: &str = "
 define v1  0.f0 v0 v1  1.f0 v0 v1              ; f0: append
 
 rewrite f0 f0 e v1 v2 B                        ; t0 : f0 f0 e v1 v2 = f0 v1 v2
@@ -28,7 +29,7 @@ rewrite f0 f0 v0 v1 v2 B t3                    ; t4 : f0 f0 v0 v1 v2 = f0 v0 f0 
 qed t4 f0 f0 v0 v1 v2 f0 v0 f0 v1 v2
 ";
 
-const REVERSE_TWICE: &str = "
+pub(crate) const REVERSE_TWICE: &str = "
 define v1  f0 v0 0.v1  f0 v0 1.v1            ; f0: reverse x onto p
 define f0 v1 e  f1 v0 0.v1  f1 v0 1.v1       ; f1: reverse x onto p, then reverse the result
 
@@ -53,7 +54,7 @@ define 0.v1  0.v1  1.v1                            ; f2: lead
 define v1  f2 v1 f3 v0 f0 v1 e  f1 f2 v1 f3 v0 f0 v1 e e   ; f3: add
 ";
 
-const BASIC_DEFINITIONS: &str = "
+pub(crate) const BASIC_DEFINITIONS: &str = "
 define 1  e  e                             ; f0  not
 define e  v1  v1                           ; f1  and
 define e  v0  v0                           ; f2  tail
@@ -66,7 +67,7 @@ define f0 v1 e                             ; f6  equal
 define 1  1.v0  0.f7 v0 e                  ; f7  successor
 ";
 
-const NOT_NOT: &str = "
+pub(crate) const NOT_NOT: &str = "
 rewrite f0 f0 e e e B                          ; t0 :  f0 f0 e e e = e
 rewrite f0 f0 0.v0 e e B                       ; t1 :  f0 f0 0.v0 e e = 1
 rewrite f0 f0 1.v0 e e B                       ; t2 :  f0 f0 1.v0 e e = 1
