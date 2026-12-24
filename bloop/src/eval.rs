@@ -10,6 +10,8 @@
 //!   can't overflow the Rust stack.
 //! - A call's second argument is evaluated only when the chosen body needs
 //!   it, at most once.
+//! - The bindings and thunks made while evaluating a body are dropped when
+//!   it returns, since a result is a term and never refers to them.
 
 use crate::hash::HashMap;
 use crate::store::{Id, Node, Store};
@@ -62,8 +64,10 @@ enum Frame {
     Stuck(u32, Id),
     /// It is the value of this thunk.
     Fill(usize),
-    /// It is the normal form of this call of normal terms, to remember.
-    RememberCall((u32, Id, Id)),
+    /// It is the value of a body. Drop the bindings and thunks made for it,
+    /// leaving this many of each, and if the call's arguments were both
+    /// normal, remember its normal form.
+    Leave { bindings: usize, thunks: usize, call: Option<(u32, Id, Id)> },
     /// It is the normal form of this term outside any body, to remember.
     RememberTerm(Id),
 }
@@ -130,16 +134,21 @@ impl Machine<'_> {
         match frame {
             Frame::Bit(b) => Return(self.store.bit(b, v)),
             Frame::Apply(f, b, env) => {
+                let thunks = self.thunks.len();
                 let b = self.suspend(b, env);
-                self.apply(f, v, b)
+                self.apply(f, v, b, thunks)
             }
             Frame::Stuck(f, a) => Return(self.store.call(f, a, v)),
             Frame::Fill(i) => {
                 self.thunks[i] = Thunk::Done(v);
                 Return(v)
             }
-            Frame::RememberCall(call) => {
-                self.memo.calls.insert(call, v);
+            Frame::Leave { bindings, thunks, call } => {
+                self.bindings.truncate(bindings);
+                self.thunks.truncate(thunks);
+                if let Some(call) = call {
+                    self.memo.calls.insert(call, v);
+                }
                 Return(v)
             }
             Frame::RememberTerm(t) => {
@@ -149,8 +158,9 @@ impl Machine<'_> {
         }
     }
 
-    /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is known.
-    fn apply(&mut self, f: u32, a: Id, b: Arg) -> Control {
+    /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is
+    /// known. There were `thunks` thunks before `b` was made.
+    fn apply(&mut self, f: u32, a: Id, b: Arg, thunks: usize) -> Control {
         let [base, step0, step1] = self.defs[f as usize];
         let (body, v0) = match self.store.node(a) {
             Node::E => (base, a),
@@ -162,12 +172,15 @@ impl Machine<'_> {
                 return self.force(b);
             }
         };
-        if let Arg::Value(b) = b {
-            if let Some(&v) = self.memo.calls.get(&(f, a, b)) {
-                return Return(v);
-            }
-            self.stack.push(Frame::RememberCall((f, a, b)));
+        let call = match b {
+            Arg::Value(b) => Some((f, a, b)),
+            Arg::Lazy(_) => None,
+        };
+        if let Some(&v) = call.and_then(|call| self.memo.calls.get(&call)) {
+            return Return(v);
         }
+        let bindings = self.bindings.len();
+        self.stack.push(Frame::Leave { bindings, thunks, call });
         self.bindings.push(Bindings { v0, v1: b });
         Eval(body, Some(self.bindings.len() - 1))
     }
