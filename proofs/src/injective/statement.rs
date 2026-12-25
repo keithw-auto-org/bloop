@@ -67,6 +67,29 @@ pub(super) fn injective_statement() -> [Term; 2] {
     [and(&nul_free, &call(EQUAL, &x, &y)), and(&nul_free, &call(EQUAL, &V0, &V1))]
 }
 
+/// Recognize canonical text by checking the candidate's spelling.
+/// A reader is free to return an arbitrary candidate on other texts.
+pub(super) fn canonical(read: u32, t: &Term) -> Term {
+    let spelled = one(PRINT, &one(read, t));
+    and(&one(NUL_FREE, t), &call(EQUAL, &spelled, t))
+}
+
+pub(super) fn recognizer(read: u32) -> [Term; 3] {
+    [E, V0.after([false]), V0.after([true])].map(|t| canonical(read, &t))
+}
+
+/// Recognizing a printed program is exactly the NUL test.
+pub(super) fn complete_statement(recognize: u32) -> [Term; 2] {
+    let [text, clean] = printed(&V0);
+    [one(recognize, &text), clean]
+}
+
+/// Printing after reading is the identity on recognized text.
+pub(super) fn sound_statement(read: u32, recognize: u32) -> [Term; 2] {
+    let valid = one(recognize, &V0);
+    [and(&valid, &one(PRINT, &one(read, &V0))), and(&valid, &V0)]
+}
+
 /// What every certificate starts with.
 pub(super) fn definitions() -> Vec<Command> {
     let printer = parse(PRINTER).expect("the printer is canonical");
@@ -74,7 +97,7 @@ pub(super) fn definitions() -> Vec<Command> {
 }
 
 /// Checks a certificate, as packed bytes. It must be about the printer in the
-/// `bloop_ascii` crate, state both theorems, and be accepted by the checker.
+/// `bloop_ascii` crate, state all four theorems, and be accepted by the checker.
 pub fn check(certificate: &[u8]) -> Result<()> {
     check_program(bloop::decode(&bloop::unpad(certificate)?)?)
 }
@@ -101,8 +124,8 @@ fn check_statements(program: &[Command]) -> Result<()> {
             _ => None,
         })
         .collect();
-    let [inverse, injective] = &stated[..] else {
-        return Err(format!("it states {} theorems instead of 2", stated.len()));
+    let [inverse, injective, complete, sound] = &stated[..] else {
+        return Err(format!("it states {} theorems instead of 4", stated.len()));
     };
     // `read` can be any function that makes the statement true.
     let read = |l: &Term| match &l.tail {
@@ -112,11 +135,30 @@ fn check_statements(program: &[Command]) -> Result<()> {
         },
         _ => None,
     };
-    if !read(inverse[0]).is_some_and(|f| *inverse == inverse_statement(f).each_ref()) {
+    let reader = read(inverse[0]).ok_or("missing reader in first theorem")?;
+    if *inverse != inverse_statement(reader).each_ref() {
         return Err("its first theorem isn't that printing has an inverse".into());
     }
     if *injective != injective_statement().each_ref() {
         return Err("its second theorem isn't that the printer is injective".into());
+    }
+    // Pin the recognizer's definition as well as its two uses. Otherwise
+    // a certificate could pick its own notion of canonical text.
+    let Tail::Call(recognize, ..) = complete[0].tail else {
+        return Err("missing recognizer in third theorem".into());
+    };
+    let definition = program.iter().filter_map(|cmd| match cmd {
+        Command::Define(bodies) => Some(bodies),
+        _ => None,
+    }).nth(recognize as usize);
+    if definition != Some(&recognizer(reader)) {
+        return Err("wrong canonical text recognizer".into());
+    }
+    if *complete != complete_statement(recognize).each_ref() {
+        return Err("wrong completeness statement".into());
+    }
+    if *sound != sound_statement(reader, recognize).each_ref() {
+        return Err("wrong soundness statement".into());
     }
     Ok(())
 }

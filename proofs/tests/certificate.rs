@@ -44,14 +44,15 @@ fn an_exported_certificate_stands_alone() {
         assert!(e.contains(why), "{e}");
     };
     rejected(program[1..].to_vec(), "this printer");
-    rejected(program[..program.len() - 1].to_vec(), "1 theorems");
+    rejected(program[..program.len() - 1].to_vec(), "3 theorems");
     let mut swapped = program.clone();
-    let last = swapped.len() - 1;
     let first = swapped.iter().position(|cmd| matches!(cmd, Command::Qed(..))).unwrap();
-    swapped.swap(first, last);
+    let second = swapped.iter().enumerate().skip(first + 1)
+        .find(|(_, cmd)| matches!(cmd, Command::Qed(..))).unwrap().0;
+    swapped.swap(first, second);
     rejected(swapped, "first theorem");
     let mut stronger = program.clone();
-    let Some(Command::Qed(_, l, _)) = stronger.last_mut() else { panic!("no qed") };
+    let Some(Command::Qed(_, l, _)) = stronger.get_mut(second) else { panic!("no qed") };
     *l = Term::e();
     rejected(stronger, "second theorem");
     // Nor does one that states the theorems but doesn't prove them.

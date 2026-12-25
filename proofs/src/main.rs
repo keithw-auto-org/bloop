@@ -8,7 +8,7 @@
 //! A certificate is an ordinary packed Bloop program, so the `bloop` command
 //! checks it too, or any other checker. That says only that its proof is
 //! right. `check` also says that it is about the printer in this repository,
-//! and that it proves the two theorems in the `injective` module.
+//! and that it proves the theorems in the `injective` module.
 //!
 //! Both commands use canonical ASCII for `.bloop` and packed bytes otherwise.
 
@@ -37,7 +37,7 @@ fn run(args: &[String]) -> Result<String, String> {
                 injective::check(&bytes)
             };
             result.map_err(|e| format!("{path}: {e}"))?;
-            Ok(format!("{path}: printing has an inverse, and the printer is injective"))
+            Ok(format!("{path}: verified inverse, injectivity and canonical text recognition"))
         }
         _ => Err("usage: bloop-proofs (export | check) FILE".into()),
     }
