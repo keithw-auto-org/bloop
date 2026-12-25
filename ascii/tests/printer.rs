@@ -118,3 +118,9 @@ fn a_wrong_text_is_not_certified() {
 fn the_printer_prints_itself() {
     assert_eq!(certify(PRINTER).unwrap(), parse(PRINTER).unwrap());
 }
+
+#[test]
+fn exact_output_can_contain_nul_but_canonical_text_cannot() {
+    check_printed(&[false], b"\0").unwrap();
+    assert_eq!(certify("\0").unwrap_err(), "canonical ASCII contains no NUL");
+}

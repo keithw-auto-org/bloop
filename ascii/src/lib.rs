@@ -2,14 +2,13 @@
 //! printer and parser in Rust.
 //!
 //! Canonical ASCII is defined by a printer written in Bloop, `PRINTER`: a
-//! text is the canonical form of a program exactly when the Bloop printer
-//! prints that program as that text. Parsing needs no Bloop parser. Any
+//! text is the canonical form of a program exactly when it contains no NUL
+//! and the Bloop printer prints the program as that text. Any
 //! parser, such as the one here, finds a candidate program, and `certify`
 //! confirms it with a Bloop proof, checked by the Bloop checker.
 //!
-//! So the Rust code here is not trusted. Its printer is the oracle that the
-//! Bloop printer is tested against, and its parser is a convenience whose
-//! answers `certify` checks.
+//! The Rust printer serves as a test oracle. The candidate parse is checked
+//! against the printer definitions, which this crate reads from `PRINTER`.
 //!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
@@ -44,6 +43,9 @@ pub use functions::PRINT;
 /// finds a program; then the Bloop checker checks a proof that the Bloop
 /// printer prints that program as exactly `text`.
 pub fn certify(text: &str) -> Result<Vec<Command>> {
+    if text.as_bytes().contains(&0) {
+        return Err("canonical ASCII contains no NUL".into());
+    }
     let commands = parse(text)?;
     check_printed(&bloop::encode(&commands), text.as_bytes())?;
     Ok(commands)
