@@ -80,13 +80,16 @@ pub fn check_commands(commands: Vec<Command>) -> Result<()> {
     for (i, cmd) in commands.into_iter().enumerate() {
         checker.run(&cmd).map_err(|e| format!("command {i}: {e}"))?;
         // Forget the theorems this command was the last to use, or made for no use.
-        let mut done = cmd.theorems();
-        if cmd.makes_theorem() {
-            done.push(made);
+        let new = cmd.makes_theorem().then(|| {
+            let n = made;
             made += 1;
+            n
+        });
+        for n in cmd.theorems().chain(new) {
+            if last_use[n as usize] == i {
+                checker.forget(n);
+            }
         }
-        done.retain(|&n| last_use[n as usize] == i);
-        done.into_iter().for_each(|n| checker.forget(n));
     }
     Ok(())
 }
@@ -116,7 +119,7 @@ impl Command {
     }
 
     /// The theorems this command cites.
-    fn theorems(&self) -> Vec<u32> {
+    fn theorems(&self) -> impl Iterator<Item = u32> + '_ {
         let (facts, eqn): (&[Fact], _) = match self {
             Command::Define(_) => (&[], None),
             Command::Rewrite(fact, _, eqn) => (std::slice::from_ref(fact), *eqn),
@@ -131,6 +134,6 @@ impl Command {
             Eqn::Thm(n) => Some(n),
             Eqn::Fn(..) => None,
         };
-        in_facts.chain(eqn).filter_map(theorem).collect()
+        in_facts.chain(eqn).filter_map(theorem)
     }
 }
