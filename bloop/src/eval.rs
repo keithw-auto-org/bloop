@@ -31,6 +31,16 @@ pub struct Memo {
 }
 
 impl Memo {
+    /// Forgets the normal forms of calls if there are many. Those of short
+    /// strings would otherwise pile up forever, since a collection keeps them.
+    /// This is only for between normalizations: one may rely on remembering
+    /// its own calls to finish in reasonable time.
+    pub fn limit(&mut self) {
+        if self.calls.len() > 1 << 16 {
+            self.calls = HashMap::default();
+        }
+    }
+
     /// Updates the memo after a collection that `moved` each term, dropping
     /// what it knew about terms that are gone.
     pub fn update(&mut self, moved: &Moved) {

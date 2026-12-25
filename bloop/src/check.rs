@@ -53,9 +53,11 @@ impl Checker {
     }
 
     /// Forgets theorem `tN`, which no later command may cite, and drops the
-    /// terms no longer in use once they may be half of the store.
+    /// terms no longer in use once they may be half of the store, and
+    /// remembered normal forms once there are many.
     pub fn forget(&mut self, n: u32) {
         self.theorems[n as usize] = None;
+        self.memo.limit();
         if self.store.len() < MIN_COLLECTION.max(2 * self.kept) {
             return;
         }

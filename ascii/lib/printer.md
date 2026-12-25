@@ -53,15 +53,16 @@ Bloop reader. Its behavior on other text is unconstrained. The Bloop
 recognizer C checks N(t) and compares P(R(t)) with the entire input t.
 This comparison catches misspellings even in bits that R skips.
 
-The certificate contains five `qed` commands, in order.
+The certificate contains six `qed` commands, in order.
 
 1. If N(P(x)), then R(P(x)) = x.
 2. If N(P(x)), then P(x) = P(y) exactly when x = y.
 3. C(P(x)) = N(P(x)).
 4. If C(t), then P(R(t)) = t.
 5. The binary grammar accepts x exactly when N(P(x)).
+6. If N(P(x)), then P(x followed by y) = P(x) followed by P(y).
 
-The last result concerns syntax before storage padding. The grammar in
+The fifth result concerns syntax before storage padding. The grammar in
 `proofs/src/canonical/grammar.rs` shares stack symbols and bitstring
 operations with the printer. It specifies its own productions, including
 the index and path restrictions, without emitting or inspecting text.
@@ -69,10 +70,14 @@ The proof inducts on the input from an arbitrary stack, then specializes
 to the initial stack. Its index case uses the digit proof for arbitrary
 lengths.
 
+The sixth result is what lets `certify` and `bloop-ascii` run the printer
+on one command at a time. Printing a whole program at once takes memory
+for every bit of it.
+
 The checker in `proofs/src/canonical/statement.rs` requires the exact
 printer, NUL test and grammar prefix, the recognizer definition for the
-same reader, and all five statements. The generator in `proofs/src/canonical`
-uses printer-specific rules for the first and fifth results. The second
+same reader, and all six statements. The generator in `proofs/src/canonical`
+uses printer-specific rules for the first, fifth and sixth results. The second
 uses the first as a lemma with only general string rules and the fact
 that N is boolean.
 
@@ -90,8 +95,8 @@ Both commands use ASCII for filenames ending in `.bloop` and packed
 bytes otherwise. The ASCII command parses the certificate with the
 Rust reference parser. Use the packed file to avoid that step.
 The ordinary `bloop` command checks any packed derivation, including
-older certificates with two statements. Regenerate those files for
-the new five-statement `bloop-proofs check` policy.
+older certificates with fewer statements. Regenerate those files for
+the six-statement `bloop-proofs check` policy.
 
 `bloop-ascii` converts programs between the two forms, using the printer in
 both directions. It doesn't check the proofs in them; `bloop` does that.

@@ -5,8 +5,8 @@
 
 mod common;
 
-use bloop::{Command, check_bits, encode};
-use bloop_ascii::{PRINT, PRINTER, certify, check_printed, parse, print};
+use bloop::{Command, check_bits, decode, encode};
+use bloop_ascii::{PRINT, PRINTER, certify, check_printed, parse, print, spell};
 use common::Rng;
 
 /// Checks that the Bloop printer agrees with the reference printer on `commands`.
@@ -116,7 +116,28 @@ fn a_wrong_text_is_not_certified() {
 
 #[test]
 fn the_printer_prints_itself() {
-    assert_eq!(certify(PRINTER).unwrap(), parse(PRINTER).unwrap());
+    let program = parse(PRINTER).unwrap();
+    assert_eq!(certify(PRINTER).unwrap(), program);
+    // All at once, too.
+    check_printed(&encode(&program), PRINTER.as_bytes()).unwrap();
+}
+
+#[test]
+fn printing_by_command_is_printing_at_once() {
+    // The proof says so for the printer. This is about the code that uses it.
+    let mut rng = Rng(0x101_47);
+    for _ in 0..50 {
+        let program = encode(&rng.program(4));
+        check_printed(&program, spell(&program).unwrap().as_bytes()).unwrap();
+        // Cut off anywhere, the printer rejects it, unless it's still a program.
+        for len in (0..program.len()).step_by(7) {
+            let part = &program[..len];
+            match spell(part) {
+                Ok(text) => check_printed(part, text.as_bytes()).unwrap(),
+                Err(_) => assert!(decode(part).is_err()),
+            }
+        }
+    }
 }
 
 #[test]
