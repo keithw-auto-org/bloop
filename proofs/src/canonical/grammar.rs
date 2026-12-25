@@ -5,7 +5,7 @@
 //! conversion, or ASCII parser.
 
 use bloop::{Command, Term};
-use bloop_ascii::functions::{AFTER, APPEND, DROP, EQUAL, TAKE};
+use bloop_ascii::functions::{AFTER, APPEND, EQUAL};
 use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 
 const E: Term = Term::e();
@@ -38,9 +38,9 @@ fn end_index(program: &mut Vec<Command>) -> u32 {
     define(program, [reject(), X, Term::call(nonempty, X, E)])
 }
 
-/// Consume one bit of a production. Q is the stack below its top symbol.
+/// Consume one bit of a production. X is the stack below its top symbol.
 fn production(symbol: Sym, bit: bool, end: u32) -> Term {
-    let put = |syms: &[Sym]| push(syms, Q);
+    let put = |syms: &[Sym]| push(syms, X);
     let index = |then: &[Sym]| push(&[IdxM], put(then).after([false]));
     match (symbol, bit) {
         (Err, _) | (PathS0, false) => reject(),
@@ -55,40 +55,41 @@ fn production(symbol: Sym, bit: bool, end: u32) -> Term {
         (TermR, false) => put(&[TermR0]),
         (TermF, true) => put(&[TermF1]),
         (TermR, true) => put(&[TermR1]),
-        (TermF0 | TermR0, false) => Q,
+        (TermF0 | TermR0, false) => X,
         (TermF0, true) => put(&[BitF]),
         (TermR0, true) => put(&[BitR]),
         (BitF | BitR, _) => put(&[TermR]),
         (TermF1 | TermR1, false) => index(&[]),
         (TermF1 | TermR1, true) => index(&[TermF, TermF]),
-        (IdxM, false) => Term::call(end, Q, E),
+        (IdxM, false) => Term::call(end, X, E),
         (IdxM, true) => put(&[IdxD]),
-        (IdxD, b) => push(&[IdxM], Q.after([true, b])),
+        (IdxD, b) => push(&[IdxM], X.after([true, b])),
 
         (Fact, false) => put(&[TermF]),
         (Fact, true) | (Just, false) => put(&[Eqn]),
         (Eqn, false) => index(&[Case]),
         (Eqn, true) => index(&[]),
         (Case, true) => put(&[Case1]),
-        (Case, false) | (Case1, _) | (Just, true) => Q,
+        (Case, false) | (Case1, _) | (Just, true) => X,
 
         (PathS, false) => put(&[PathS0]),
         (PathS, true) => put(&[PathS1]),
         (Path, false) => put(&[Path0]),
         (Path, true) => put(&[Path1]),
-        (Path0, false) => Q,
+        (Path0, false) => X,
         (PathS0 | Path0, true) | (PathS1 | Path1, _) => put(&[Path]),
     }
 }
 
-/// Compile one column of the production table to a tree over the top code.
+/// Compile one column of the production table to a tree over the code of the
+/// stack's top symbol.
 fn column(program: &mut Vec<Command>, bit: bool, end: u32, prefix: usize, width: usize) -> u32 {
     let [zero, one] = [0, 1].map(|b| {
         let code = 2 * prefix + b;
         if width == 1 {
             SYMBOLS.get(code).map_or_else(reject, |&sym| production(sym, bit, end))
         } else {
-            Term::call(column(program, bit, end, code, width - 1), X, Q)
+            Term::call(column(program, bit, end, code, width - 1), X, E)
         }
     });
     define(program, [reject(), zero, one])
@@ -100,12 +101,7 @@ pub(super) fn append_to(program: &mut Vec<Command>) -> u32 {
     let end = end_index(program);
     let columns = [false, true].map(|b| column(program, b, end, 0, SYMBOL_BITS));
     let accept = program.len() as u32;
-    let [zero, one] = columns.map(|next| {
-        let width = Term::literal(vec![true; SYMBOL_BITS]);
-        let top = Term::call(TAKE, width.clone(), Q);
-        let rest = Term::call(DROP, width, Q);
-        Term::call(accept, X, Term::call(next, top, rest))
-    });
+    let [zero, one] = columns.map(|next| Term::call(accept, X, Term::call(next, Q, E)));
     // Empty input is allowed. After a complete command only Nl remains.
     let at = |sym| Term::call(EQUAL, Q, push(&[sym], E));
     define(program, [Term::call(APPEND, at(Cmd), at(Nl)), zero, one])

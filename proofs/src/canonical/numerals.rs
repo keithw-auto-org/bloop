@@ -3,6 +3,7 @@
 //! most nine, the list's value to be the numeral, and reading the printed
 //! digits to give the list back.
 
+use super::NUL_FREE;
 use crate::strings::*;
 use bloop::Term;
 use bloop_ascii::functions::*;
@@ -253,4 +254,16 @@ impl Numerals {
         let t = p.unprefix(TAIL, &t);
         p.rule(t);
     }
+}
+
+/// Adds the rule that the decimal text of any bits has no NUL, even if they
+/// aren't a numeral that ends in a 1. The printer writes those too, before it
+/// marks the error.
+pub fn decimal_is_nul_free(p: &mut Prover) {
+    // The text is that of the digits if v0, and otherwise a 0. Then comes v2.
+    let zero = lit("00001100", &E);
+    let text = and(&V0, &one(TEXT, &digits(&V1)));
+    let text = app(&text, &app(&and(&not(&V0), &zero), &V2));
+    p.prove_rule(&one(NUL_FREE, &text), &one(NUL_FREE, &V2), &[(0, 1)]);
+    p.prove_rule(&and(&V0, &E), &E, &[(0, 1)]);
 }

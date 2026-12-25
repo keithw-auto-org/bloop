@@ -61,9 +61,10 @@ fn malformed_programs_print_an_error_byte() {
     // A program cut off partway through a command.
     prints_bits("00", b"define\0");
     // `rewrite e`, with an empty path.
-    prints_bits("01 0 00 00 1", b"rewrite e\0\0");
+    prints_bits("01 0 00 00 1", b"rewrite e\0");
     // An index with a trailing 0: `define v1 e e`, with v1's index written 1 0 0.
-    prints_bits("00 10 100 00 00", b"define v\0\0");
+    // Its digits are printed before the error shows.
+    prints_bits("00 10 100 00 00", b"define v0\0");
     // A complete command followed by a stray bit.
     prints_bits("00 00 00 00 0", b"define e e e\n\0");
 }

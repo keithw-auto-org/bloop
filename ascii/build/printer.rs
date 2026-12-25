@@ -2,20 +2,21 @@
 //! that defines canonical ASCII, after `lib/decimal.bloop`. See
 //! `lib/printer.md` for how the printer works.
 //!
-//! The printer is a state machine over a program's bits. Its state is the
-//! text to print next, as an index code `(1 b)* 0`, followed by a stack of
-//! 5-bit symbols saying what the grammar expects next. Each input bit is
-//! handled by a dispatch tree, one function per prefix of a symbol code,
-//! whose leaves are the actions.
+//! The printer reads a program one bit at a time. It keeps a stack of 5-bit
+//! symbols, which say what the grammar expects next. For each input bit, the
+//! symbol on top says what to print, and what to replace it with. `Rule` has
+//! those two for every symbol and bit, and they are all there is to the format.
 
-use crate::decimal::{AND, APPEND, DECIMAL, DROP, NOT, TAIL};
+use crate::decimal::{AND, APPEND, DECIMAL, NOT, TAIL};
 use crate::symbols::{SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 use bloop::{Command, Term};
+use std::collections::HashMap;
 
 /// The first function number after `decimal.bloop`'s.
 const FIRST: u32 = DECIMAL + 1;
 
-/// A byte that never appears in canonical ASCII, printed for malformed programs.
+/// A byte that never appears in canonical ASCII, printed at the end of the text
+/// for a malformed program.
 const ERROR_BYTE: &str = "00000000";
 
 const E: Term = Term::e();
@@ -47,26 +48,9 @@ fn append(x: Term, y: Term) -> Term {
     call(APPEND, x, y)
 }
 
-/// Appends several terms.
-fn concat<const N: usize>(parts: [Term; N]) -> Term {
-    parts.into_iter().rev().filter(|p| *p != E)
-        .reduce(|rest, p| append(p, rest))
-        .unwrap_or(E)
-}
-
 /// ASCII text: each byte's bits, least significant first.
 fn ascii(s: &str) -> String {
     s.bytes().flat_map(|b| (0..8).map(move |i| if b >> i & 1 == 1 { '1' } else { '0' })).collect()
-}
-
-/// The index code `(1 b)* 0` of some bits.
-fn code_of(bits: &str) -> String {
-    bits.chars().flat_map(|b| ['1', b]).chain(['0']).collect()
-}
-
-/// A result that prints `text`, then leaves only the error state.
-fn error_state(text: &str) -> Term {
-    lit(&format!("{}{}", code_of(text), Err.code()), E)
 }
 
 /// `zero` or `one`, by the bit `b`.
@@ -103,13 +87,10 @@ impl Defs {
 
 /// The printer's helper functions, by number.
 struct Helpers {
-    lead: u32,
     starts0: u32,
     starts1: u32,
     equal: u32,
-    take: u32,
     revapp: u32,
-    pairs: u32,
     unpair: u32,
     after: u32,
     accok: u32,
@@ -118,8 +99,6 @@ struct Helpers {
 impl Helpers {
     fn define(d: &mut Defs) -> Helpers {
         let tail = |x: Term| call(TAIL, x, E);
-        // lead: x's first bit (0 if x is empty), followed by p
-        let lead = d.define(lit("0", V1), lit("0", V1), lit("1", V1));
         // 1 if x starts with 0 (or 1), else e
         let starts0 = d.define(E, lit("1", E), E);
         let starts1 = d.define(E, E, lit("1", E));
@@ -128,22 +107,11 @@ impl Helpers {
             [not(V1), and(call(starts0, V1, E), call(n, V0, tail(V1))),
              and(call(starts1, V1, E), call(n, V0, tail(V1)))]
         });
-        // the first |x| bits of p, padded with 0s
-        let take = d.define_rec(|n| {
-            let step = call(lead, V1, call(n, V0, tail(V1)));
-            [E, step.clone(), step]
-        });
         // x reversed, followed by p
         let revapp = d.define_rec(|n| [V1, call(n, V0, lit("0", V1)), call(n, V0, lit("1", V1))]);
-        // the index code (1 b)* 0 of the bits x
-        let pairs = d.define_rec(|n| {
-            [lit("0", E), lit("10", call(n, V0, E)), lit("11", call(n, V0, E))]
-        });
-        // In unpair and after, p is e when the next bit of the code is a
-        // marker (1 for another bit, 0 for the end), and 1 when it is a bit.
-        // Each step makes exactly one recursive call: with strict evaluation,
-        // a recursive call in both branches of a conditional would double
-        // the work at every bit.
+        // The next two read an index code `(1 b)* 0`. There, p is e when the
+        // next bit of the code is a marker (1 for another bit, 0 for the end),
+        // and 1 when it is a bit.
         // unpair: the bits of an index code x, given p = e
         let unpair = d.define_rec(|n| {
             [E, and(V1, lit("0", call(n, V0, E))),
@@ -151,81 +119,117 @@ impl Helpers {
         });
         // after: what follows an index code x, given p = e
         let after = d.define_rec(|n| {
-            [E, concat([and(V1, call(n, V0, E)), and(not(V1), V0)]), call(n, V0, not(V1))]
+            [E, append(and(V1, call(n, V0, E)), and(not(V1), V0)), call(n, V0, not(V1))]
         });
-        // nonempty if the index code p has no trailing 0
-        let accok = d.define_param(append(call(starts0, V1, E), call(starts1, tail(V1), E)));
-        Helpers { lead, starts0, starts1, equal, take, revapp, pairs, unpair, after, accok }
+        // nonempty if the index code x has no trailing 0
+        let accok = d.define(E, lit("1", E), call(starts1, V0, E));
+        Helpers { starts0, starts1, equal, revapp, unpair, after, accok }
     }
 
-    /// The action for a symbol on input bit `b`. Inside an action, `v1` is
-    /// the input bit followed by the stack below the symbol.
-    fn action(&self, sym: Sym, b: bool) -> Term {
-        let rest = || call(TAIL, V1, E);
-        let emit = |text: &str, stack: String| {
-            lit(&format!("{}{stack}", code_of(&ascii(text))), rest())
+    /// What the printer does when it reads the bit `b` and `sym` is on top of
+    /// the stack.
+    fn rule(&self, sym: Sym, b: bool) -> Rule {
+        // An index is kept on the stack after IdxM or IdxD, as the code of the
+        // bits read so far, the last one first.
+        let index = |text: &str, then: &[Sym]| Rule {
+            text: lit(&ascii(text), E),
+            next: lit(&format!("{}0{}", IdxM.code(), stack_code(then)), V0),
         };
-        let say = |text: &str, syms: &[Sym]| emit(text, stack_code(syms));
-        let pop = |text: &str| say(text, &[]);
-        let push = |syms: &[Sym]| say("", syms);
-        // Only IdxM and IdxD carry data. Start with the empty index code.
-        let index = |text: &str, then: &[Sym]| {
-            emit(text, format!("{}0{}", IdxM.code(), stack_code(then)))
-        };
-        let error = || error_state(ERROR_BYTE);
         let digit = if b { "1" } else { "0" };
         match sym {
-            Err => error_state(""),
+            // Between commands.
             Cmd => push(&[pick(b, Cmd0, Cmd1)]),
             Nl => say("\n", &[pick(b, Cmd0, Cmd1)]),
             Cmd0 if !b => say("define", &[TermF, TermF, TermF, Nl]),
             Cmd0 => say("rewrite", &[Fact, PathS, Just, Nl]),
             Cmd1 if !b => index("induct f", &[TermF, TermF, Fact, Fact, Fact, Nl]),
             Cmd1 => say("qed", &[Eqn, TermF, TermF, Nl]),
+            // The start of a term, and the rest of one after its first bits.
             TermF => push(&[pick(b, TermF0, TermF1)]),
-            TermF0 => if b { push(&[BitF]) } else { pop(" e") },
+            TermF0 => if b { push(&[BitF]) } else { say(" e", &[]) },
             TermF1 => if b { index(" f", &[TermF, TermF]) } else { index(" v", &[]) },
-            TermR => push(&[pick(b, TermR0, TermR1)]),
-            TermR0 => if b { push(&[BitR]) } else { pop("") },
-            TermR1 => if b { index(".f", &[TermF, TermF]) } else { index(".v", &[]) },
             BitF => say(&format!(" {digit}"), &[TermR]),
+            TermR => push(&[pick(b, TermR0, TermR1)]),
+            TermR0 => if b { push(&[BitR]) } else { push(&[]) },
+            TermR1 => if b { index(".f", &[TermF, TermF]) } else { index(".v", &[]) },
             BitR => say(digit, &[TermR]),
+            // An index.
             IdxM if b => push(&[IdxD]),
             IdxM => {
-                // The index is complete, and its code is the rest. Print its
-                // numeral in decimal, unless the code has a trailing 0.
-                let ok = || call(self.accok, E, rest());
-                let numeral = call(self.revapp, call(self.unpair, rest(), E), E);
-                let decimal = call(self.pairs, call(DECIMAL, numeral, E), E);
-                let good = append(decimal, call(self.after, rest(), E));
-                concat([and(ok(), good), and(not(ok()), error())])
+                // It is complete. Print it in decimal, and go on with what is
+                // below it, unless its last bit was a 0.
+                let numeral = call(self.revapp, call(self.unpair, V0, E), E);
+                let ok = || call(self.accok, V0, E);
+                Rule {
+                    text: call(DECIMAL, numeral, E),
+                    next: append(and(ok(), call(self.after, V0, E)), and(not(ok()), error().next)),
+                }
             }
-            IdxD => emit("", format!("{}1{digit}", IdxM.code())),
+            IdxD => Rule { text: E, next: lit(&format!("{}1{digit}", IdxM.code()), V0) },
+            // Facts and equations.
             Fact => push(&[pick(b, TermF, Eqn)]),
             Eqn => if b { index(" t", &[]) } else { index(" f", &[Case]) },
-            Case => if b { push(&[Case1]) } else { pop("@e") },
-            Case1 => pop(&format!("@{digit}")),
+            Case => if b { push(&[Case1]) } else { say("@e", &[]) },
+            Case1 => say(&format!("@{digit}"), &[]),
+            // The start of a path, and the rest of one after its first letter.
             PathS => push(&[pick(b, PathS0, PathS1)]),
             PathS0 => if b { say(" S", &[Path]) } else { error() }, // no empty paths
             PathS1 => say(pick(b, " A", " B"), &[Path]),
             Path => push(&[pick(b, Path0, Path1)]),
-            Path0 => if b { say("S", &[Path]) } else { pop("") },
+            Path0 => if b { say("S", &[Path]) } else { push(&[]) },
             Path1 => say(pick(b, "A", "B"), &[Path]),
-            Just => if b { pop("") } else { push(&[Eqn]) },
+            // The equation of a rewrite, if it has one.
+            Just => if b { push(&[]) } else { push(&[Eqn]) },
+            Err => error(),
         }
     }
+}
 
-    /// A leaf of the dispatch tree: the action for the symbol with this code,
-    /// on whichever bit comes first in `v1`. Unused codes act as errors.
-    fn leaf(&self, code: usize) -> Term {
-        let Some(&sym) = SYMBOLS.get(code) else {
-            return error_state("");
-        };
-        concat([
-            and(call(self.starts0, V1, E), self.action(sym, false)),
-            and(call(self.starts1, V1, E), self.action(sym, true)),
-        ])
+/// What to print, and the new stack. In both, `v0` is the stack below the symbol.
+struct Rule {
+    text: Term,
+    next: Term,
+}
+
+/// Prints `text`, and replaces the symbol with `syms`.
+fn say(text: &str, syms: &[Sym]) -> Rule {
+    Rule { text: lit(&ascii(text), E), next: lit(&stack_code(syms), V0) }
+}
+
+/// Replaces the symbol with `syms`.
+fn push(syms: &[Sym]) -> Rule {
+    say("", syms)
+}
+
+/// The bits so far can't start a program. That never changes, and the printer
+/// prints the error byte at the end.
+fn error() -> Rule {
+    Rule { text: E, next: lit(&Err.code(), E) }
+}
+
+/// Defines a function that looks something up by the first bits of its
+/// argument, which are `prefix` so far: `row` says what it is for each 6 bits,
+/// the input bit and then the symbol on top of the stack. There is a function
+/// for each prefix, except where there is only `other` to be found.
+fn define_table(
+    d: &mut Defs,
+    known: &mut HashMap<String, u32>,
+    prefix: &str,
+    other: &Term,
+    row: &impl Fn(&str) -> Term,
+) -> Term {
+    if prefix.len() == 1 + SYMBOL_BITS {
+        return row(prefix);
     }
+    let [zero, one] =
+        ["0", "1"].map(|b| define_table(d, known, &format!("{prefix}{b}"), other, row));
+    if zero == *other && one == *other {
+        return other.clone();
+    }
+    // The same function may do for several prefixes.
+    let same = format!("{other:?} {zero:?} {one:?}");
+    let f = *known.entry(same).or_insert_with(|| d.define(other.clone(), zero, one));
+    call(f, V0, E)
 }
 
 /// The printer's definitions, in function number order, and the numbers of the
@@ -239,64 +243,50 @@ pub fn generate() -> Printer {
     let mut d = Defs::default();
     let h = Helpers::define(&mut d);
 
-    // Define one function per proper prefix, children first. The deepest
-    // level holds the actions for the two possible final bits.
-    let mut level: Vec<u32> = Vec::new();
-    for len in (0..SYMBOL_BITS).rev() {
-        level = (0..1usize << len)
-            .map(|i| {
-                let [s0, s1] = [0, 1].map(|b| match level.get(2 * i + b) {
-                    Some(&child) => call(child, V0, V1),
-                    None => h.leaf(2 * i + b),
-                });
-                d.define(error_state(""), s0, s1)
-            })
-            .collect();
-    }
-    let dispatch = level[0];
+    // say, next: given the input bit and then the stack, what to print, and the
+    // new stack.
+    let known = &mut HashMap::new();
+    let rule = |key: &str| {
+        let code = usize::from_str_radix(&key[1..], 2).unwrap();
+        SYMBOLS.get(code).map_or_else(error, |&sym| h.rule(sym, key.starts_with('1')))
+    };
+    let mut table = |other: Term, row: &dyn Fn(&str) -> Term| {
+        let whole = define_table(&mut d, known, "", &other, &row);
+        let bloop::Tail::Call(f, ..) = whole.tail else { panic!("an empty table") };
+        f
+    };
+    let say = table(E, &|key| rule(key).text);
+    let next = table(error().next, &|key| rule(key).next);
 
     // final: at the end of a program, a line feed if the stack is just Nl,
     // nothing if it is just Cmd, and the error byte otherwise.
     let is = |sym: Sym| call(h.equal, V1, lit(&sym.code(), E));
-    let final_ = d.define_param(concat([
+    let final_ = d.define_param(append(
         and(is(Nl), lit(&ascii("\n"), E)),
         and(not(append(is(Nl), is(Cmd))), lit(ERROR_BYTE, E)),
-    ]));
+    ));
 
-    // run: print the pending text, then dispatch on the next bit: the top
-    // symbol is the stack's first five bits, and the bit goes before the rest.
-    let stack = || call(h.after, V1, E);
-    let width = Term::literal(vec![true; SYMBOL_BITS]);
-    let step = |b: &str| {
-        let top = call(h.take, width.clone(), stack());
-        let below = call(DROP, width.clone(), stack());
-        call(dispatch, top, lit(b, below))
-    };
-    let pending = || call(h.unpair, V1, E);
+    // run: the text for the bits x, given the stack.
     let run = d.define_rec(|n| {
-        [append(pending(), call(final_, E, stack())),
-         append(pending(), call(n, V0, step("0"))),
-         append(pending(), call(n, V0, step("1")))]
+        let go = |b| append(call(say, lit(b, V1), E), call(n, V0, call(next, lit(b, V1), E)));
+        [call(final_, E, V1), go("0"), go("1")]
     });
 
-    // print: the canonical ASCII text of a program x, starting with nothing
-    // pending and Cmd on the stack.
-    let start = || lit(&format!("{}{}", code_of(""), Cmd.code()), E);
-    let print = |x: Term| call(run, x, start());
+    // print: the canonical ASCII text of a program x, which starts between
+    // commands.
+    let print = |x: Term| call(run, x, lit(&Cmd.code(), E));
     let print = d.define(print(E), print(lit("0", V0)), print(lit("1", V0)));
 
     let functions = vec![
-        ("LEAD", h.lead),
         ("STARTS0", h.starts0),
         ("STARTS1", h.starts1),
         ("EQUAL", h.equal),
-        ("TAKE", h.take),
         ("REVAPP", h.revapp),
-        ("PAIRS", h.pairs),
         ("UNPAIR", h.unpair),
         ("AFTER", h.after),
         ("ACCOK", h.accok),
-        ("DISPATCH", dispatch),
+        ("SAY", say),
+        ("NEXT", next),
         ("FINAL", final_),
         ("RUN", run),
         ("PRINT", print),

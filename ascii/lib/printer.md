@@ -1,12 +1,12 @@
 # `printer.bloop`: the printer that defines canonical ASCII
 
 Canonical ASCII is defined by this printer. A text is the canonical form of
-a program exactly when it contains no NUL and `f60`, applied to the
+a program exactly when it contains no NUL and `f128`, applied to the
 program's bits, normalizes to that text:
 
 ```
-rewrite f60 PROGRAM e B
-qed t0 f60 PROGRAM e TEXT
+rewrite f128 PROGRAM e B
+qed t0 f128 PROGRAM e TEXT
 ```
 
 where `PROGRAM` is the program's bits as a literal and `TEXT` is the text's
@@ -20,8 +20,8 @@ functions `f0` through `f16` it uses, so its own are numbered from `f17`.
 It is canonical ASCII, so it has no comments; this file explains it.
 
 `printer.bloop` is not stored in the repository. The crate's build script
-generates it with `build/printer.rs`, which writes its longer terms from
-a table of the state machine's actions; `bloop_ascii::PRINTER` holds the
+generates it with `build/printer.rs`, which has the same rules as the table
+below; `bloop_ascii::PRINTER` holds the
 result, after `decimal.bloop`. The build also combines the generated
 definitions with the decimal library in `bloop_ascii::PACKED_PRINTER`.
 The certificate checker reads this packed program directly. A test
@@ -29,7 +29,7 @@ compares its bytes with the encoding of the complete ASCII version.
 
 ## What it prints
 
-The input to `f60` is a sequence of complete binary commands, without
+The input to `f128` is a sequence of complete binary commands, without
 the storage padding. Each index is canonical and every rewrite path is
 nonempty. The output has one space between atoms and one line feed after
 each command, including the last. The empty program prints nothing.
@@ -113,31 +113,62 @@ of its own program.
 
 ## How it works
 
-The printer reads the program one bit at a time. Its state, the second
-argument of `RUN`, has two parts:
+The printer reads the program one bit at a time. It keeps a stack of
+symbols, which say what the grammar expects next, top first. At the start
+there is only `CMD`. For each input bit, the symbol on top is taken off, and
+the rules below say what to print and what to put in its place. `SAY` and
+`NEXT` are those two halves of the rules, and `RUN` follows them.
 
-- **The text to print next,** as an index code, `(1 b)* 0`. `RUN` prints
-  it with `UNPAIR` and passes the rest on, so each step can choose both its
-  text and its next state in one result.
-- **A stack of 5-bit symbols,** saying what the grammar expects next, top
-  first. While an index is being read, its bits so far follow its symbol,
-  also as an index code, most recent bit first.
+When the program ends, `FINAL` prints a line feed if the stack is just `NL`
+(a command has just finished), nothing if it is just `CMD` (the program is
+empty), and 0x00 otherwise.
 
-On each input bit, `RUN` takes the top symbol (`TAKE`) and the stack below
-it (`DROP`), and dispatches on the symbol's code through a tree of
-functions, one bit of the code per function, with `DISPATCH` at the root.
-Each leaf is an action for one symbol: given the input bit followed by the
-rest of the stack, it returns the text to print and the new stack.
+## The rules
 
-When the program ends, `FINAL` prints a final line feed if the stack is just
-`NL` (a command has just finished), nothing if it is just `CMD` (the
-program is empty), and 0x00 otherwise.
+What is printed is in backticks. Then come the symbols that go on the
+stack, top first. "Nothing" just takes the symbol off.
+
+| Symbol | On a 0 | On a 1 |
+| --- | --- | --- |
+| CMD | CMD0 | CMD1 |
+| CMD0 | `define` TERMF TERMF TERMF NL | `rewrite` FACT PATHS JUST NL |
+| CMD1 | `induct f` IDXM TERMF TERMF FACT FACT FACT NL | `qed` EQN TERMF TERMF NL |
+| NL | line feed CMD0 | line feed CMD1 |
+| TERMF | TERMF0 | TERMF1 |
+| TERMF0 | ` e` | BITF |
+| TERMF1 | ` v` IDXM | ` f` IDXM TERMF TERMF |
+| TERMR | TERMR0 | TERMR1 |
+| TERMR0 | nothing | BITR |
+| TERMR1 | `.v` IDXM | `.f` IDXM TERMF TERMF |
+| BITF | ` 0` TERMR | ` 1` TERMR |
+| BITR | `0` TERMR | `1` TERMR |
+| FACT | TERMF | EQN |
+| EQN | ` f` IDXM CASE | ` t` IDXM |
+| CASE | `@e` | CASE1 |
+| CASE1 | `@0` | `@1` |
+| PATHS | PATHS0 | PATHS1 |
+| PATHS0 | ERR | ` S` PATH |
+| PATHS1 | ` A` PATH | ` B` PATH |
+| PATH | PATH0 | PATH1 |
+| PATH0 | nothing | `S` PATH |
+| PATH1 | `A` PATH | `B` PATH |
+| JUST | EQN | nothing |
+
+Three more symbols aren't in the table:
+
+- **`IDXM` and `IDXD`** read an index. The bits so far are on the stack below
+  them, as an index code, the most recent first. On a 1, `IDXM` becomes
+  `IDXD`, which adds the next bit and becomes `IDXM` again. On a 0, the index
+  is complete: it is printed in decimal, and taken off. If its last bit was a
+  0, it isn't canonical, so that is an error instead.
+- **`ERR`** is for a program that is malformed. It replaces the whole stack
+  and stays there, so that `FINAL` prints 0x00.
 
 ## The symbols
 
 | Code | Symbol | Expects |
 | --- | --- | --- |
-| `00000` | ERR | nothing: an error has been printed, and the rest is ignored |
+| `00000` | ERR | nothing: the program is malformed, and the rest is ignored |
 | `00001` | CMD | the first bit of a command's code |
 | `00010`, `00011` | CMD0, CMD1 | the second bit of a command's code |
 | `00100` | NL | the next command, after printing a line feed |
@@ -155,10 +186,7 @@ program is empty), and 0x00 otherwise.
 | `10110`–`11000` | PATH, PATH0, PATH1 | a path's next letter, or its end |
 | `11001` | JUST | a rewrite's equation, or none |
 
-An empty stack reads as `00000`, so it behaves as an error. A command
-pushes the symbols for its arguments, then `NL`. When an index ends, its
-numeral is printed in decimal with `DECIMAL`, after checking with `ACCOK`
-that it has no trailing 0.
+The stack is a string of these 5-bit symbols' codes.
 
 ## The functions
 
@@ -167,21 +195,22 @@ of `decimal.bloop` too.
 
 | Function | Name | Computes |
 | --- | --- | --- |
-| `f17 x p` | `LEAD` | x's first bit (0 if x is empty), followed by p |
-| `f18 x e` | `STARTS0` | 1 if x starts with 0, else e |
-| `f19 x e` | `STARTS1` | 1 if x starts with 1, else e |
-| `f20 x p` | `EQUAL` | 1 if x and p are the same string, else e |
-| `f21 x p` | `TAKE` | the first \|x\| bits of p, padded with 0s |
-| `f22 x p` | `REVAPP` | x reversed, followed by p |
-| `f23 x e` | `PAIRS` | the index code of the bits x |
-| `f24 x e` | `UNPAIR` | the bits of an index code x |
-| `f25 x e` | `AFTER` | what follows an index code x |
-| `f26 e p` | `ACCOK` | nonempty if the index code p has no trailing 0 |
-| `f27`–`f42` | | dispatch on the last bit of a symbol code: the actions |
-| `f43`–`f57` | `DISPATCH`, the last | dispatch on the earlier bits, from the root |
-| `f58 e p` | `FINAL` | the text printed at the end of a program, with stack p |
-| `f59 x p` | `RUN` | the text of the rest of a program x, in state p |
-| `f60 x e` | `PRINT` | the canonical ASCII text of a program x |
+| `f17 x e` | `STARTS0` | 1 if x starts with 0, else e |
+| `f18 x e` | `STARTS1` | 1 if x starts with 1, else e |
+| `f19 x p` | `EQUAL` | 1 if x and p are the same string, else e |
+| `f20 x p` | `REVAPP` | x reversed, followed by p |
+| `f21 x e` | `UNPAIR` | the bits of an index code x |
+| `f22 x e` | `AFTER` | what follows an index code x |
+| `f23 x e` | `ACCOK` | nonempty if the index code x has no trailing 0 |
+| `f24`–`f70` | `SAY`, the last | what to print, for an input bit and then the stack |
+| `f71`–`f125` | `NEXT`, the last | the new stack, for the same |
+| `f126 e p` | `FINAL` | the text printed at the end of a program, with stack p |
+| `f127 x p` | `RUN` | the text of the rest of a program x, with stack p |
+| `f128 x e` | `PRINT` | the canonical ASCII text of a program x |
+
+`SAY` and `NEXT` look at six bits, the input bit and the top symbol, one per
+function. Each has its own functions for that, except where the same one
+does for several prefixes. The last function looks at the first bit.
 
 Functions written `f e p` take their argument second: their first argument
 is always `e`, so their definitions have one real body, the base case.

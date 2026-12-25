@@ -1,7 +1,9 @@
 //! `lib/printer.md` agrees with the code about the printer's symbols and functions.
 
-use bloop_ascii::functions::{DECIMAL, DISPATCH, PRINT, PRINTER_FUNCTIONS};
-use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS};
+use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+use bloop_ascii::functions::{DECIMAL, NEXT, PRINT, PRINTER_FUNCTIONS, SAY};
+use bloop_ascii::printer_definitions;
+use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS, Sym};
 
 const PRINTER_MD: &str = include_str!("../lib/printer.md");
 
@@ -37,18 +39,63 @@ fn symbols() {
     assert_eq!(symbols.next(), None, "a symbol is missing");
 }
 
+/// What the function `f` gives for the input bit b, with `sym` on the stack
+/// and v0 below it.
+fn look_up(f: u32, b: bool, sym: Sym) -> Term {
+    let mut checker = Checker::default();
+    printer_definitions().iter().for_each(|cmd| checker.run(cmd).unwrap());
+    let stack = Term::var(0).after(sym.code().bytes().map(|b| b == b'1'));
+    let call = Term::call(f, stack.after([b]), Term::e());
+    checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
+    checker.statement(Eqn::Thm(0)).unwrap().1
+}
+
+/// A rule as the table shows it: the text in backticks, then the symbols that
+/// replace the one on top of the stack.
+fn rule(sym: Sym, b: bool) -> String {
+    let text = look_up(SAY, b, sym);
+    assert_eq!(text.tail, Tail::E);
+    let byte = |bits: &[bool]| bits.iter().rev().fold(0, |n, &b| n << 1 | u8::from(b));
+    let text = String::from_utf8(text.bits.chunks(8).map(byte).collect()).unwrap();
+    let mut parts = match &text[..] {
+        "" => vec![],
+        "\n" => vec!["line feed".to_string()],
+        text => vec![format!("`{text}`")],
+    };
+    let stack = look_up(NEXT, b, sym);
+    let mut bits = &stack.bits[..];
+    while !bits.is_empty() {
+        let (code, rest) = bits.split_at(SYMBOL_BITS);
+        let code = code.iter().fold(0, |n, &b| 2 * n + usize::from(b));
+        parts.push(format!("{:?}", SYMBOLS[code]).to_uppercase());
+        // An index starts with no bits, as the code 0.
+        bits = if SYMBOLS[code] == Sym::IdxM { &rest[1..] } else { rest };
+    }
+    // An error drops the rest of the stack.
+    assert_eq!(stack.tail, if parts == ["ERR"] { Tail::E } else { Tail::Var(0) });
+    if parts.is_empty() { "nothing".into() } else { parts.join(" ") }
+}
+
+#[test]
+fn rules() {
+    // The table says what these do in words.
+    let special = [Sym::IdxM, Sym::IdxD, Sym::Err];
+    let mut expected = String::new();
+    for sym in SYMBOLS.iter().filter(|sym| !special.contains(sym)) {
+        let name = format!("{sym:?}").to_uppercase();
+        expected += &format!("| {name} | {} | {} |\n", rule(*sym, false), rule(*sym, true));
+    }
+    assert!(PRINTER_MD.contains(&expected), "the table of rules should be:\n{expected}");
+}
+
 #[test]
 fn functions() {
-    // The dispatch tree has a function for each proper prefix of a code. The
-    // longest prefixes come first, and the root comes last.
-    let longest = 1 << (SYMBOL_BITS - 1);
-    let first = DISPATCH + 2 - 2 * longest;
     let mut expected = Vec::new();
-    for &(name, f) in PRINTER_FUNCTIONS {
-        if f == DISPATCH {
-            let (last, next) = (first + longest - 1, first + longest);
-            expected.push([format!("`f{first}`–`f{last}`"), String::new()]);
-            expected.push([format!("`f{next}`–`f{f}`"), format!("`{name}`, the last")]);
+    for (i, &(name, f)) in PRINTER_FUNCTIONS.iter().enumerate() {
+        if f == SAY || f == NEXT {
+            // A table's functions come after what is before it, its root last.
+            let first = PRINTER_FUNCTIONS[i - 1].1 + 1;
+            expected.push([format!("`f{first}`–`f{f}`"), format!("`{name}`, the last")]);
         } else {
             expected.push([format!("`f{f}`"), format!("`{name}`")]);
         }

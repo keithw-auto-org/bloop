@@ -94,12 +94,12 @@ impl Parser {
     }
 
     /// Defines the parser. `value` gives the numeral for a digit list.
-    pub fn new(p: &mut Prover, value: u32) -> Parser {
-        define(p, value)
+    pub fn new(p: &mut Prover, s: Strings, value: u32) -> Parser {
+        define(p, s, value)
     }
 }
 
-fn define(p: &mut Prover, value: u32) -> Parser {
+fn define(p: &mut Prover, strings: Strings, value: u32) -> Parser {
     let mut s = States::default();
     let _error = s.new_state();
     let [skip, space, at_sign, line, term, path, number, function] = [(); 8].map(|_| s.new_state());
@@ -199,7 +199,7 @@ fn define(p: &mut Prover, value: u32) -> Parser {
     options.extend(ends("00"));
     s.add(&skip, &path, 0, options);
     // In a number, the data is its digit list so far, then the stack.
-    let code = |out: &str| lit(out, &one(PAIRS, &one(value, &one(UNPAIR, &V0))));
+    let code = |out: &str| lit(out, &strings.pair(&one(value, &one(UNPAIR, &V0)), &E));
     let below = |names: &[Sym]| lit(&stack_code(names), &one(AFTER, &V0));
     for state in [&number, &function] {
         let mut options: Vec<Choice> = (0..10)

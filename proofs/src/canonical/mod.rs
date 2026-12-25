@@ -80,8 +80,9 @@ pub fn prove() -> Vec<Command> {
 fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm, Thm) {
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
-    let parser = parser::Parser::new(p, n.value);
-    let (undone, start, text) = printer::parsing_undoes_printing(p, s, &n, &parser);
+    numerals::decimal_is_nul_free(p);
+    let parser = parser::Parser::new(p, s, n.value);
+    let (undone, start) = printer::parsing_undoes_printing(p, s, &n, &parser);
 
     // Give the inverse a unary interface independent of the parser's state.
     p.rule(undone);
@@ -89,8 +90,8 @@ fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm
     p.prove_rule(&one(read, &V0), &parser.parse(&V0, &start), &[(0, 1)]);
     let [l, r] = inverse_statement(read);
     let inverse = p.prove(&l, &r, &[]);
-    let domain = printer::domain(p, accept, text);
-    let joining = printer::joining(p, s, text);
+    let domain = printer::domain(p, accept);
+    let joining = printer::joining(p, s);
     (read, inverse, domain, joining)
 }
 

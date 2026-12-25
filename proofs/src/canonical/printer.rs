@@ -20,10 +20,8 @@ const NL: &str = "00010";
 const END: &str = "00011";
 const DEAD: &str = "00100";
 
-/// The text for some bits with a stack, and what the stack may be.
+/// What the printer's stack may be.
 struct Printer {
-    /// `text x q` is what the printer prints for the bits x, with the stack q.
-    text: u32,
     /// `stack q s` is whether the printer can have the stack q, where s is
     /// one of the constants above.
     stack: u32,
@@ -44,25 +42,17 @@ fn pop(n: usize, q: &Term) -> Term {
     drop(n * SYMBOL_BITS, q)
 }
 
-/// The printer's text and next stack, as a pair, on reading b with the stack q.
-fn step(b: &str, q: &Term) -> Term {
-    let width = Term::literal(vec![true; SYMBOL_BITS]);
-    call(DISPATCH, &call(TAKE, &width, q), &lit(b, &pop(1, q)))
+/// What the printer prints on reading b with the stack q, and its next stack.
+fn step(b: &str, q: &Term) -> [Term; 2] {
+    [one(SAY, &lit(b, q)), one(NEXT, &lit(b, q))]
 }
 
 impl Printer {
     fn new(p: &mut Prover) -> Printer {
-        // The printer keeps the text of each step until the next. This doesn't.
-        let text = p.define(|f| {
-            let go = |b| {
-                let [now, next] = parts(&step(b, &V1));
-                app(&now, &call(f, &V0, &next))
-            };
-            [call(FINAL, &E, &V1), go("0"), go("1")]
-        });
-        let [now, next] = parts(&V1);
-        let t = p.induct(RUN, &V1, &app(&now, &call(text, &V0, &next)), &[]);
-        p.rule(t);
+        // An error state ignores the rest and ends with NUL.
+        let dead = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
+        let text = one(NUL_FREE, &call(RUN, &V0, &lit(&Err.code(), &E)));
+        p.both_rule(dead, &V1, &text, &E, &[]);
 
         let stack = define_stack(p);
         let list = call(stack, &V0, &lit(ANY, &E));
@@ -74,7 +64,7 @@ impl Printer {
             rows.push((name.code(), p.simp(&below).r.as_ref().clone()));
         }
         let after_number = p.table(&rows, &E);
-        Printer { text, stack, after_number, after_call, after_function }
+        Printer { stack, after_number, after_call, after_function }
     }
 
     fn stack(&self, state: &str, q: &Term) -> Term {
@@ -138,9 +128,9 @@ struct CatchUp {
 }
 
 impl CatchUp {
-    fn prove(&self, p: &mut Prover, parser: &Parser, text: u32) -> Thm {
+    fn prove(&self, p: &mut Prover, parser: &Parser) -> Thm {
         let begins = self.begins;
-        let printed = call(text, &V0, &V1);
+        let printed = call(RUN, &V0, &V1);
         let good = one(NUL_FREE, &printed);
         // What is printed next begins with a separator, or has a NUL.
         let l = and(&self.stack, &good);
@@ -191,7 +181,7 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
         let r = and(&begins, &tagged(&app(&out, &now)));
         p.prove_rule(&l, &r, &[(1, 12)]);
     };
-    let index = |digits: &Term| one(PAIRS, &one(n.value, digits));
+    let index = |digits: &Term| s.pair(&one(n.value, digits), &E);
     let [digits, below] = parts(&V0);
     let number = index(&digits);
     let nl = lit(&stack_code(&[Nl]), &V0);
@@ -235,7 +225,7 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     let all = simple.into_iter().chain(numbers).enumerate();
     for (i, (begins, stack, state, out, symbols)) in all {
         let case = CatchUp { begins, stack, state, out, symbols };
-        let t = case.prove(p, parser, printer.text);
+        let t = case.prove(p, parser);
         if i >= count {
             // The number 0 is printed as a digit outright.
             let zero = p.inst(&t, &[(2, lit("0", &E))]);
@@ -360,7 +350,7 @@ impl Follow {
             let [m, d] = [IdxM, IdxD].map(|sym| format!("{note}{}", sym.code()));
             f.states.push((m.clone(), [read.clone(), at.clone(), ok.clone()]));
             f.states.push((d.clone(), [app(&read, &yes()), at, ok]));
-            f.moves.push((m, [lit(tag, &one(PAIRS, &numeral)), E], [done, note]));
+            f.moves.push((m, [lit(tag, &s.pair(&numeral, &E)), E], [done, note]));
             f.moves.push((d, [E, E], [note; 2]));
         }
         f
@@ -416,7 +406,7 @@ pub fn parsing_undoes_printing(
     s: Strings,
     n: &Numerals,
     parser: &Parser,
-) -> (Thm, Term, u32) {
+) -> (Thm, Term) {
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.number, data)));
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.function, data)));
     let printer = Printer::new(p);
@@ -428,14 +418,14 @@ pub fn parsing_undoes_printing(
     // For a program x and a possible state v1: parsing what the printer
     // prints gives what it has read but the parser hasn't output, then x.
     let stack = drop(NOTE_BITS, &V1);
-    let text = call(printer.text, &V0, &stack);
+    let text = call(RUN, &V0, &stack);
     let when = |u: &Term| and(&one(possible, &V1), &and(&one(NUL_FREE, &text), &tagged(u)));
     let parsed = when(&parser.parse(&text, &one(state, &V1)));
     let program = when(&app(&one(read, &V1), &V0));
     // Both sides follow this recursion on x.
     let f = p.define(|f| {
         let go = |b: usize| {
-            let [_, below] = parts(&step(["0", "1"][b], &stack));
+            let [_, below] = step(["0", "1"][b], &stack);
             let rest = call(f, &V0, &app(&one(next[b], &V1), &below));
             and(&one(possible, &V1), &call(s.then, &rest, &one(out[b], &V1)))
         };
@@ -450,21 +440,17 @@ pub fn parsing_undoes_printing(
     let t = p.inst(&every_state, &[(1, start)]);
     let undone = p.within(&one(TAIL, &HOLE), &t);
     let undone = p.simplify(&undone);
-    let text = call(printer.text, &V0, &lit(&stack_code(&[Cmd]), &E));
+    let text = call(RUN, &V0, &lit(&stack_code(&[Cmd]), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
     let initial = lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E);
-    (undone, initial, printer.text)
+    (undone, initial)
 }
 
 /// For any stack q, the grammar accepts x from q iff the printer's
 /// remaining output from q contains no NUL. The induction parameter
 /// changes to the next stack on each recursive call.
-pub(super) fn domain(p: &mut Prover, accept: u32, text: u32) -> Thm {
-    let clean = |stack: &Term| one(NUL_FREE, &call(text, &V0, stack));
-
-    // An error state ignores the rest and ends with NUL.
-    let dead = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
-    p.both_rule(dead, &V1, &clean(&lit(&Err.code(), &E)), &E, &[]);
+pub(super) fn domain(p: &mut Prover, accept: u32) -> Thm {
+    let clean = |stack: &Term| one(NUL_FREE, &call(RUN, &V0, stack));
 
     // Inspect a stack symbol and, at an index terminator, the most
     // recent pair. The digit lemma discharges the unbounded decimal
@@ -482,36 +468,36 @@ pub(super) fn domain(p: &mut Prover, accept: u32, text: u32) -> Thm {
 /// Proves that a program's text, if it has no NUL, is followed by the text of
 /// whatever comes after the program: `and n (print (x y)) = and n (print x)
 /// (print y)`, where n is whether `print x` has no NUL.
-pub(super) fn joining(p: &mut Prover, s: Strings, text: u32) -> Thm {
+pub(super) fn joining(p: &mut Prover, s: Strings) -> Thm {
     // `ends x q`: with the stack q, the printer is between commands after x.
     // That is the same as printing no NUL, by cases on the printer's symbols.
     let start = lit(&Cmd.code(), &E);
     let at = |sym: Sym| call(EQUAL, &V1, &lit(&sym.code(), &E));
     let ends = p.define(|f| {
-        let go = |b| call(f, &V0, &one(AFTER, &step(b, &V1)));
+        let go = |b| call(f, &V0, &step(b, &V1)[1]);
         [app(&at(Cmd), &at(Nl)), go("0"), go("1")]
     });
-    let clean = one(NUL_FREE, &call(text, &V0, &V1));
+    let clean = one(NUL_FREE, &call(RUN, &V0, &V1));
     let depth = (SYMBOL_BITS + 2) as u32;
     let ends_clean = p.induct(ends, &V1, &clean, &[(1, depth)]);
 
     // Between commands, it goes on as it started, but for a line feed. Here
     // the stack is v0, and v1 is what comes after x.
     let between = p.simp(&call(ends, &E, &V0)).r;
-    let rest = call(text, &V1, &start);
-    let l = and(&between, &tagged(&call(text, &V1, &V0)));
+    let rest = call(RUN, &V1, &start);
+    let l = and(&between, &tagged(&call(RUN, &V1, &V0)));
     let r = and(&between, &tagged(&app(&call(FINAL, &E, &V0), &rest)));
     p.prove_rule(&l, &r, &[(0, depth), (1, 1)]);
 
     // So by induction on x, with the stack and what comes after x as a pair.
     let [stack, after] = parts(&V1);
     let when = |t: &Term| and(&call(ends, &V0, &stack), &tagged(t));
-    let l = when(&call(text, &app(&V0, &after), &stack));
-    let r = when(&app(&call(text, &V0, &stack), &call(text, &after, &start)));
+    let l = when(&call(RUN, &app(&V0, &after), &stack));
+    let r = when(&app(&call(RUN, &V0, &stack), &call(RUN, &after, &start)));
     let base = subst(&r, &[(0, E)]);
     let f = p.define(|f| {
         let go = |b| {
-            let [now, next] = parts(&step(b, &stack));
+            let [now, next] = step(b, &stack);
             call(s.then, &call(f, &V0, &s.pair(&next, &after)), &now)
         };
         [base, go("0"), go("1")]

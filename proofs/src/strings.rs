@@ -63,7 +63,6 @@ impl Strings {
         // Pairs of strings, which unpair and after take apart.
         let px = p.define(|f| [E, lit("10", &one(f, &V0)), lit("11", &one(f, &V0))]);
         let s = Strings { px, rev: 0, always, then: 0 };
-        p.both_rule(PAIRS, &V1, &one(PAIRS, &V0), &s.pair(&V0, &E), &[]);
         p.both_rule(APPEND, &E, &one(UNPAIR, &s.pair(&V0, &V1)), &V0, &[]);
         let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
         p.both_rule(f, &V1, &one(AFTER, &s.pair(&V0, &V1)), &V1, &[]);
