@@ -120,3 +120,9 @@ fn false_things_are_not_proved() {
     refuses(append(&V0, &V1), append(&V1, &V0), &[(0, 2), (1, 2)]);
     refuses(call(AND, &V0, &V1), V1, &[(0, 1)]);
 }
+
+#[test]
+#[should_panic(expected = "invalid bit")]
+fn literal_rejects_a_typo() {
+    lit("10x", &V0);
+}

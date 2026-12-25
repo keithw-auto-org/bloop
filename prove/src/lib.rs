@@ -54,9 +54,14 @@ pub fn one(f: u32, a: &Term) -> Term {
     call(f, a, &E)
 }
 
-/// `bits`, then `t`.
+/// `bits`, then `t`. Panics if a character is neither 0 nor 1.
 pub fn lit(bits: &str, t: &Term) -> Term {
-    t.clone().after(bits.bytes().map(|b| b == b'1'))
+    let bit = |b| match b {
+        b'0' => false,
+        b'1' => true,
+        _ => panic!("invalid bit in {bits:?}"),
+    };
+    t.clone().after(bits.bytes().map(bit))
 }
 
 type Bindings = Vec<(u32, Term)>;
