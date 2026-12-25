@@ -88,6 +88,29 @@ fn paths() {
     assert!(s.focus(literal, &[S, B]).is_none());
 }
 
+#[test]
+fn suffix_runs_stop_exactly_at_the_selected_bit_or_call() {
+    let mut s = Store::default();
+    let prefix: Vec<_> = (0..131).map(|i| i % 7 < 3).collect();
+    let t = s.add(&call(3, e(), var(2)).after(prefix.clone()));
+    let replacement = bits(&"01".repeat(33), var(4));
+    let new = s.add(&replacement);
+    let mut path = Vec::new();
+    for i in 0..=prefix.len() {
+        let (part, context) = s.focus(t, &path).unwrap();
+        assert_eq!(s.term(part), call(3, e(), var(2)).after(prefix[i..].iter().copied()));
+        let result = context.fill(&mut s, new);
+        assert_eq!(s.term(result), replacement.clone().after(prefix[..i].iter().copied()));
+        path.push(Step::S);
+    }
+    assert!(s.focus(t, &path).is_none());
+    *path.last_mut().unwrap() = Step::B;
+    let (part, context) = s.focus(t, &path).unwrap();
+    assert_eq!(s.term(part), var(2));
+    let result = context.fill(&mut s, new);
+    assert_eq!(s.term(result), call(3, e(), replacement).after(prefix));
+}
+
 /// Checks that substituting `bindings` in `t` gives `expected`.
 fn substitutes(t: Term, bindings: &[(u32, Term)], expected: Term) {
     let mut s = Store::default();

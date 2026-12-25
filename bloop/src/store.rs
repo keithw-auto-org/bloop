@@ -48,7 +48,7 @@ pub enum Node {
 pub struct Context(Vec<Parent>);
 
 enum Parent {
-    Bit(bool),
+    Bits(u64, u32),
     First(u32, Id),  // fN _ b
     Second(u32, Id), // fN a _
 }
@@ -56,7 +56,7 @@ enum Parent {
 impl Context {
     pub fn fill(self, store: &mut Store, part: Id) -> Id {
         self.0.into_iter().rev().fold(part, |t, parent| match parent {
-            Parent::Bit(b) => store.bit(b, t),
+            Parent::Bits(bits, n) => store.put_front(bits, n, t),
             Parent::First(f, b) => store.call(f, t, b),
             Parent::Second(f, a) => store.call(f, a, t),
         })
@@ -372,6 +372,14 @@ impl Store {
     /// Splits off the first `n` leading bits of `t`, if it has that many, for
     /// n up to 32: gives them followed by the variable `x`, and the rest.
     pub fn split_at(&self, t: Id, n: u32, x: Id) -> Option<(Id, Id)> {
+        let (bits, rest) = self.take_bits(t, n)?;
+        Some((Id { bits: bits | 1 << n, ..x }, rest))
+    }
+
+    /// Take up to 32 bits, crossing at most one block boundary.
+    #[inline]
+    fn take_bits(&self, t: Id, n: u32) -> Option<(u64, Id)> {
+        debug_assert!(n <= 32);
         let inline = 63 - t.bits.leading_zeros();
         let (head, rest) = if n <= inline {
             (t.bits, Id { bits: t.bits >> n, ..t })
@@ -383,21 +391,33 @@ impl Store {
             let more = n - inline;
             (head, Id { bits: block >> more | 1 << (64 - more), entry })
         };
-        Some((Id { bits: head & ((1 << n) - 1) | 1 << n, ..x }, rest))
+        Some((head & ((1 << n) - 1), rest))
     }
 
     /// Follow the path once, keeping the parents needed to rebuild the term.
-    pub fn focus(&self, mut t: Id, path: &[Step]) -> Option<(Id, Context)> {
+    pub fn focus(&self, mut t: Id, mut path: &[Step]) -> Option<(Id, Context)> {
         let mut parents = Vec::with_capacity(path.len());
-        for step in path {
-            let (part, parent) = match (step, self.node(t)) {
-                (Step::S, Node::Bit(b, rest)) => (rest, Parent::Bit(b)),
-                (Step::A, Node::Call(f, a, b)) => (a, Parent::First(f, b)),
-                (Step::B, Node::Call(f, a, b)) => (b, Parent::Second(f, a)),
-                _ => return None,
-            };
-            parents.push(parent);
-            t = part;
+        while let Some((&step, rest)) = path.split_first() {
+            path = rest;
+            if step == Step::S {
+                // Record a run of suffix steps in one word. The replacement
+                // can have a different alignment when we put them back.
+                let more = rest.iter().take(31).take_while(|&&s| s == Step::S).count();
+                let n = 1 + more as u32;
+                let (bits, part) = self.take_bits(t, n)?;
+                parents.push(Parent::Bits(bits, n));
+                t = part;
+                path = &rest[more..];
+                continue;
+            }
+            let Node::Call(f, a, b) = self.node(t) else { return None };
+            if step == Step::A {
+                parents.push(Parent::First(f, b));
+                t = a;
+            } else {
+                parents.push(Parent::Second(f, a));
+                t = b;
+            }
         }
         Some((t, Context(parents)))
     }
