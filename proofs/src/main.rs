@@ -21,7 +21,7 @@ fn run(args: &[String]) -> Result<String, String> {
         [command, path] if command == "export" => {
             let proof = canonical::prove();
             let bytes = if path.ends_with(".bloop") {
-                bloop_ascii::print(&proof).into_bytes()
+                bloop_ascii::spell(&bloop::encode(&proof))?.into_bytes()
             } else {
                 bloop::pack(&bloop::encode(&proof))
             };

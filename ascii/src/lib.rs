@@ -1,5 +1,4 @@
-//! Canonical ASCII: the Bloop printer that defines it, and a reference
-//! printer and parser in Rust.
+//! Canonical ASCII: the Bloop printer that defines it, and a parser in Rust.
 //!
 //! Canonical ASCII is defined by a printer written in Bloop, `PRINTER`: a
 //! text is the canonical form of a program exactly when it contains no NUL
@@ -7,8 +6,9 @@
 //! parser, such as the one here, finds a candidate program, and `certify`
 //! confirms it by running the Bloop printer in the checker.
 //!
-//! The Rust printer serves as a test oracle. The candidate parse is checked
-//! against the definitions in `PACKED_PRINTER`.
+//! The Bloop printer is the only printer here. All text comes from it, even
+//! its own: the build has it print its own definitions. The tests compare it
+//! with a helper written in Rust.
 //!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
@@ -16,12 +16,12 @@
 
 mod decimal;
 mod parse;
-mod print;
+mod printer;
 pub mod symbols;
 
-use bloop::{Checker, Command, Eqn, Fact, Result, Step, Term};
+use bloop::{Command, Eqn, Fact, Result, Step, Term};
 pub use parse::parse;
-pub use print::print;
+use printer::Printer;
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII:
 /// `lib/decimal.bloop`, then `printer.bloop`, which the build script
@@ -50,7 +50,7 @@ pub mod functions {
 /// The printer's main function: `print x e` is the canonical text of the program x.
 pub use functions::PRINT;
 
-/// Parses canonical ASCII and certifies the result. The reference parser
+/// Parses canonical ASCII and certifies the result. The parser
 /// finds a program; then the Bloop printer, run by the checker, has to print
 /// each of its commands as exactly that line of `text`.
 pub fn certify(text: &str) -> Result<Vec<Command>> {
@@ -58,7 +58,7 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
         return Err("canonical ASCII contains no NUL".into());
     }
     let commands = parse(text)?;
-    let mut printer = Printer::new();
+    let mut printer = Printer::new(printer_definitions(), PRINT);
     let lines = text.split_inclusive('\n');
     for (i, (cmd, line)) in commands.iter().zip(lines).enumerate() {
         if printer.print(bloop::encode(std::slice::from_ref(cmd))) != line.as_bytes() {
@@ -77,7 +77,7 @@ pub fn check(text: &str) -> Result<()> {
 /// The canonical ASCII text of a program, given as its bits, from the Bloop
 /// printer. Fails if the bits aren't a well-formed program.
 pub fn spell(program: &[bool]) -> Result<String> {
-    let mut printer = Printer::new();
+    let mut printer = Printer::new(printer_definitions(), PRINT);
     let text = match bloop::decode(program) {
         Ok(commands) => {
             let commands = commands.into_iter().map(|cmd| bloop::encode(&[cmd]));
@@ -91,40 +91,6 @@ pub fn spell(program: &[bool]) -> Result<String> {
         return Err(format!("not a well-formed program: {why}"));
     }
     String::from_utf8(text).map_err(|_| "the printer printed something other than ASCII".into())
-}
-
-/// Runs the Bloop printer, by having a checker normalize calls of it.
-///
-/// Printing a whole program as one call takes memory for every bit of it. But
-/// it is proved that if a program's text has no NUL, the text of whatever
-/// comes after it follows (see `joining_statement` in the `proofs` crate). So
-/// a program can be printed one command at a time.
-struct Printer {
-    checker: Checker,
-    printed: u32,
-}
-
-impl Printer {
-    fn new() -> Printer {
-        let mut checker = Checker::default();
-        for cmd in printer_definitions() {
-            checker.run(&cmd).expect("the printer's definitions are valid");
-        }
-        Printer { checker, printed: 0 }
-    }
-
-    /// The text for some bits, which need not be a well-formed program.
-    fn print(&mut self, program: Vec<bool>) -> Vec<u8> {
-        let print = Term::call(PRINT, Term::literal(program), Term::e());
-        let normalize = Command::Rewrite(Fact::Term(print), vec![Step::B], None);
-        self.checker.run(&normalize).expect("a term can always be normalized");
-        let theorem = Eqn::Thm(self.printed);
-        let (_, text) = self.checker.statement(theorem).expect("it was just made");
-        self.checker.forget(self.printed);
-        self.printed += 1;
-        let byte = |bits: &[bool]| bits.iter().rev().fold(0, |n, &b| n << 1 | u8::from(b));
-        text.bits.chunks(8).map(byte).collect()
-    }
 }
 
 /// Checks that the Bloop printer prints the bits of `program`, which need

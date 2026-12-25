@@ -1,10 +1,10 @@
-//! The reference printer and parser for canonical ASCII.
+//! The parser for canonical ASCII, and the helper printer.
 
 mod common;
 
 use bloop::{Command, Term, check_bits, decode, encode};
-use bloop_ascii::{parse, print};
-use common::Rng;
+use bloop_ascii::parse;
+use common::{Rng, helper_printer::helper_print};
 
 /// Examples from the design doc, in canonical ASCII.
 const EXAMPLES: [&str; 4] = [
@@ -19,13 +19,13 @@ fn doc_examples_parse_check_and_print_back() {
     for text in EXAMPLES {
         let commands = parse(text).unwrap();
         check_bits(&encode(&commands)).unwrap();
-        assert_eq!(print(&commands), text);
+        assert_eq!(helper_print(&commands), text);
     }
 }
 
 #[test]
 fn empty_program() {
-    assert_eq!(print(&[]), "");
+    assert_eq!(helper_print(&[]), "");
     assert_eq!(parse("").unwrap(), vec![]);
 }
 
@@ -59,7 +59,7 @@ fn non_canonical_text_is_rejected() {
 #[test]
 fn the_largest_index() {
     let largest = vec![Command::Define([Term::var(u32::MAX), Term::e(), Term::e()])];
-    let text = print(&largest);
+    let text = helper_print(&largest);
     assert_eq!(text, "define v4294967295 e e\n");
     assert_eq!(parse(&text).unwrap(), largest);
 }
@@ -69,9 +69,9 @@ fn random_programs_round_trip() {
     let mut rng = Rng(0x5eed_b100);
     for _ in 0..2000 {
         let commands = rng.program(5);
-        let text = print(&commands);
+        let text = helper_print(&commands);
         assert_eq!(parse(&text).unwrap(), commands, "{text}");
-        assert_eq!(print(&parse(&text).unwrap()), text);
+        assert_eq!(helper_print(&parse(&text).unwrap()), text);
         assert_eq!(decode(&encode(&commands)).unwrap(), commands);
     }
 }

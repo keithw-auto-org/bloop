@@ -1,14 +1,14 @@
-//! Generate the printer body as text, the entire printer in packed
-//! form, and the names of the functions in the body.
+//! Generate the entire printer in packed form, its body as text, printed by
+//! the printer itself, and the names of the functions in the body.
 
 #[allow(dead_code)]
 #[path = "../src/decimal.rs"]
 mod decimal;
 #[path = "../src/parse.rs"]
 mod parse;
-#[path = "../src/print.rs"]
-mod print;
 mod printer;
+#[path = "../src/printer.rs"]
+mod run;
 #[path = "../src/symbols.rs"]
 mod symbols;
 
@@ -16,19 +16,23 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     for path in [
-        "build", "lib/decimal.bloop", "src/decimal.rs", "src/parse.rs", "src/print.rs",
+        "build", "lib/decimal.bloop", "src/decimal.rs", "src/parse.rs", "src/printer.rs",
         "src/symbols.rs",
     ] {
         println!("cargo::rerun-if-changed={path}");
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let printer = printer::generate();
-    let text = print::print(&printer.definitions);
-    fs::write(out.join("printer.bloop"), text).unwrap();
     let mut definitions = parse::parse(include_str!("../lib/decimal.bloop")).unwrap();
     assert_eq!(definitions.len(), decimal::DECIMAL as usize + 1);
-    definitions.extend(printer.definitions);
+    definitions.extend(printer.definitions.iter().cloned());
     fs::write(out.join("printer.bin"), bloop::pack(&bloop::encode(&definitions))).unwrap();
+
+    // The printer prints its own definitions.
+    let (_, print) = printer.functions.iter().find(|(name, _)| *name == "PRINT").unwrap();
+    let text = run::Printer::new(definitions, *print).print(bloop::encode(&printer.definitions));
+    assert!(!text.contains(&0), "the printer rejects its own definitions");
+    fs::write(out.join("printer.bloop"), text).unwrap();
 
     let constant = |(name, f): &(&str, u32)| format!("pub const {name}: u32 = {f};\n");
     let constants: String = printer.functions.iter().map(constant).collect();

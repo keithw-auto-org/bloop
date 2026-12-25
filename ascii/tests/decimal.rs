@@ -1,8 +1,8 @@
 //! `lib/decimal.bloop`: printing numerals in decimal, checked by normalizing
 //! `f16` on numerals and confirming the text with `qed`. Everything here,
-//! the library included, is canonical ASCII, read with the reference parser.
+//! the library included, is canonical ASCII, read with the Rust parser.
 
-use bloop_ascii::{parse, print};
+use bloop_ascii::{parse, spell};
 
 const DECIMAL: &str = include_str!("../lib/decimal.bloop");
 
@@ -37,7 +37,7 @@ fn prints(n: &str, s: &str) -> String {
 
 #[test]
 fn library_is_canonical_and_accepted() {
-    assert_eq!(print(&parse(DECIMAL).unwrap()), DECIMAL);
+    assert_eq!(spell(&bloop::encode(&parse(DECIMAL).unwrap())).unwrap(), DECIMAL);
     check(DECIMAL).unwrap();
 }
 

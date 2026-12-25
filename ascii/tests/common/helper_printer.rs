@@ -1,11 +1,15 @@
-//! The reference printer, shared with the build script that writes the Bloop definitions.
+//! A helper printer for canonical ASCII, written in Rust, for tests only.
+//!
+//! The Bloop printer defines canonical ASCII, and what is proved about it
+//! can't say that its text looks the way it was meant to. This was written
+//! separately, so that the tests can compare the two.
 
 use bloop::{Case, Command, Eqn, Fact, Step, Tail, Term};
 
-/// Prints a program in canonical ASCII.
+/// Prints a program in canonical ASCII, if this is right about what that is.
 ///
 /// Panics if a rewrite has an empty path, which no program does.
-pub fn print(commands: &[Command]) -> String {
+pub fn helper_print(commands: &[Command]) -> String {
     let mut out = String::new();
     for cmd in commands {
         let mut atoms = Vec::new();

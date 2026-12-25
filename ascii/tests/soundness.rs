@@ -11,7 +11,7 @@
 mod common;
 
 use bloop::{Case, Checker, Command, Eqn, Fact, Step, Tail, Term, check_bits, encode};
-use bloop_ascii::{parse, print};
+use bloop_ascii::{parse, spell};
 use common::Rng;
 
 /// Defines `f0` through `f7`, of which `f6` is equality.
@@ -184,7 +184,7 @@ fn accepted_inductions_are_true() {
         assert!(
             holds(&mut rng, &definitions, &left, &right),
             "the checker proved something false:\n{}",
-            print(&program)
+            spell(&encode(&program)).unwrap()
         );
     }
     eprintln!("{accepted} of {cases} random inductions accepted");
@@ -282,7 +282,7 @@ fn accepted_rewrites_are_true() {
             assert!(
                 holds(&mut rng, &definitions, &left, &right),
                 "the checker proved something false, t{n}:\n{}",
-                print(&program)
+                spell(&encode(&program)).unwrap()
             );
         }
     }

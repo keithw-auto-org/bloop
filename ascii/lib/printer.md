@@ -36,8 +36,8 @@ each command, including the last. The empty program prints nothing.
 
 This is a syntactic condition. For example, `rewrite e S` has a spelling
 even though the checker requires the first step to select a side.
-Indices in Bloop are unbounded. The Rust reference printer and parser
-cover the subset whose indices fit in `u32`.
+Indices in Bloop are unbounded. The Rust parser covers the subset whose
+indices fit in `u32`.
 
 On other inputs the result contains a NUL byte. For instance, both
 one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
@@ -92,8 +92,9 @@ cargo run --release -p bloop-proofs -- check canonical.bloop
 ```
 
 Both commands use ASCII for filenames ending in `.bloop` and packed
-bytes otherwise. The ASCII command parses the certificate with the
-Rust reference parser. Use the packed file to avoid that step.
+bytes otherwise. The Bloop printer writes the ASCII, which takes a while
+for a program this size. To check it, the Rust parser reads it first; use
+the packed file to avoid that step.
 The ordinary `bloop` command checks any packed derivation, including
 older certificates with fewer statements. Regenerate those files for
 the six-statement `bloop-proofs check` policy.

@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod helper_printer;
+
 use bloop::{Case, Command, Eqn, Fact, Step, Term};
 
 /// A small deterministic random generator (xorshift), so the tests need no dependencies.

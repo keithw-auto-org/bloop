@@ -6,7 +6,7 @@
 //! proof shows that the Bloop functions do neither, so this compares them.
 
 use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term, decode, encode};
-use bloop_ascii::{PRINTER, parse, print};
+use bloop_ascii::{PRINTER, parse, spell};
 use bloop_proofs::canonical::prove;
 use std::sync::LazyLock;
 
@@ -81,7 +81,7 @@ fn the_rust_parser_agrees_with_bloop() {
     let mut bloop = Bloop::new(&PROOF);
 
     // Canonical text: the sample, the printer, and the start of a long proof.
-    let long = print(&PROOF[..2000]);
+    let long = spell(&encode(&PROOF[..2000])).unwrap();
     for text in ["", SAMPLE, PRINTER, &long] {
         let program = bloop.parse(text.as_bytes());
         assert!(program.is_some(), "Bloop rejects {:.40?}...", text);
