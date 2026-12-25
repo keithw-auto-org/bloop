@@ -10,8 +10,9 @@
 //! A term can be exponentially larger as a tree than in the table, so every
 //! operation here visits a shared call once.
 
-use crate::hash::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet, Index};
 use crate::term::{Atom, Head, Step, Tail, Term};
+use std::borrow::Borrow;
 
 /// A term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,10 +82,16 @@ struct Entry {
     fns: u64,
 }
 
+impl Borrow<Shape> for Entry {
+    fn borrow(&self) -> &Shape {
+        &self.shape
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Store {
     entries: Vec<Entry>,
-    index: HashMap<Shape, u32>,
+    index: Index,
 }
 
 /// Where a collection moved each entry, if it kept it.
@@ -100,25 +107,21 @@ impl Moved {
 impl Store {
     /// The index of the entry for `shape`, adding it if it is new.
     fn intern(&mut self, shape: Shape) -> u32 {
-        if let Some(&entry) = self.index.get(&shape) {
+        if let Some(entry) = self.index.find_or_add(&shape, &self.entries) {
             return entry;
         }
+        let part = |i: u32| &self.entries[i as usize];
         let (closed, fns) = match shape {
             Shape::E => (true, 0),
             Shape::Var(_) => (false, 0),
-            Shape::Block(_, rest) => {
-                let rest = &self.entries[rest as usize];
-                (rest.closed, rest.fns)
+            Shape::Block(_, rest) => (part(rest).closed, part(rest).fns),
+            Shape::Call(f, a, b) => {
+                let (a, b) = (part(a.entry), part(b.entry));
+                (a.closed && b.closed, (u64::from(f) + 1).max(a.fns).max(b.fns))
             }
-            Shape::Call(f, a, b) => (
-                self.is_closed(a) && self.is_closed(b),
-                (u64::from(f) + 1).max(self.fns(a)).max(self.fns(b)),
-            ),
         };
-        let entry = u32::try_from(self.entries.len()).expect("fewer than 2^32 entries");
         self.entries.push(Entry { shape, closed, fns });
-        self.index.insert(shape, entry);
-        entry
+        self.entries.len() as u32 - 1
     }
 
     /// The term for `shape`, with no bits in front of it.
@@ -263,9 +266,11 @@ impl Store {
             }
         }
         // ...and going back up reaches each one after its parts.
-        let old = std::mem::take(self);
+        // The new index keeps the old one's space, which it will likely need.
+        let old = std::mem::take(&mut self.entries);
+        self.index.clear();
         let mut moved = Moved(vec![None; keep.len()]);
-        for (i, entry) in old.entries.into_iter().enumerate().filter(|(i, _)| keep[*i]) {
+        for (i, entry) in old.into_iter().enumerate().filter(|(i, _)| keep[*i]) {
             let part = |a| moved.get(a).expect("a kept term's parts are kept");
             let shape = match entry.shape {
                 Shape::Block(bits, rest) => {

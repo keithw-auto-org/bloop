@@ -4,6 +4,7 @@
 mod encode;
 
 use crate::eval::{Memo, normalize};
+use crate::hash::Index;
 use crate::store::{Id, Node, Store, Subst};
 use crate::{Case, Command, Eqn, Fact, Step, Term, check_bits, decode, encode as to_program};
 
@@ -361,4 +362,38 @@ fn deeply_nested_recursive_calls() {
     let induct = to_bits("10 0 10 11 0 00 0 00 0 00 0 00");
     let error = check_bits(&[define, induct].concat()).unwrap_err();
     assert!(error.contains("a case doesn't state"), "{error}");
+}
+
+#[test]
+fn the_index_finds_what_a_map_does() {
+    // Random items, many of them repeated, in a table that starts small and is
+    // cleared now and then. Multiples of a power of two are hard on a hash.
+    let mut random = 0x2545_f491_4f6c_dd1du64;
+    let mut index = Index::default();
+    for (range, scale) in [(50, 1), (5000, 1), (5000, 1 << 20), (300, u64::MAX / 300)] {
+        let (mut list, mut map) = (Vec::<u64>::new(), std::collections::HashMap::new());
+        for _ in 0..20_000 {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            let item = (random >> 20) % range * scale;
+            let found = index.find_or_add(&item, &list);
+            assert_eq!(found, map.get(&item).copied(), "{item}");
+            if found.is_none() {
+                map.insert(item, list.len() as u32);
+                list.push(item);
+            }
+        }
+        assert_eq!(list.len(), map.len());
+        index.clear();
+    }
+}
+
+#[test]
+fn the_index_only_trusts_the_list() {
+    // An item is found only where the list has it, whatever its hash says.
+    let mut index = Index::default();
+    assert_eq!(index.find_or_add(&7u64, &[0u64; 0]), None);
+    assert_eq!(index.find_or_add(&7u64, &[7u64]), Some(0));
+    assert_eq!(index.find_or_add(&7u64, &[8u64]), None);
 }
