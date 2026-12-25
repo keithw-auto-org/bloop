@@ -432,25 +432,31 @@ fn random(seed: &mut u64, n: u64) -> u64 {
     (*seed >> 20) % n
 }
 
-/// Random definitions that a leap may help with, after two that aren't random:
-/// `f0 x p` puts x's first bit in front of p, and `f1 x e` is x without it.
+/// Random definitions that a leap may help with, after four that aren't
+/// random: `f0 x p` puts x's first bit in front of p, `f1 x e` is x without it,
+/// `f2 x p` is x followed by p, and `f3 x p` is x, x reversed, and p.
 ///
 /// The rest go through their first argument, and may also look at the bits of
 /// their second, change it, and call earlier ones. To keep results from getting
 /// enormous, a step calls its own function once, and uses v1 about once.
 fn random_definitions(seed: &mut u64) -> Vec<[Term; 3]> {
-    let mut defs = vec![[var(1), bits("0", var(1)), bits("1", var(1))], [e(), var(0), var(0)]];
+    let mut defs = vec![
+        [var(1), bits("0", var(1)), bits("1", var(1))],
+        [e(), var(0), var(0)],
+        [var(1), bits("0", call(2, var(0), var(1))), bits("1", call(2, var(0), var(1)))],
+        [var(1), bits("0", call(3, var(0), bits("0", var(1)))),
+         bits("1", call(3, var(0), bits("1", var(1))))],
+    ];
     let few = |seed: &mut u64| -> Vec<bool> {
         (0..random(seed, 4).saturating_sub(1)).map(|_| random(seed, 2) == 1).collect()
     };
-    for n in 2..6u32 {
+    for n in 4..8u32 {
         // Something in front of t: an earlier function of v0, or a bit of v1.
         let wrap = |seed: &mut u64, mut t: Term| {
             for _ in 0..random(seed, 3) {
                 t = match random(seed, 3) {
                     0 => call(0, call(1, var(1), e()), t),
                     1 => call(0, var(1), t),
-                    _ if n == 2 => t,
                     _ => {
                         let f = 2 + random(seed, u64::from(n - 2)) as u32;
                         call(f, var(0).after(few(seed)), t)
@@ -461,8 +467,10 @@ fn random_definitions(seed: &mut u64) -> Vec<[Term; 3]> {
             t
         };
         let step = |seed: &mut u64| {
-            // The next second argument: v1, or without its first bit.
-            let next = [var(1), call(1, var(1), e())][random(seed, 2) as usize].clone();
+            // The next second argument: v1, or without its first bit, or with
+            // the first bit of the rest of the input in front.
+            let next = [var(1), call(1, var(1), e()), call(0, var(0), var(1))];
+            let next = next[random(seed, 3) as usize].clone();
             let next = next.after(few(seed));
             let last = [var(1), e()][random(seed, 2) as usize].clone();
             let last = wrap(seed, last);
@@ -500,8 +508,9 @@ fn leaps_change_nothing() {
                 tail.after(pattern.into_iter().cycle().take(len))
             };
             // Each function may call the one before for every bit.
-            let n = random(&mut seed, 4) as usize;
-            let (a, b) = (argument(&mut seed, [150, 80, 24, 12][n]), argument(&mut seed, 20));
+            let n = random(&mut seed, 6) as usize;
+            let most = [200, 200, 100, 40, 16, 10][n];
+            let (a, b) = (argument(&mut seed, most), argument(&mut seed, 100));
             let t = s.add(&call(2 + n as u32, a, b));
             let plain = normalize(&mut s, &defs, &mut without, t);
             assert_eq!(normalize(&mut s, &defs, &mut with, t), plain, "{:?}", s.term(t));

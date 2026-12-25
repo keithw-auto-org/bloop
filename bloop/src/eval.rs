@@ -85,6 +85,9 @@ enum Thunk {
 enum Frame {
     /// Put this many bits in front of it, the last ones in `Machine::bits`.
     Bits(usize),
+    /// Put the leading bits of this many terms in front of it, the last ones
+    /// in `Machine::copies`.
+    Copy(usize),
     /// It is the first argument of `fN`, whose second is this code in this environment.
     Apply(u32, Id, Env),
     /// It is the second argument of `fN a`, a call that can't unfold.
@@ -116,12 +119,20 @@ enum Step {
     Unfold,
     /// Go on with this code, where v0 and v1 are these.
     Leap(Id, Id, Arg),
+    /// The value has the leading bits of the first term, and then that of the
+    /// same function of these.
+    Again(Id, (Id, Arg)),
     /// First find out the second argument.
     Need,
 }
 
 /// The most leaps to be making at once, and the most work to do for one.
 const MOST_MAKING: u32 = 8;
+
+/// How often a leap has to be wanted before it's made, for each part of the
+/// second argument that it takes. One that takes everything is less likely to
+/// be of use again: to print a number for the second time, say.
+const WANTED: [u32; PARTS as usize] = [1, 1, 4];
 const MOST_WORK: u32 = 1 << 14;
 
 /// A leap goes to a term with fewer calls than this, written out in full. The
@@ -137,6 +148,8 @@ struct Machine<'a> {
     stack: Vec<Frame>,
     /// The bits that the frames on the stack put in front of results.
     bits: Vec<bool>,
+    /// The terms whose leading bits they put in front of results.
+    copies: Vec<Id>,
     /// The leap being made, if one is: its function and which length it has.
     /// Then `more` says that it got stuck on v1.
     making: Option<(u32, usize)>,
@@ -149,12 +162,25 @@ struct Machine<'a> {
 
 /// The normal form of `t`, unfolding calls of the functions in `defs`.
 pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> Id {
-    let (bindings, thunks, stack, bits) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (bindings, thunks, stack) = (Vec::new(), Vec::new(), Vec::new());
+    let (bits, copies) = (Vec::new(), Vec::new());
     memo.leaps.plan(store, defs);
     let (making, more, depth) = (None, false, 0);
     let vars = [0, 1].map(|x| store.var(x));
-    let mut m =
-        Machine { store, defs, memo, bindings, thunks, stack, bits, making, more, depth, vars };
+    let mut m = Machine {
+        store,
+        defs,
+        memo,
+        bindings,
+        thunks,
+        stack,
+        bits,
+        copies,
+        making,
+        more,
+        depth,
+        vars,
+    };
     let mut control = Eval(t, None);
     loop {
         control = match control {
@@ -205,6 +231,13 @@ impl Machine<'_> {
                 self.bits.truncate(start);
                 Return(v)
             }
+            Frame::Copy(n) => {
+                let start = self.copies.len() - n;
+                let copies = self.copies[start..].iter().rev();
+                let v = copies.fold(v, |v, &t| self.store.copy_bits(t, v));
+                self.copies.truncate(start);
+                Return(v)
+            }
             Frame::Apply(f, b, env) => {
                 let thunks = self.thunks.len();
                 let b = self.suspend(b, env);
@@ -233,7 +266,13 @@ impl Machine<'_> {
 
     /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is
     /// known. There were `thunks` thunks before `b` was made.
-    fn apply(&mut self, f: u32, a: Id, b: Arg, thunks: usize) -> Control {
+    fn apply(&mut self, f: u32, mut a: Id, mut b: Arg, thunks: usize) -> Control {
+        if self.memo.leaps.plan_for(f).copies {
+            if let Node::Bit(..) = self.store.node(a) {
+                self.copy(a);
+                a = self.store.skip_bits(a);
+            }
+        }
         let [base, step0, step1] = self.defs[f as usize];
         let (body, v0) = match self.store.node(a) {
             Node::E => (base, a),
@@ -256,19 +295,46 @@ impl Machine<'_> {
         let (code, v0, v1) = match self.leap(f, a, b) {
             Step::Unfold => (body, v0, b),
             Step::Leap(code, v0, v1) => (code, v0, v1),
+            Step::Again(mut out, mut next) => {
+                // Take one leap after another, as long as they lead to more.
+                // This is where a state machine written in Bloop runs.
+                self.remember(call, thunks);
+                loop {
+                    self.copy(out);
+                    (a, b) = next;
+                    match self.leap(f, a, b) {
+                        Step::Again(more, after) => (out, next) = (more, after),
+                        _ => return self.apply(f, a, b, self.thunks.len()),
+                    }
+                }
+            }
             Step::Need => {
                 self.stack.push(Frame::Needed(f, a, thunks));
                 return self.force(b);
             }
         };
+        self.remember(call, thunks);
+        self.bindings.push(Bindings { v0, v1 });
+        Eval(code, Some(self.bindings.len() - 1))
+    }
+
+    /// Puts the leading bits of `t` in front of the next result.
+    fn copy(&mut self, t: Id) {
+        self.copies.push(t);
+        match self.stack.last_mut() {
+            Some(Frame::Copy(n)) => *n += 1,
+            _ => self.stack.push(Frame::Copy(1)),
+        }
+    }
+
+    /// Like `leave`, and remembers the value as that of `call`, if there is one.
+    fn remember(&mut self, call: Option<(u32, Id, Id)>, thunks: usize) {
         if call.is_some() {
             let bindings = self.bindings.len();
             self.stack.push(Frame::Leave { bindings, thunks, call });
         } else {
             self.leave(thunks);
         }
-        self.bindings.push(Bindings { v0, v1 });
-        Eval(code, Some(self.bindings.len() - 1))
     }
 
     /// Drops what is made from now on once the value of a body is known.
@@ -279,7 +345,8 @@ impl Machine<'_> {
     fn leave(&mut self, thunks: usize) {
         let leaving = matches!(
             &self.stack[..],
-            [.., Frame::Leave { .. }] | [.., Frame::Leave { .. }, Frame::Bits(_)]
+            [.., Frame::Leave { .. }]
+                | [.., Frame::Leave { .. }, Frame::Bits(_) | Frame::Copy(_)]
         );
         if !leaving {
             let bindings = self.bindings.len();
@@ -328,8 +395,9 @@ impl Machine<'_> {
             };
             let call = Call { f, a: bits, b: top };
             let Some((i, mut leap)) = self.memo.leaps.get(call) else { return Step::Unfold };
-            if let Leap::Wanted = leap {
-                if self.depth == MOST_MAKING {
+            if let Leap::Wanted(times) = leap {
+                if self.depth == MOST_MAKING || times < WANTED[usize::from(part)] {
+                    self.memo.leaps.set(i, Leap::Wanted(times + 1));
                     return Step::Unfold;
                 }
                 let made = self.make(call, length);
@@ -346,8 +414,31 @@ impl Machine<'_> {
                 }
                 return Step::Leap(to, rest, below);
             }
+            if let Leap::Again(out, next) = leap {
+                #[cfg(test)]
+                {
+                    self.memo.leaps.used += 1;
+                }
+                let next = match below {
+                    _ if self.store.is_closed(next) => Arg::Value(next),
+                    Arg::Value(below) => Arg::Value(self.store.copy_bits(next, below)),
+                    Arg::Lazy(_) if next == v1 => below,
+                    // That can't be written without the value.
+                    Arg::Lazy(_) => return Step::Need,
+                };
+                return Step::Again(out, (rest, next));
+            }
         }
         Step::Unfold
+    }
+
+    /// `Leap::Again` for the normal form v of a call of `fN`, if v has that shape.
+    fn again(&self, f: u32, v: Id) -> Option<Leap> {
+        let Node::Call(g, a, b) = self.store.node(self.store.skip_bits(v)) else { return None };
+        let then = self.store.skip_bits(b);
+        let same = g == f && a == self.vars[0];
+        let next = then == self.vars[1] || self.store.is_closed(b);
+        (same && next).then_some(Leap::Again(v, b))
     }
 
     /// Makes a leap: normalizes the call, as far as its variables allow.
@@ -360,6 +451,7 @@ impl Machine<'_> {
             thunks: Vec::new(),
             stack: Vec::new(),
             bits: Vec::new(),
+            copies: Vec::new(),
             making: Some((call.f, length)),
             more: false,
             depth: self.depth + 1,
@@ -375,7 +467,7 @@ impl Machine<'_> {
                     None if self.store.has_calls(v, MOST_CALLS) => break,
                     None => {
                         self.memo.leaps.plan_for(call.f).made(length, work);
-                        return Leap::To(v);
+                        return self.again(call.f, v).unwrap_or(Leap::To(v));
                     }
                 },
             };

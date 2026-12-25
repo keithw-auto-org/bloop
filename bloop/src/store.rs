@@ -315,6 +315,44 @@ impl Store {
         (bits, t)
     }
 
+    /// The leading bits of `t`, and then `end`. Takes a step for each 64 bits.
+    pub fn copy_bits(&mut self, t: Id, mut end: Id) -> Id {
+        let mut blocks = Vec::new();
+        let mut entry = t.entry;
+        while let Shape::Block(block, rest) = self.entries[entry as usize].shape {
+            blocks.push(block);
+            entry = rest;
+        }
+        for block in blocks.into_iter().rev() {
+            end = self.put_front(block, 64, end);
+        }
+        let n = 63 - t.bits.leading_zeros();
+        self.put_front(t.bits ^ 1 << n, n, end)
+    }
+
+    /// `n` bits, the first lowest, and then `end`, for n up to 64.
+    fn put_front(&mut self, bits: u64, n: u32, end: Id) -> Id {
+        let inline = 63 - end.bits.leading_zeros();
+        let both = u128::from(bits) | u128::from(end.bits ^ 1 << inline) << n;
+        let more = n + inline;
+        if more < 64 {
+            return Id { bits: both as u64 | 1 << more, ..end };
+        }
+        // The last 64 become a block.
+        let first = more - 64;
+        let block = Shape::Block((both >> first) as u64, end.entry);
+        Id { bits: both as u64 & ((1 << first) - 1) | 1 << first, entry: self.intern(block) }
+    }
+
+    /// `t` without its leading bits.
+    pub fn skip_bits(&self, t: Id) -> Id {
+        let mut entry = t.entry;
+        while let Shape::Block(_, rest) = self.entries[entry as usize].shape {
+            entry = rest;
+        }
+        Id { bits: 1, entry }
+    }
+
     /// How many calls of `fN` there are in `t`, written out in full.
     pub fn count_calls(&self, t: Id, n: u32) -> usize {
         let (mut count, mut todo) = (0, vec![t]);

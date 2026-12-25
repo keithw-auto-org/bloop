@@ -7,7 +7,7 @@
 //! of a call that has variables for the parts it didn't need.
 
 use crate::hash::Index;
-use crate::store::{Id, Moved, Store};
+use crate::store::{Id, Moved, Node, Store};
 use std::borrow::Borrow;
 
 /// The lengths of leaps, in bits. A long one is made from short ones.
@@ -28,10 +28,14 @@ pub struct Call {
 
 #[derive(Clone, Copy)]
 pub enum Leap {
-    /// It was wanted once. If it is wanted again, it is worth making.
-    Wanted,
+    /// It was wanted this many times. After enough, it is worth making.
+    Wanted(u32),
     /// Its normal form.
     To(Id),
+    /// Its normal form is the leading bits of the first term, and then the
+    /// same function of v0 and the second term, which is v1 with some bits in
+    /// front, or has no variables. So another leap can follow at once.
+    Again(Id, Id),
     /// It takes more of the second argument.
     More,
 }
@@ -57,6 +61,16 @@ pub struct Plan {
     pub part: [u8; LENGTHS.len()],
     /// How many short leaps were made, and how much work they save together.
     short: (u32, u32),
+    /// Each bit of its first argument is in front of its value: `append` is
+    /// like this. So all leading bits can be copied at once.
+    pub copies: bool,
+}
+
+/// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
+fn copies(store: &Store, n: u32, step: Id, bit: bool) -> bool {
+    let Node::Bit(b, rest) = store.node(step) else { return false };
+    let Node::Call(f, x, y) = store.node(rest) else { return false };
+    b == bit && f == n && store.node(x) == Node::Var(0) && store.node(y) == Node::Var(1)
 }
 
 impl Plan {
@@ -97,10 +111,15 @@ impl Leaps {
             // same call twice, and a leap would double that for every bit.
             let own = [step0, step1].map(|&body| store.count_calls(body, n as u32));
             let once = own.iter().all(|&n| n <= 1) && own.contains(&1);
-            let shortest = if once { 0 } else { LENGTHS.len() };
+            // Whether it copies each bit, and does nothing else.
+            let copies = copies(store, n as u32, *step0, false)
+                && copies(store, n as u32, *step1, true);
+            let shortest = if once && !copies { 0 } else { LENGTHS.len() };
             #[cfg(test)]
-            let shortest = if self.off { LENGTHS.len() } else { shortest };
-            self.plans.push(Plan { shortest, part: [0; LENGTHS.len()], short: (0, 0) });
+            let (shortest, copies) =
+                if self.off { (LENGTHS.len(), false) } else { (shortest, copies) };
+            let part = [0; LENGTHS.len()];
+            self.plans.push(Plan { shortest, part, short: (0, 0), copies });
         }
     }
 
@@ -114,7 +133,7 @@ impl Leaps {
         match self.index.find_or_add(&call, &self.known) {
             Some(i) => Some((i as usize, self.known[i as usize].leap)),
             None => {
-                self.known.push(Known { call, leap: Leap::Wanted });
+                self.known.push(Known { call, leap: Leap::Wanted(1) });
                 None
             }
         }
@@ -134,10 +153,14 @@ impl Leaps {
 
     /// The terms that a collection has to keep: those of leaps that were made.
     pub fn roots(&self) -> impl Iterator<Item = Id> {
-        self.known.iter().flat_map(|known| match known.leap {
-            Leap::Wanted => [None; 3],
-            Leap::To(to) => [Some(known.call.a), Some(known.call.b), Some(to)],
-            Leap::More => [Some(known.call.a), Some(known.call.b), None],
+        self.known.iter().flat_map(|known| {
+            let to = match known.leap {
+                Leap::Wanted(_) => return [None; 4],
+                Leap::To(to) => [Some(to), None],
+                Leap::Again(out, next) => [Some(out), Some(next)],
+                Leap::More => [None; 2],
+            };
+            [Some(known.call.a), Some(known.call.b), to[0], to[1]]
         }).flatten()
     }
 
@@ -146,9 +169,11 @@ impl Leaps {
         self.index.clear();
         for Known { call, leap } in std::mem::take(&mut self.known) {
             let to = |t| moved.get(t);
+            let kept = |t| to(t).expect("a leap's terms are kept");
             let (Some(a), Some(b)) = (to(call.a), to(call.b)) else { continue };
             let leap = match leap {
-                Leap::To(t) => Leap::To(to(t).expect("a leap's terms are kept")),
+                Leap::To(t) => Leap::To(kept(t)),
+                Leap::Again(out, next) => Leap::Again(kept(out), kept(next)),
                 leap => leap,
             };
             let call = Call { a, b, ..call };
