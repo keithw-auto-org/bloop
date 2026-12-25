@@ -116,7 +116,8 @@ fn exercise_recognizers(program: &[Command]) {
     binary(vec![false], false);
     binary(vec![false; 8], true);
     binary(vec![false; 9], false);
-    binary(encode(&[Command::Rewrite(Fact::Term(Term::e()), vec![], None)]), false);
+    // `rewrite e`, with an empty path.
+    binary("0100000".bytes().map(|b| b == b'1').collect(), false);
     // The numeral for 2^32 still has a perfectly good binary spelling.
     let wide = format!("01010{}11011001", "10".repeat(32));
     binary(wide.bytes().map(|b| b == b'1').collect(), true);

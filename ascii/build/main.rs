@@ -23,7 +23,7 @@ fn main() {
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let printer = printer::generate();
-    let text = print::print(&printer.definitions).expect("definitions always have canonical text");
+    let text = print::print(&printer.definitions);
     fs::write(out.join("printer.bloop"), text).unwrap();
     let mut definitions = parse::parse(include_str!("../lib/decimal.bloop")).unwrap();
     assert_eq!(definitions.len(), decimal::DECIMAL as usize + 1);

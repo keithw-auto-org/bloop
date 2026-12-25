@@ -184,7 +184,7 @@ fn accepted_inductions_are_true() {
         assert!(
             holds(&mut rng, &definitions, &left, &right),
             "the checker proved something false:\n{}",
-            print(&program).unwrap()
+            print(&program)
         );
     }
     eprintln!("{accepted} of {cases} random inductions accepted");
@@ -282,7 +282,7 @@ fn accepted_rewrites_are_true() {
             assert!(
                 holds(&mut rng, &definitions, &left, &right),
                 "the checker proved something false, t{n}:\n{}",
-                print(&program).unwrap()
+                print(&program)
             );
         }
     }

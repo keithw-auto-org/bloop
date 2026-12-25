@@ -35,8 +35,7 @@ nonempty. The output has one space between atoms and one line feed after
 each command, including the last. The empty program prints nothing.
 
 This is a syntactic condition. For example, `rewrite e S` has a spelling
-even though the checker requires the first step to select a side. The
-binary decoder can also read an empty path, but it has no ASCII spelling.
+even though the checker requires the first step to select a side.
 Indices in Bloop are unbounded. The Rust reference printer and parser
 cover the subset whose indices fit in `u32`.
 

@@ -37,7 +37,7 @@ fn prints(n: &str, s: &str) -> String {
 
 #[test]
 fn library_is_canonical_and_accepted() {
-    assert_eq!(print(&parse(DECIMAL).unwrap()).unwrap(), DECIMAL);
+    assert_eq!(print(&parse(DECIMAL).unwrap()), DECIMAL);
     check(DECIMAL).unwrap();
 }
 

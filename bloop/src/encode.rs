@@ -3,6 +3,8 @@
 use crate::{Case, Command, Eqn, Fact, Step, Tail, Term};
 
 /// Encodes a program's commands as its bits.
+///
+/// Panics if a rewrite has an empty path, which no program does.
 pub fn encode(commands: &[Command]) -> Vec<bool> {
     let mut w = Writer(Vec::new());
     commands.iter().for_each(|cmd| w.command(cmd));
@@ -45,6 +47,7 @@ impl Writer {
             Command::Rewrite(fact, path, eqn) => {
                 self.bits("01");
                 self.fact(fact);
+                assert!(!path.is_empty(), "a rewrite has an empty path");
                 for step in path {
                     self.bits(match step {
                         Step::S => "01",

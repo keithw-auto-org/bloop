@@ -126,10 +126,12 @@ impl Reader<'_> {
         Ok(Eqn::Fn(f, case))
     }
 
+    /// One or more letters, then `00`.
     fn path(&mut self) -> Result<Vec<Step>> {
         let mut path = Vec::new();
         loop {
             path.push(match self.tag()? {
+                (false, false) if path.is_empty() => return Err("empty path".into()),
                 (false, false) => return Ok(path),
                 (false, true) => Step::S,
                 (true, false) => Step::A,
@@ -197,6 +199,14 @@ mod tests {
             unpad(&[0b0000_0001, 0]).is_err(),
             "padding longer than a byte"
         );
+    }
+
+    #[test]
+    fn empty_path_is_rejected() {
+        // `rewrite e B`, then the same without the B.
+        let one_letter = [Command::Rewrite(Fact::Term(Term::e()), vec![Step::B], None)];
+        assert_eq!(decode(&bits("01 0 00 11 00 1")).as_deref(), Ok(&one_letter[..]));
+        assert_eq!(decode(&bits("01 0 00 00 1")), Err("empty path".into()));
     }
 
     #[test]

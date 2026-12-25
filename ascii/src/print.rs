@@ -1,21 +1,22 @@
 //! The reference printer, shared with the build script that writes the Bloop definitions.
 
-use bloop::{Case, Command, Eqn, Fact, Result, Step, Tail, Term};
+use bloop::{Case, Command, Eqn, Fact, Step, Tail, Term};
 
-/// Prints a program in canonical ASCII. Fails only for a program with an
-/// empty rewrite path, which has no canonical form.
-pub fn print(commands: &[Command]) -> Result<String> {
+/// Prints a program in canonical ASCII.
+///
+/// Panics if a rewrite has an empty path, which no program does.
+pub fn print(commands: &[Command]) -> String {
     let mut out = String::new();
     for cmd in commands {
         let mut atoms = Vec::new();
-        command_atoms(cmd, &mut atoms)?;
+        command_atoms(cmd, &mut atoms);
         out.push_str(&atoms.join(" "));
         out.push('\n');
     }
-    Ok(out)
+    out
 }
 
-fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) -> Result<()> {
+fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) {
     match cmd {
         Command::Define(bodies) => {
             atoms.push("define".into());
@@ -24,9 +25,7 @@ fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) -> Result<()> {
         Command::Rewrite(fact, path, eqn) => {
             atoms.push("rewrite".into());
             fact_atoms(fact, atoms);
-            if path.is_empty() {
-                return Err("an empty path has no canonical form".into());
-            }
+            assert!(!path.is_empty(), "a rewrite has an empty path");
             atoms.push(path.iter().map(|step| step_letter(*step)).collect());
             if let Some(eqn) = eqn {
                 atoms.push(eqn_atom(*eqn));
@@ -46,7 +45,6 @@ fn command_atoms(cmd: &Command, atoms: &mut Vec<String>) -> Result<()> {
             term_atoms(rhs, atoms);
         }
     }
-    Ok(())
 }
 
 fn step_letter(step: Step) -> char {

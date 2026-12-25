@@ -81,7 +81,7 @@ fn the_rust_parser_agrees_with_bloop() {
     let mut bloop = Bloop::new(&PROOF);
 
     // Canonical text: the sample, the printer, and the start of a long proof.
-    let long = print(&PROOF[..2000]).unwrap();
+    let long = print(&PROOF[..2000]);
     for text in ["", SAMPLE, PRINTER, &long] {
         let program = bloop.parse(text.as_bytes());
         assert!(program.is_some(), "Bloop rejects {:.40?}...", text);

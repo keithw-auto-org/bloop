@@ -5,13 +5,13 @@
 
 mod common;
 
-use bloop::{Command, Fact, Term, check_bits, encode};
+use bloop::{Command, check_bits, encode};
 use bloop_ascii::{PRINT, PRINTER, certify, check_printed, parse, print};
 use common::Rng;
 
 /// Checks that the Bloop printer agrees with the reference printer on `commands`.
 fn agrees(commands: &[Command]) {
-    let text = print(commands).unwrap();
+    let text = print(commands);
     match certify(&text) {
         Ok(certified) => assert_eq!(certified, commands),
         Err(e) => panic!("printing {text:?}: {e}"),
@@ -35,7 +35,7 @@ fn printer_is_canonical_and_accepted() {
     let commands = parse(PRINTER).unwrap();
     assert!(commands.iter().all(|cmd| matches!(cmd, Command::Define(_))));
     assert_eq!(commands.len(), PRINT as usize + 1);
-    assert_eq!(print(&commands).unwrap(), PRINTER);
+    assert_eq!(print(&commands), PRINTER);
     assert_eq!(commands, bloop_ascii::printer_definitions());
     assert_eq!(bloop::pack(&encode(&commands)).as_slice(), bloop_ascii::PACKED_PRINTER);
     check_bits(&encode(&commands)).unwrap();
@@ -99,10 +99,8 @@ fn malformed_programs_print_an_error_byte() {
     prints_bits("1", b"\0");
     // A program cut off partway through a command.
     prints_bits("00", b"define\0");
-    // An empty rewrite path, which has no canonical form.
-    let empty_path = encode(&[Command::Rewrite(Fact::Term(Term::e()), vec![], None)]);
-    let bits: String = empty_path.iter().map(|&b| if b { '1' } else { '0' }).collect();
-    prints_bits(&bits, b"rewrite e\0\0");
+    // `rewrite e`, with an empty path.
+    prints_bits("01 0 00 00 1", b"rewrite e\0\0");
     // An index with a trailing 0: `define v1 e e`, with v1's index written 1 0 0.
     prints_bits("00 10 100 00 00", b"define v\0\0");
     // A complete command followed by a stray bit.

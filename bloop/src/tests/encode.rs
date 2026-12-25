@@ -73,8 +73,7 @@ impl Rng {
         match self.below(4) {
             0 => Command::Define([self.term(4), self.term(4), self.term(4)]),
             1 => {
-                // The binary format allows an empty path, though no check accepts one.
-                let path = (0..self.below(5))
+                let path = (0..1 + self.below(4))
                     .map(|_| [Step::S, Step::A, Step::B][self.below(3) as usize])
                     .collect();
                 let eqn = (self.below(2) == 0).then(|| self.eqn());

@@ -144,12 +144,9 @@ mod tests {
         }
     }
 
-    /// Whether the checker's decoder reads these bits. It also reads a rewrite
-    /// with an empty path, which the checker then rejects, and the grammar
-    /// leaves out.
+    /// Whether the checker's decoder reads these bits.
     fn decodes(bits: &[bool]) -> bool {
-        let empty_path = |cmd: &Command| matches!(cmd, Command::Rewrite(_, p, _) if p.is_empty());
-        decode(bits).is_ok_and(|program| !program.iter().any(empty_path))
+        decode(bits).is_ok()
     }
 
     // The proof says that the printer accepts exactly what this grammar does.

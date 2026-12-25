@@ -234,7 +234,7 @@ impl Prover {
 
     fn command(&mut self, cmd: Command) {
         if let Err(e) = self.checker.run(&cmd) {
-            panic!("{e}\n{}", bloop_ascii::print(&[cmd]).unwrap());
+            panic!("{e}\n{}", bloop_ascii::print(&[cmd]));
         }
         self.program.push(cmd);
     }
@@ -264,7 +264,7 @@ impl Prover {
         let name = key(&cmd);
         *self.functions.entry(name).or_insert_with(|| {
             if let Err(e) = self.checker.run(&cmd) {
-                panic!("{e}\n{}", bloop_ascii::print(&[cmd]).unwrap());
+                panic!("{e}\n{}", bloop_ascii::print(&[cmd]));
             }
             self.program.push(cmd);
             self.fns += 1;
@@ -675,6 +675,6 @@ fn hypothesis(f: u32, p: &Term, t: &Term, body: &Term) -> Term {
 
 /// `t` in canonical ASCII.
 pub fn show(t: &Term) -> String {
-    let text = bloop_ascii::print(&[Command::Define([t.clone(), E, E])]).unwrap();
+    let text = bloop_ascii::print(&[Command::Define([t.clone(), E, E])]);
     text.strip_prefix("define ").unwrap().strip_suffix(" e e\n").unwrap().to_string()
 }

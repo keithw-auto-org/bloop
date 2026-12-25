@@ -2,7 +2,7 @@
 
 mod common;
 
-use bloop::{Command, Fact, Term, check_bits, decode, encode};
+use bloop::{Command, Term, check_bits, decode, encode};
 use bloop_ascii::{parse, print};
 use common::Rng;
 
@@ -19,13 +19,13 @@ fn doc_examples_parse_check_and_print_back() {
     for text in EXAMPLES {
         let commands = parse(text).unwrap();
         check_bits(&encode(&commands)).unwrap();
-        assert_eq!(print(&commands).unwrap(), text);
+        assert_eq!(print(&commands), text);
     }
 }
 
 #[test]
 fn empty_program() {
-    assert_eq!(print(&[]).unwrap(), "");
+    assert_eq!(print(&[]), "");
     assert_eq!(parse("").unwrap(), vec![]);
 }
 
@@ -56,14 +56,11 @@ fn non_canonical_text_is_rejected() {
 }
 
 #[test]
-fn only_an_empty_path_has_no_canonical_form() {
-    let e = Term::e();
-    let empty_path = Command::Rewrite(Fact::Term(e.clone()), vec![], None);
-    assert!(print(&[empty_path]).is_err());
-    let big = Command::Define([Term::var(u32::MAX), e.clone(), e]);
-    let text = print(&[big.clone()]).unwrap();
+fn the_largest_index() {
+    let largest = vec![Command::Define([Term::var(u32::MAX), Term::e(), Term::e()])];
+    let text = print(&largest);
     assert_eq!(text, "define v4294967295 e e\n");
-    assert_eq!(parse(&text).unwrap(), vec![big]);
+    assert_eq!(parse(&text).unwrap(), largest);
 }
 
 #[test]
@@ -71,9 +68,9 @@ fn random_programs_round_trip() {
     let mut rng = Rng(0x5eed_b100);
     for _ in 0..2000 {
         let commands = rng.program(5);
-        let text = print(&commands).unwrap();
+        let text = print(&commands);
         assert_eq!(parse(&text).unwrap(), commands, "{text}");
-        assert_eq!(print(&parse(&text).unwrap()).unwrap(), text);
+        assert_eq!(print(&parse(&text).unwrap()), text);
         assert_eq!(decode(&encode(&commands)).unwrap(), commands);
     }
 }

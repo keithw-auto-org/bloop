@@ -49,7 +49,8 @@ pub enum Fact {
 pub enum Command {
     /// `define base step0 step1`
     Define([Term; 3]),
-    /// `rewrite fact PATH EQN?`, where no equation means normalize.
+    /// `rewrite fact PATH EQN?`, where no equation means normalize. The path
+    /// has at least one letter.
     Rewrite(Fact, Vec<Step>, Option<Eqn>),
     /// `induct fN P T fact-e fact-0 fact-1`
     /// P must be independent of v0. Unless P is v1, recursive calls
