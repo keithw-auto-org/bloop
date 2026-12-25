@@ -4,7 +4,7 @@
 mod encode;
 
 use crate::eval::{Memo, normalize};
-use crate::hash::Index;
+use crate::hash::{Index, Table};
 use crate::store::{Id, Node, Store, Subst};
 use crate::{Case, Command, Eqn, Fact, Step, Term, check_bits, decode, encode as to_program};
 
@@ -386,6 +386,32 @@ fn the_index_finds_what_a_map_does() {
         }
         assert_eq!(list.len(), map.len());
         index.clear();
+    }
+}
+
+#[test]
+fn a_table_does_what_a_map_does() {
+    let mut seed = 0x2545_f491_4f6c_dd1d;
+    let mut table = Table::default();
+    let mut map = std::collections::HashMap::new();
+    for round in 0..50_000u64 {
+        let key = random(&mut seed, 3000);
+        assert_eq!(table.get(&key), map.get(&key).copied(), "{key}");
+        if random(&mut seed, 2) == 0 {
+            table.insert(key, round);
+            map.insert(key, round);
+        }
+        if round % 9000 == 8999 {
+            // Drop some entries, and change the keys and values of the rest.
+            let change = |k: u64, v: u64| (k % 3 > 0).then_some((k * 7 % 3001, v + 1));
+            table.change(change);
+            map = map.into_iter().filter_map(|(k, v)| change(k, v)).collect();
+        }
+        if round == 30_000 {
+            table.clear();
+            map.clear();
+        }
+        assert_eq!(table.len(), map.len());
     }
 }
 

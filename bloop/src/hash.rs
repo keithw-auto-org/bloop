@@ -74,10 +74,7 @@ impl Index {
                 }
             }
         }
-        let mut hasher = Mixer::default();
-        item.hash(&mut hasher);
-        // The low bits, which pick the slot, are the best mixed (see `finish`).
-        let hash = hasher.finish() as u32;
+        let hash = hash(item);
         match self.search(hash, |position| list[position as usize].borrow() == item) {
             Ok(position) => Some(position),
             Err(free) => {
@@ -87,6 +84,14 @@ impl Index {
                 None
             }
         }
+    }
+
+    /// The position of `item` in `list`, if it's there.
+    pub fn find<T: Hash + Eq>(&self, item: &T, list: &[impl Borrow<T>]) -> Option<u32> {
+        if self.items == 0 {
+            return None;
+        }
+        self.search(hash(item), |position| list[position as usize].borrow() == item).ok()
     }
 
     /// The position with this hash for which `is` holds, or a free slot for it.
@@ -106,5 +111,62 @@ impl Index {
     pub fn clear(&mut self) {
         self.slots.fill((0, 0));
         self.items = 0;
+    }
+}
+
+fn hash(item: &impl Hash) -> u32 {
+    let mut hasher = Mixer::default();
+    item.hash(&mut hasher);
+    // The low bits, which pick the slot, are the best mixed (see `finish`).
+    hasher.finish() as u32
+}
+
+/// A map that uses an `Index`, for large keys that are mostly not found, which
+/// takes no look at the keys. Clearing it keeps the space.
+#[derive(Clone)]
+pub struct Table<K, V> {
+    keys: Vec<K>,
+    values: Vec<V>,
+    index: Index,
+}
+
+impl<K, V> Default for Table<K, V> {
+    fn default() -> Table<K, V> {
+        Table { keys: Vec::new(), values: Vec::new(), index: Index::default() }
+    }
+}
+
+impl<K: Hash + Eq, V: Copy> Table<K, V> {
+    pub fn get(&self, key: &K) -> Option<V> {
+        self.index.find(key, &self.keys).map(|i| self.values[i as usize])
+    }
+
+    pub fn insert(&mut self, key: K, value: V) {
+        match self.index.find_or_add(&key, &self.keys) {
+            Some(i) => self.values[i as usize] = value,
+            None => {
+                self.keys.push(key);
+                self.values.push(value);
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.values.clear();
+        self.index.clear();
+    }
+
+    /// Replaces each entry with what `change` gives, or drops it.
+    pub fn change(&mut self, change: impl Fn(K, V) -> Option<(K, V)>) {
+        let (keys, values) = (std::mem::take(&mut self.keys), std::mem::take(&mut self.values));
+        self.index.clear();
+        for (key, value) in keys.into_iter().zip(values).filter_map(|(k, v)| change(k, v)) {
+            self.insert(key, value);
+        }
     }
 }

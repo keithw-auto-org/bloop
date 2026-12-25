@@ -15,7 +15,7 @@
 //! - The bindings and thunks made while evaluating a body are dropped when
 //!   it returns, since a result is a term and never refers to them.
 
-use crate::hash::HashMap;
+use crate::hash::{HashMap, Table};
 use crate::leap::{Call, LENGTHS, Leap, Leaps, PARTS};
 use crate::store::{Id, Moved, Node, Store};
 
@@ -27,7 +27,7 @@ pub type Def = [Id; 3];
 #[derive(Clone, Default)]
 pub struct Memo {
     /// For calls `fN a b` of normal terms.
-    calls: HashMap<(u32, Id, Id), Id>,
+    calls: Table<(u32, Id, Id), Id>,
     /// For calls outside any body, so that a shared subterm of the term
     /// being normalized is evaluated once.
     terms: HashMap<Id, Id>,
@@ -41,7 +41,7 @@ impl Memo {
     /// its own calls to finish in reasonable time.
     pub fn limit(&mut self) {
         if self.calls.len() > 1 << 16 {
-            self.calls = HashMap::default();
+            self.calls.clear();
         }
         self.leaps.limit();
     }
@@ -50,10 +50,8 @@ impl Memo {
     /// what it knew about terms that are gone.
     pub fn update(&mut self, moved: &Moved) {
         let to = |t| moved.get(t);
-        let calls = std::mem::take(&mut self.calls).into_iter();
         let terms = std::mem::take(&mut self.terms).into_iter();
-        let call = |((f, a, b), v)| Some(((f, to(a)?, to(b)?), to(v)?));
-        self.calls = calls.filter_map(call).collect();
+        self.calls.change(|(f, a, b), v| Some(((f, to(a)?, to(b)?), to(v)?)));
         self.terms = terms.filter_map(|(t, v)| Some((to(t)?, to(v)?))).collect();
         self.leaps.update(moved);
     }
@@ -145,6 +143,8 @@ struct Machine<'a> {
     more: bool,
     /// How many leaps are being made, each for one before.
     depth: u32,
+    /// The terms v0 and v1.
+    vars: [Id; 2],
 }
 
 /// The normal form of `t`, unfolding calls of the functions in `defs`.
@@ -152,8 +152,9 @@ pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> Id 
     let (bindings, thunks, stack, bits) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     memo.leaps.plan(store, defs);
     let (making, more, depth) = (None, false, 0);
+    let vars = [0, 1].map(|x| store.var(x));
     let mut m =
-        Machine { store, defs, memo, bindings, thunks, stack, bits, making, more, depth };
+        Machine { store, defs, memo, bindings, thunks, stack, bits, making, more, depth, vars };
     let mut control = Eval(t, None);
     loop {
         control = match control {
@@ -249,7 +250,7 @@ impl Machine<'_> {
             Arg::Value(b) => Some((f, a, b)),
             Arg::Lazy(_) => None,
         };
-        if let Some(&v) = call.and_then(|call| self.memo.calls.get(&call)) {
+        if let Some(v) = call.and_then(|call| self.memo.calls.get(&call)) {
             return Return(v);
         }
         let (code, v0, v1) = match self.leap(f, a, b) {
@@ -294,8 +295,8 @@ impl Machine<'_> {
             if self.making.is_some_and(|(g, making)| g == f && length >= making) {
                 continue;
             }
-            let v0 = self.store.var(0);
-            let Some((bits, rest)) = self.store.split_at(a, LENGTHS[length], v0) else { continue };
+            let split = self.store.split_at(a, LENGTHS[length], self.vars[0]);
+            let Some((bits, rest)) = split else { continue };
             match self.find(f, bits, rest, b, length) {
                 Step::Unfold => {}
                 step => return step,
@@ -306,7 +307,7 @@ impl Machine<'_> {
 
     /// The leap for `fN bits.v0 b`, if it is known or this makes it.
     fn find(&mut self, f: u32, bits: Id, rest: Id, b: Arg, length: usize) -> Step {
-        let v1 = self.store.var(1);
+        let v1 = self.vars[1];
         let b = match b {
             Arg::Lazy(i) => match self.thunks[i] {
                 Thunk::Done(v) => Arg::Value(v),
@@ -362,6 +363,7 @@ impl Machine<'_> {
             making: Some((call.f, length)),
             more: false,
             depth: self.depth + 1,
+            vars: self.vars,
         };
         let mut control = m.apply(call.f, call.a, Arg::Value(call.b), 0);
         for work in 0..MOST_WORK {
