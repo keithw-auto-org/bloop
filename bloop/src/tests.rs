@@ -56,7 +56,8 @@ fn terms_survive_the_store() {
     let mut s = Store::default();
     let long = "01101".repeat(40);
     let nested = call(1, bits("0", var(2)), bits(&long, e()));
-    for t in [e(), var(3), bits(&long, e()), bits(&long, nested)] {
+    let literals = call(7, bits(&long, e()), bits("1", e()));
+    for t in [e(), var(3), bits(&long, e()), bits(&long, nested), bits("10", literals)] {
         let id = s.add(&t);
         assert_eq!(s.term(id), t);
     }

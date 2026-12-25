@@ -173,6 +173,13 @@ impl Store {
             let tail = match &next.tail {
                 Tail::E => self.e(),
                 Tail::Var(x) => self.var(*x),
+                // Two literal arguments need no traversal stack.
+                Tail::Call(f, a, b) if matches!(a.tail, Tail::E) && matches!(b.tail, Tail::E) => {
+                    let e = self.e();
+                    let a = self.bits(&a.bits, e);
+                    let b = self.bits(&b.bits, e);
+                    self.call(*f, a, b)
+                }
                 Tail::Call(_, a, b) => {
                     calls.push(Missing::Both(next, b));
                     next = a;

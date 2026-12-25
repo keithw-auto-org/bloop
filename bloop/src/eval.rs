@@ -263,20 +263,22 @@ impl<'a> Machine<'a> {
         {
             self.memo.applications += 1;
         }
-        if self.memo.leaps.plan_for(f).copies {
+        let plan = *self.memo.leaps.plan_for(f);
+        if plan.copies {
             if let Node::Bit(..) = self.store.node(a) {
                 self.copy(a);
                 a = self.store.skip_bits(a);
             }
         }
         let [base, step0, step1] = self.defs[f as usize];
-        let (body, v0, bit) = match self.store.node(a) {
-            Node::E => (base, a, false), // No leap is possible on e.
-            Node::Bit(false, rest) => (step0, rest, false),
-            Node::Bit(true, rest) => (step1, rest, true),
+        let node = self.store.node(a);
+        let (body, v0, strict) = match node {
+            Node::E => (base, a, false),
+            Node::Bit(false, rest) => (step0, rest, plan.strict[0]),
+            Node::Bit(true, rest) => (step1, rest, plan.strict[1]),
             // The call is stuck, once its second argument is normal.
             Node::Var(_) | Node::Call(..) => {
-                self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
+                self.more |= self.making.is_some() && node == Node::Var(1);
                 self.stack.push(Frame::Stuck(f, a));
                 return self.force(b);
             }
@@ -288,10 +290,15 @@ impl<'a> Machine<'a> {
         if let Some(v) = call.and_then(|call| self.memo.calls.get(&call)) {
             return Return(v);
         }
-        let (code, v0, v1) = match self.leap(f, a, b) {
+        let step = if plan.shortest < LENGTHS.len() && matches!(node, Node::Bit(..)) {
+            self.leap(f, a, b)
+        } else {
+            Step::Unfold
+        };
+        let (code, v0, v1) = match step {
             // A different prefix may have taught the cache to ask for b.
             // Only force it if this body will evaluate it anyway.
-            Step::Need if self.memo.leaps.plan_for(f).strict[usize::from(bit)] => {
+            Step::Need if strict => {
                 self.stack.push(Frame::Needed(f, a, thunks));
                 return self.force(b);
             }
