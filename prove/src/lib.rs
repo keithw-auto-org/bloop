@@ -520,7 +520,15 @@ impl Prover {
     }
 
     /// Uses `t` as a rewriting rule from now on.
+    /// The left side must be a call with no leading bits, since `simp`
+    /// searches for rules at calls after descending through the bits.
+    #[track_caller]
     pub fn rule(&mut self, t: Thm) {
+        assert!(
+            t.l.bits.is_empty() && matches!(&t.l.tail, Tail::Call(..)),
+            "a rule must start with a call without leading bits: {}",
+            show(&t.l)
+        );
         self.rules.push(t);
     }
 

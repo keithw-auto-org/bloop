@@ -129,3 +129,20 @@ fn false_things_are_not_proved() {
 fn literal_rejects_a_typo() {
     lit("10x", &V0);
 }
+
+#[test]
+#[should_panic(expected = "a rule must start with a call")]
+fn rule_rejects_a_variable_on_the_left() {
+    let mut p = prover();
+    let t = p.induct(APPEND, &E, &V0, &[]);
+    p.rule_back(&t);
+}
+
+#[test]
+#[should_panic(expected = "a rule must start with a call")]
+fn rule_rejects_a_prefixed_call() {
+    let mut p = prover();
+    let t = p.induct(APPEND, &E, &V0, &[]);
+    let prefixed = p.within(&lit("1", &HOLE), &t);
+    p.rule(prefixed);
+}
