@@ -1,5 +1,5 @@
-//! How much heap memory the checker uses at its peak on each workload. Unlike
-//! the times, these numbers are the same on every run:
+//! How much heap memory it takes, at its peak, to check each workload or to
+//! print it. Unlike the times, these numbers are the same on every run:
 //!
 //!     cargo bench --bench memory
 
@@ -7,6 +7,7 @@ mod workloads;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use workloads::Workload;
 
 /// The system allocator, tracking the bytes in use and their peak.
 struct Counting;
@@ -31,13 +32,19 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-fn main() {
-    println!("{:<22} {:>12} {:>12}", "workload", "program", "peak heap");
-    for w in workloads::all() {
+/// Reports the most heap memory that `run` uses at once, on each workload.
+fn report(workloads: Vec<Workload>, run: impl Fn(&[bool])) {
+    for w in workloads {
         let before = USED.load(Relaxed);
         PEAK.store(before, Relaxed);
-        bloop::check_bits(&w.program).unwrap();
+        run(&w.program);
         let peak = PEAK.load(Relaxed) - before;
         println!("{:<22} {:>7} bits {:>9} KB", w.name, w.program.len(), peak / 1024);
     }
+}
+
+fn main() {
+    println!("{:<22} {:>12} {:>12}", "workload", "program", "peak heap");
+    report(workloads::checks(), |program| bloop::check_bits(program).unwrap());
+    report(workloads::prints(), |program| drop(bloop_ascii::spell(program).unwrap()));
 }

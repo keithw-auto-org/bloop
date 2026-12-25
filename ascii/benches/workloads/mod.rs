@@ -1,5 +1,5 @@
-//! The programs the benchmarks check, each as its encoded bits, so that only
-//! the checker is measured, from decoding on.
+//! The programs the benchmarks check or print, each as its encoded bits, so
+//! that only that is measured, from decoding on.
 
 use bloop_ascii::{PRINTER, certificate, parse};
 use std::fmt::Write;
@@ -11,7 +11,8 @@ pub struct Workload {
 
 const REVERSE_TWICE: &str = include_str!("../../tests/examples/reverse_twice.txt");
 
-pub fn all() -> Vec<Workload> {
+/// Programs to check.
+pub fn checks() -> Vec<Workload> {
     [
         // A small hand-written proof: the cost of getting started.
         ("small_proof", encode(REVERSE_TWICE)),
@@ -28,6 +29,14 @@ pub fn all() -> Vec<Workload> {
     ]
     .map(|(name, program)| Workload { name, program })
     .into()
+}
+
+/// Programs to print in canonical ASCII. The second is about four times the
+/// size of the first, to show how the cost of printing grows.
+pub fn prints() -> Vec<Workload> {
+    [("print_500_rewrites", rewrites(500, 500)), ("print_2000_rewrites", rewrites(2000, 2000))]
+        .map(|(name, program)| Workload { name, program })
+        .into()
 }
 
 fn encode(text: &str) -> Vec<bool> {

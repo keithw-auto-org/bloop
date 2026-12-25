@@ -1,4 +1,4 @@
-//! How long the checker takes on each workload:
+//! How long it takes to check each workload, or to print it:
 //!
 //!     cargo bench --bench time                              # compare with the last run
 //!     cargo bench --bench time -- --save-baseline before    # keep a named baseline
@@ -10,11 +10,21 @@ use criterion::{Criterion, criterion_group, criterion_main};
 
 fn check(c: &mut Criterion) {
     let mut group = c.benchmark_group("check");
-    for w in workloads::all() {
+    for w in workloads::checks() {
         group.bench_function(w.name, |b| b.iter(|| bloop::check_bits(&w.program).unwrap()));
     }
     group.finish();
 }
 
-criterion_group!(benches, check);
+fn print(c: &mut Criterion) {
+    let mut group = c.benchmark_group("print");
+    // Printing takes longer, so repeat it as few times as criterion allows.
+    group.sample_size(10);
+    for w in workloads::prints() {
+        group.bench_function(w.name, |b| b.iter(|| bloop_ascii::spell(&w.program).unwrap()));
+    }
+    group.finish();
+}
+
+criterion_group!(benches, check, print);
 criterion_main!(benches);
