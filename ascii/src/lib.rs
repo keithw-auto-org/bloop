@@ -19,7 +19,7 @@ mod parse;
 mod print;
 pub mod symbols;
 
-use bloop::{Command, Eqn, Fact, Result, Step, Term};
+use bloop::{Checker, Command, Eqn, Fact, Result, Step, Term};
 pub use parse::parse;
 pub use print::print;
 
@@ -66,6 +66,33 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
 /// checks the program.
 pub fn check(text: &str) -> Result<()> {
     bloop::check_bits(&bloop::encode(&certify(text)?))
+}
+
+/// The canonical ASCII text of a program, given as its bits, from the Bloop
+/// printer: the checker normalizes a call of it. Fails if the bits aren't a
+/// well-formed program.
+pub fn spell(program: &[bool]) -> Result<String> {
+    let text = run_printer(program);
+    if text.contains(&0) {
+        let why = bloop::decode(program).err().unwrap_or("the printer rejects it".into());
+        return Err(format!("not a well-formed program: {why}"));
+    }
+    String::from_utf8(text).map_err(|_| "the printer printed something other than ASCII".into())
+}
+
+/// What the Bloop printer prints for these bits, which need not be a
+/// well-formed program.
+fn run_printer(program: &[bool]) -> Vec<u8> {
+    let mut checker = Checker::default();
+    for cmd in printer_definitions() {
+        checker.run(&cmd).expect("the printer's definitions are valid");
+    }
+    let print = Term::call(PRINT, Term::literal(program.to_vec()), Term::e());
+    let normalize = Command::Rewrite(Fact::Term(print), vec![Step::B], None);
+    checker.run(&normalize).expect("a term can always be normalized");
+    let (_, text) = checker.statement(Eqn::Thm(0)).expect("it is the first theorem");
+    let byte = |bits: &[bool]| bits.iter().rev().fold(0, |n, &b| n << 1 | u8::from(b));
+    text.bits.chunks(8).map(byte).collect()
 }
 
 /// Checks that the Bloop printer prints the bits of `program`, which need

@@ -93,6 +93,14 @@ The ordinary `bloop` command checks any packed derivation, including
 older certificates with two statements. Regenerate those files for
 the new five-statement `bloop-proofs check` policy.
 
+`bloop-ascii` converts programs between the two forms, using the printer in
+both directions. It doesn't check the proofs in them; `bloop` does that.
+
+```sh
+cargo run --release -p bloop-ascii -- to-ascii program.bin program.bloop
+cargo run --release -p bloop-ascii -- to-binary program.bloop program.bin
+```
+
 The printer prints itself: certifying `decimal.bloop` followed by
 `printer.bloop` succeeds, so the printer's own text is the canonical form
 of its own program.
