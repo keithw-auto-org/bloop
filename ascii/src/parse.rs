@@ -1,6 +1,6 @@
 //! Reference parser. The build also uses it to read the decimal library.
 
-use bloop::{Case, Command, Eqn, Fact, Result, Step, Term};
+use bloop::{Atom, Case, Command, Eqn, Fact, Head, Result, Step, Term};
 
 /// Parses canonical ASCII, rejecting any text that isn't exactly what `print` would produce.
 pub fn parse(text: &str) -> Result<Vec<Command>> {
@@ -82,46 +82,36 @@ impl<'a> Line<'a> {
     }
 
     fn fact(&mut self) -> Result<Fact> {
-        let atom = self.next()?;
-        if atom.starts_with('t') || atom.contains('@') {
-            Ok(Fact::Eqn(parse_eqn(atom)?))
-        } else {
-            self.term_from(atom).map(Fact::Term)
+        let is_eqn = |atom: &&str| atom.starts_with('t') || atom.contains('@');
+        match self.atoms.next_if(is_eqn) {
+            Some(atom) => parse_eqn(atom).map(Fact::Eqn),
+            None => self.term().map(Fact::Term),
         }
     }
 
     fn term(&mut self) -> Result<Term> {
-        let atom = self.next()?;
-        self.term_from(atom)
+        Term::read(|| parse_term_atom(self.next()?))
     }
+}
 
-    /// A term starting with `atom`: `e`, bits, or optional bits and a dot
-    /// followed by a variable or a call, whose arguments are the next atoms.
-    fn term_from(&mut self, atom: &'a str) -> Result<Term> {
-        let is_bits = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'0' || b == b'1');
-        let (bits, name) = match atom.split_once('.') {
-            Some((bits, name)) if is_bits(bits) => (bits, Some(name)),
-            Some(_) => return Err(format!("{atom:?} has a dot without bits before it")),
-            None if atom == "e" => ("", None),
-            None if is_bits(atom) => (atom, None),
-            None => ("", Some(atom)),
-        };
-        let rest = match name {
-            None => Term::e(),
-            Some(name) => {
-                if let Some(n) = name.strip_prefix('v') {
-                    Term::var(parse_number(n)?)
-                } else if let Some(n) = name.strip_prefix('f') {
-                    let f = parse_number(n)?;
-                    let a = self.term()?;
-                    Term::call(f, a, self.term()?)
-                } else {
-                    return Err(format!("{atom:?} is not a term"));
-                }
-            }
-        };
-        Ok(rest.after(bits.bytes().map(|b| b == b'1')))
-    }
+/// An atom of a term: `e`, bits, or optional bits and a dot followed by a
+/// variable or a function.
+fn parse_term_atom(atom: &str) -> Result<Atom> {
+    let is_bits = |s: &str| !s.is_empty() && s.bytes().all(|b| b == b'0' || b == b'1');
+    let (bits, name) = match atom.split_once('.') {
+        Some((bits, name)) if is_bits(bits) => (bits, Some(name)),
+        Some(_) => return Err(format!("{atom:?} has a dot without bits before it")),
+        None if atom == "e" => ("", None),
+        None if is_bits(atom) => (atom, None),
+        None => ("", Some(atom)),
+    };
+    let head = match name.map(|name| name.split_at_checked(1)) {
+        None => Head::E,
+        Some(Some(("v", n))) => Head::Var(parse_number(n)?),
+        Some(Some(("f", n))) => Head::Call(parse_number(n)?),
+        Some(_) => return Err(format!("{atom:?} is not a term")),
+    };
+    Ok(Atom { bits: bits.bytes().map(|b| b == b'1').collect(), head })
 }
 
 fn parse_eqn(atom: &str) -> Result<Eqn> {

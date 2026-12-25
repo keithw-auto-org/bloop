@@ -152,7 +152,7 @@ fn long_runs_of_bits_need_no_stack() {
     let mut s = Store::default();
     let n = 200_000;
     let (long, v0, e) = (vec![true; n], s.var(0), s.e());
-    let open = s.add(&Term { bits: long.clone(), ..var(0) });
+    let open = s.add(&var(0).after(long.clone()));
     let closed = s.add(&Term::literal(long));
     let path = vec![Step::S; n];
     assert_eq!(s.subst(open, &Subst::from_iter([(0, e)])), closed);
@@ -300,4 +300,65 @@ fn decoded_commands_are_checked_too() {
     program.push(Command::Qed(Eqn::Thm(0), var(0), e()));
     let err = crate::check_commands(program.clone()).unwrap_err();
     assert_eq!(check_bits(&to_program(&program)).unwrap_err(), err);
+}
+
+/// The bits of `f0 f0 ... f0 END e ... e`, with n calls, nested in their first
+/// arguments, or `f0 e f0 e ... END`, nested in their second.
+fn nested(n: usize, first: bool, end: &str) -> Vec<bool> {
+    let (call, e, end) = (to_bits("11 0"), to_bits("00"), to_bits(end));
+    let before = if first { call } else { [call, e.clone()].concat() };
+    let after = if first { e } else { Vec::new() };
+    [before.repeat(n), end, after.repeat(n)].concat()
+}
+
+#[test]
+fn deep_nesting_needs_no_stack() {
+    // Each of these goes through every step that handles a term: decoding,
+    // storing, normalizing, matching, substituting, induction, and freeing.
+    // A test thread's stack is 2 MB, so recursion would overflow it.
+    let n = 300_000;
+    let v0 = "10 0";
+    let v1 = "10 11 0";
+    for first in [true, false] {
+        let deep = |end| nested(n, first, end);
+        let bits = |s: &str| to_bits(s);
+        // `define v1 v1 v1`, so f0 is stuck on a variable.
+        let define = [bits("00"), bits(v1), bits(v1), bits(v1)].concat();
+        // `define DEEP e e`, whose base has all the calls.
+        let define_deep = [bits("00"), deep(v1), bits("00 00")].concat();
+        // Normalize the term, then rewrite `f1 e v1` with its equation, f1@e.
+        let normalize = [bits("01 0"), deep(v0), bits("11 00 1")].concat();
+        let unfold = [bits("01 0 11 11 0 00"), bits(v0), bits("11 00 0 0 11 0 0")].concat();
+        // `induct f1 v2 e ...` needs f1's base with v1 replaced, which isn't e.
+        let v2 = "10 10 11 0";
+        let induct = [bits("10 11 0"), bits(v2), bits("00"), bits("0 00 0 00 0 00")].concat();
+        let program = [define, define_deep, normalize, unfold].concat();
+        assert_eq!(check_bits(&program), Ok(()));
+        let error = check_bits(&[program, induct].concat()).unwrap_err();
+        assert!(error.contains("a case doesn't state"), "{error}");
+
+        let program = [bits("01 0"), deep(v0), bits("11 00 1")].concat();
+        let commands = decode(&program).unwrap();
+        assert_eq!(to_program(&commands), program);
+        let mut s = Store::default();
+        let Command::Rewrite(Fact::Term(t), ..) = &commands[0] else { panic!() };
+        let id = s.add(t);
+        assert_eq!(to_program(&[Command::Rewrite(
+            Fact::Term(s.term(id)), vec![Step::B], None,
+        )]), program);
+    }
+}
+
+#[test]
+fn deeply_nested_recursive_calls() {
+    // f0's step1 calls itself inside many other calls, so the induction
+    // hypothesis goes that deep too: `define v1 v0 f0 v0 f0 v0 ... v1`.
+    let n = 300_000;
+    let own = to_bits("11 0 10 0");
+    let step1 = [own.repeat(n), to_bits("10 11 0")].concat();
+    let define = [to_bits("00 10 11 0 10 0"), step1].concat();
+    // `induct f0 v1 e e e e` fails, after making the hypothesis.
+    let induct = to_bits("10 0 10 11 0 00 0 00 0 00 0 00");
+    let error = check_bits(&[define, induct].concat()).unwrap_err();
+    assert!(error.contains("a case doesn't state"), "{error}");
 }

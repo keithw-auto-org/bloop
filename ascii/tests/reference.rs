@@ -41,6 +41,7 @@ fn non_canonical_text_is_rejected() {
         line.replace("v1 ", "v01 ") + "\n",     // leading zero
         "define 0e e e\n".into(),               // e after bits
         "define 0.e e e\n".into(),              // dot before e
+        "define 0. e e\n".into(),               // nothing after a dot
         "define .v1 e e\n".into(),              // dot without bits
         "define e e\n".into(),                  // too few terms
         "define e e e e\n".into(),              // too many terms

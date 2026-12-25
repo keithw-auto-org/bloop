@@ -19,7 +19,7 @@ mod tests;
 pub use check::Checker;
 pub use decode::{decode, unpad};
 pub use encode::{encode, pack};
-pub use term::{Step, Tail, Term};
+pub use term::{Atom, Head, Step, Tail, Term};
 
 pub type Result<T> = std::result::Result<T, String>;
 

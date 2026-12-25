@@ -196,25 +196,17 @@ impl Checker {
     /// replaced by the induction hypothesis: `t` itself, or, when `p` is `v1`,
     /// `t` with `v1` replaced by the call's (already replaced) second argument.
     fn hypothesis(&mut self, f: u32, p: Id, t: Id, body: Id) -> Id {
-        let (bits, tail) = self.store.split_bits(body);
-        let new = match self.store.node(tail) {
-            Node::Call(g, _, q) if g == f => {
-                if p == self.store.var(1) {
-                    let q = self.hypothesis(f, p, t, q);
-                    self.store.subst(t, &Subst::from_iter([(1, q)]))
-                } else {
-                    t
-                }
+        let v1 = self.store.var(1);
+        let var = |x| (x == 1).then_some(p);
+        self.store.rebuild(body, var, |store, g, a, b| {
+            if g != f {
+                store.call(g, a, b)
+            } else if p == v1 {
+                store.subst(t, &Subst::from_iter([(1, b)]))
+            } else {
+                t
             }
-            Node::Call(g, a, b) => {
-                let a = self.hypothesis(f, p, t, a);
-                let b = self.hypothesis(f, p, t, b);
-                self.store.call(g, a, b)
-            }
-            Node::Var(1) => p,
-            _ => tail,
-        };
-        self.store.bits(&bits, new)
+        })
     }
 
     fn qed(&mut self, eqn: Eqn, lhs: &Term, rhs: &Term) -> Result<()> {

@@ -81,20 +81,20 @@ impl Writer {
     }
 
     fn term(&mut self, t: &Term) {
-        for &b in &t.bits {
-            self.bits(if b { "011" } else { "010" });
-        }
-        match &t.tail {
-            Tail::E => self.bits("00"),
-            Tail::Var(x) => {
-                self.bits("10");
-                self.index(*x);
+        for t in t.atoms() {
+            for &b in &t.bits {
+                self.bits(if b { "011" } else { "010" });
             }
-            Tail::Call(f, a, b) => {
-                self.bits("11");
-                self.index(*f);
-                self.term(a);
-                self.term(b);
+            match &t.tail {
+                Tail::E => self.bits("00"),
+                Tail::Var(x) => {
+                    self.bits("10");
+                    self.index(*x);
+                }
+                Tail::Call(f, ..) => {
+                    self.bits("11");
+                    self.index(*f);
+                }
             }
         }
     }

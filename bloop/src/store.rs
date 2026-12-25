@@ -11,7 +11,7 @@
 //! operation here visits a shared call once.
 
 use crate::hash::{HashMap, HashSet};
-use crate::term::{Step, Tail, Term};
+use crate::term::{Atom, Head, Step, Tail, Term};
 
 /// A term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,26 +154,61 @@ impl Store {
 
     /// Adds a term.
     pub fn add(&mut self, t: &Term) -> Id {
-        let tail = match &t.tail {
-            Tail::E => self.e(),
-            Tail::Var(x) => self.var(*x),
-            Tail::Call(f, a, b) => {
-                let (a, b) = (self.add(a), self.add(b));
-                self.call(*f, a, b)
+        // Calls whose arguments aren't all added yet, each with its second
+        // argument, or once the first is added, with that.
+        enum Missing<'a> {
+            Both(&'a Term, &'a Term),
+            Second(&'a Term, Id),
+        }
+        let mut calls = Vec::new();
+        let mut next = t;
+        loop {
+            let tail = match &next.tail {
+                Tail::E => self.e(),
+                Tail::Var(x) => self.var(*x),
+                Tail::Call(_, a, b) => {
+                    calls.push(Missing::Both(next, b));
+                    next = a;
+                    continue;
+                }
+            };
+            // This ends a term, and every call that it is the last part of.
+            let mut id = self.bits(&next.bits, tail);
+            loop {
+                match calls.pop() {
+                    None => return id,
+                    Some(Missing::Both(call, b)) => {
+                        calls.push(Missing::Second(call, id));
+                        next = b;
+                        break;
+                    }
+                    Some(Missing::Second(call, a)) => {
+                        let Tail::Call(f, ..) = call.tail else { unreachable!("it is a call") };
+                        let whole = self.call(f, a, id);
+                        id = self.bits(&call.bits, whole);
+                    }
+                }
             }
-        };
-        self.bits(&t.bits, tail)
+        }
     }
 
     /// A term written out as syntax, undoing `add`.
     pub fn term(&self, t: Id) -> Term {
-        let (bits, tail) = self.split_bits(t);
-        let tail = match self.node(tail) {
-            Node::Var(x) => Tail::Var(x),
-            Node::Call(f, a, b) => Tail::Call(f, Box::new(self.term(a)), Box::new(self.term(b))),
-            Node::E | Node::Bit(..) => Tail::E,
+        let mut todo = vec![t];
+        let atom = || {
+            let (bits, tail) = self.split_bits(todo.pop().expect("a missing argument"));
+            let head = match self.node(tail) {
+                Node::Var(x) => Head::Var(x),
+                Node::Call(f, a, b) => {
+                    todo.extend([b, a]);
+                    Head::Call(f)
+                }
+                Node::E | Node::Bit(..) => Head::E,
+            };
+            Ok::<_, std::convert::Infallible>(Atom { bits, head })
         };
-        Term { bits, tail }
+        let Ok(term) = Term::read(atom);
+        term
     }
 
     pub fn node(&self, t: Id) -> Node {
@@ -294,29 +329,63 @@ impl Store {
     /// Applies `s` to `t`, replacing all bound variables simultaneously.
     /// Variables it doesn't bind map to themselves.
     pub fn subst(&mut self, t: Id, s: &Subst) -> Id {
-        self.subst_shared(t, s, &mut HashMap::default())
+        self.rebuild(t, |x| s.get(&x).copied(), |store, f, a, b| store.call(f, a, b))
     }
 
-    /// `subst`, where `done` holds the results for the calls seen so far.
-    fn subst_shared(&mut self, t: Id, s: &Subst, done: &mut HashMap<Id, Id>) -> Id {
-        if self.is_closed(t) {
-            return t;
-        }
-        let (bits, tail) = self.split_bits(t);
-        let new = match self.node(tail) {
-            Node::Var(x) => s.get(&x).copied().unwrap_or(tail),
-            Node::Call(f, a, b) => match done.get(&tail) {
-                Some(&new) => new,
-                None => {
-                    let (a, b) = (self.subst_shared(a, s, done), self.subst_shared(b, s, done));
-                    let new = self.call(f, a, b);
-                    done.insert(tail, new);
-                    new
+    /// Rebuilds `t` from the inside out. `var` gives what replaces a variable,
+    /// if anything does, and `call` what replaces a call, given its rebuilt
+    /// arguments. Each distinct call is rebuilt once. A part without
+    /// variables stays as it is.
+    pub fn rebuild(
+        &mut self,
+        t: Id,
+        var: impl Fn(u32) -> Option<Id>,
+        mut call: impl FnMut(&mut Store, u32, Id, Id) -> Id,
+    ) -> Id {
+        // What each call so far, without leading bits, became.
+        let mut done = HashMap::default();
+        let mut todo = Vec::new();
+        let mut next = t;
+        loop {
+            // Rebuild a call once both arguments are, starting with those.
+            let (_, head) = self.split_bits(next);
+            if let (Node::Call(f, a, b), false) = (self.node(head), self.is_closed(head)) {
+                if !done.contains_key(&head) {
+                    let new = [a, b].map(|t| self.rebuilt(t, &var, &done));
+                    if let [Some(a), Some(b)] = new {
+                        let new = call(self, f, a, b);
+                        done.insert(head, new);
+                    } else {
+                        todo.push(next);
+                        next = if new[0].is_none() { a } else { b };
+                        continue;
+                    }
                 }
-            },
-            Node::E | Node::Bit(..) => unreachable!("a term with variables, after its bits"),
+            }
+            match todo.pop() {
+                Some(outer) => next = outer,
+                None => break,
+            }
+        }
+        self.rebuilt(t, &var, &done).expect("the whole term is done last")
+    }
+
+    /// What `t` becomes in `rebuild`, unless it has a call that isn't done yet.
+    fn rebuilt(
+        &mut self,
+        t: Id,
+        var: &impl Fn(u32) -> Option<Id>,
+        done: &HashMap<Id, Id>,
+    ) -> Option<Id> {
+        if self.is_closed(t) {
+            return Some(t);
+        }
+        let (bits, head) = self.split_bits(t);
+        let new = match self.node(head) {
+            Node::Var(x) => var(x).unwrap_or(head),
+            _ => *done.get(&head)?,
         };
-        self.bits(&bits, new)
+        Some(self.bits(&bits, new))
     }
 
     /// Matches pattern `p` against `t`, returning the bindings under which

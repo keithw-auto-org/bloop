@@ -58,18 +58,16 @@ fn step_letter(step: Step) -> char {
 /// A term's atoms: leading bits are written together, followed by a dot
 /// before a variable or call, or nothing before `e`.
 fn term_atoms(t: &Term, atoms: &mut Vec<String>) {
-    let bits: String = t.bits.iter().map(|&b| if b { '1' } else { '0' }).collect();
-    let dot = if bits.is_empty() { "" } else { "." };
-    match &t.tail {
-        Tail::E if bits.is_empty() => atoms.push("e".into()),
-        Tail::E => atoms.push(bits),
-        Tail::Var(x) => atoms.push(format!("{bits}{dot}v{x}")),
-        Tail::Call(f, a, b) => {
-            atoms.push(format!("{bits}{dot}f{f}"));
-            term_atoms(a, atoms);
-            term_atoms(b, atoms);
+    atoms.extend(t.atoms().map(|t| {
+        let bits: String = t.bits.iter().map(|&b| if b { '1' } else { '0' }).collect();
+        let dot = if bits.is_empty() { "" } else { "." };
+        match &t.tail {
+            Tail::E if bits.is_empty() => "e".into(),
+            Tail::E => bits,
+            Tail::Var(x) => format!("{bits}{dot}v{x}"),
+            Tail::Call(f, ..) => format!("{bits}{dot}f{f}"),
         }
-    }
+    }));
 }
 
 fn fact_atoms(fact: &Fact, atoms: &mut Vec<String>) {

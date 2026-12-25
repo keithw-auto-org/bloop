@@ -47,10 +47,10 @@ impl Bloop {
     fn call(&mut self, f: u32, x: &[bool]) -> Vec<bool> {
         let call = Term::call(f, Term::literal(x.to_vec()), Term::e());
         self.checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
-        let (_, value) = self.checker.statement(Eqn::Thm(self.theorems)).unwrap();
+        let (_, mut value) = self.checker.statement(Eqn::Thm(self.theorems)).unwrap();
         self.checker.forget(self.theorems);
         self.theorems += 1;
-        value.bits
+        std::mem::take(&mut value.bits)
     }
 
     /// The bits of the program with this text, if it is canonical ASCII.

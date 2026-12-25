@@ -1,6 +1,6 @@
 //! Decoding the binary format: a prefix code read in one left-to-right pass.
 
-use crate::{Case, Command, Eqn, Fact, Result, Step, Term};
+use crate::{Atom, Case, Command, Eqn, Fact, Head, Result, Step, Term};
 
 /// Strips the storage padding (a `1`, then zeros to the byte boundary) and
 /// returns the program's bits.
@@ -83,20 +83,25 @@ impl Reader<'_> {
         })
     }
 
-    /// A term: leading bits (`01 b` each), then `e`, a variable, or a call.
     fn term(&mut self) -> Result<Term> {
+        Term::read(|| self.atom())
+    }
+
+    /// An atom of a term: leading bits (`01 b` each), then `e`, a variable, or
+    /// a function.
+    fn atom(&mut self) -> Result<Atom> {
         let mut bits = Vec::new();
         loop {
-            let tail = match self.tag()? {
+            let head = match self.tag()? {
                 (false, true) => {
                     bits.push(self.bit()?);
                     continue;
                 }
-                (false, false) => Term::e(),
-                (true, false) => Term::var(self.index()?),
-                (true, true) => Term::call(self.index()?, self.term()?, self.term()?),
+                (false, false) => Head::E,
+                (true, false) => Head::Var(self.index()?),
+                (true, true) => Head::Call(self.index()?),
             };
-            return Ok(tail.after(bits));
+            return Ok(Atom { bits, head });
         }
     }
 
