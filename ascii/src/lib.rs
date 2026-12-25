@@ -51,27 +51,35 @@ pub mod functions {
 pub use functions::PRINT;
 
 /// Parses canonical ASCII and certifies the result. The parser
-/// finds a program; then the Bloop printer, run by the checker, has to print
-/// each of its commands as exactly that line of `text`.
+/// proposes a program. The Bloop printer must reproduce the entire input.
 pub fn certify(text: &str) -> Result<Vec<Command>> {
     if text.as_bytes().contains(&0) {
         return Err("canonical ASCII contains no NUL".into());
     }
     let commands = parse(text)?;
-    let mut printer = Printer::new(printer_definitions(), PRINT);
-    let lines = text.split_inclusive('\n');
-    for (i, (cmd, line)) in commands.iter().zip(lines).enumerate() {
-        if printer.print(bloop::encode(std::slice::from_ref(cmd))) != line.as_bytes() {
-            return Err(format!("line {}: the parser misread it", i + 1));
-        }
-    }
+    verify_candidate(&commands, text.as_bytes())?;
     Ok(commands)
+}
+
+/// Compare the concatenated output with every byte, even if the parser
+/// proposed too few or too many commands.
+fn verify_candidate(commands: &[Command], mut remaining: &[u8]) -> Result<()> {
+    let mut printer = Printer::new(printer_definitions(), PRINT);
+    for (i, cmd) in commands.iter().enumerate() {
+        let printed = printer.print(bloop::encode(std::slice::from_ref(cmd)));
+        remaining = remaining.strip_prefix(printed.as_slice())
+            .ok_or_else(|| format!("line {}: the parser misread it", i + 1))?;
+    }
+    if !remaining.is_empty() {
+        return Err("the parser left input unaccounted for".into());
+    }
+    Ok(())
 }
 
 /// Checks a program given in canonical ASCII: certifies the parse, then
 /// checks the program.
 pub fn check(text: &str) -> Result<()> {
-    bloop::check_bits(&bloop::encode(&certify(text)?))
+    bloop::check_commands(certify(text)?)
 }
 
 /// The canonical ASCII text of a program, given as its bits, from the Bloop
@@ -114,4 +122,20 @@ pub fn certificate(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
 /// Text as bits: each byte, least significant bit first.
 fn text_bits(text: &[u8]) -> impl Iterator<Item = bool> + '_ {
     text.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn certification_checks_both_ends_of_the_comparison() {
+        let line = "define e e e\n";
+        let text = line.repeat(2);
+        let commands = parse(&text).unwrap();
+        assert!(verify_candidate(&commands, text.as_bytes()).is_ok());
+        assert!(verify_candidate(&commands[..1], text.as_bytes()).is_err());
+        assert!(verify_candidate(&commands, line.as_bytes()).is_err());
+        assert!(verify_candidate(&[], line.as_bytes()).is_err());
+    }
 }

@@ -13,7 +13,10 @@ where `PROGRAM` is the program's bits as a literal and `TEXT` is the text's
 bytes, each least significant bit first. No Bloop parser is needed. Any
 parser can propose a program for a text, and that pair of commands, after
 the printer's definitions, is a certificate that the Bloop checker checks.
-`certify` in `src/lib.rs` does exactly this.
+`check_printed` checks this certificate for the whole input. For canonical
+text, `certify` rejects NUL and normalizes the printer on each proposed
+command. It compares the concatenated bytes with the entire input, using
+the joining theorem below.
 
 `printer.bloop` comes after `decimal.bloop` (see `decimal.md`), whose
 functions `f0` through `f16` it uses, so its own are numbered from `f17`.
