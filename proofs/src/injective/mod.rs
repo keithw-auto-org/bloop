@@ -117,6 +117,11 @@ pub fn check(certificate: &[u8]) -> Result<()> {
     check_program(bloop::decode(&bloop::unpad(certificate)?)?)
 }
 
+/// Check the same certificate in the ASCII syntax used by `export`.
+pub fn check_text(text: &str) -> Result<()> {
+    check_program(parse(text)?)
+}
+
 /// Check the statements and the proof on the very same commands.
 fn check_program(program: Vec<Command>) -> Result<()> {
     check_statements(&program)?;

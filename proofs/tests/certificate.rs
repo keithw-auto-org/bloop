@@ -21,10 +21,15 @@ fn an_exported_certificate_stands_alone() {
     assert!(run("check", &path));
 
     // The text is the same program.
-    let path = directory.join("injective.bloop");
-    assert!(run("export", &path));
+    let text_path = directory.join("injective.bloop");
+    assert!(run("export", &text_path));
+    assert!(run("check", &text_path));
     let program = decode(&unpad(&certificate).unwrap()).unwrap();
-    assert_eq!(bloop_ascii::parse(&fs::read_to_string(&path).unwrap()).unwrap(), program);
+    let text = fs::read_to_string(&text_path).unwrap();
+    assert_eq!(bloop_ascii::parse(&text).unwrap(), program);
+    // An ordinary valid program does not establish the requested theorems.
+    fs::write(&text_path, "define e e e\n").unwrap();
+    assert!(!run("check", &text_path));
 
     // A certificate for something else doesn't pass, even if its proof is right.
     let rejected = |program: Vec<Command>, why: &str| {
