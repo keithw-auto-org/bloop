@@ -32,6 +32,8 @@ pub struct Memo {
     /// being normalized is evaluated once.
     terms: HashMap<Id, Id>,
     pub leaps: Leaps,
+    #[cfg(test)]
+    pub applications: usize,
 }
 
 impl Memo {
@@ -267,6 +269,10 @@ impl Machine<'_> {
     /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is
     /// known. There were `thunks` thunks before `b` was made.
     fn apply(&mut self, f: u32, mut a: Id, mut b: Arg, thunks: usize) -> Control {
+        #[cfg(test)]
+        {
+            self.memo.applications += 1;
+        }
         if self.memo.leaps.plan_for(f).copies {
             if let Node::Bit(..) = self.store.node(a) {
                 self.copy(a);
@@ -441,6 +447,20 @@ impl Machine<'_> {
         (same && next).then_some(Leap::Again(v, b))
     }
 
+    /// Specialization can duplicate a recursive call even if the step
+    /// mentions it only once. Replaying both copies with lazy arguments
+    /// would lose sharing at every leap.
+    fn small_and_linear(&self, f: u32, v: Id) -> bool {
+        let mut recursive = false;
+        for (i, g) in self.store.calls(v).enumerate() {
+            if i + 1 >= MOST_CALLS || (g == f && recursive) {
+                return false;
+            }
+            recursive |= g == f;
+        }
+        true
+    }
+
     /// Makes a leap: normalizes the call, as far as its variables allow.
     fn make(&mut self, call: Call, length: usize) -> Leap {
         let mut m = Machine {
@@ -464,7 +484,7 @@ impl Machine<'_> {
                 Return(v) => match m.stack.pop() {
                     Some(frame) => m.resume(frame, v),
                     None if m.more => return Leap::More,
-                    None if self.store.has_calls(v, MOST_CALLS) => break,
+                    None if !m.small_and_linear(call.f, v) => break,
                     None => {
                         self.memo.leaps.plan_for(call.f).made(length, work);
                         return self.again(call.f, v).unwrap_or(Leap::To(v));

@@ -109,7 +109,9 @@ impl Leaps {
         for (n, [_, step0, step1]) in defs.iter().enumerate().skip(self.plans.len()) {
             // How often each step calls its own function. Twice could be the
             // same call twice, and a leap would double that for every bit.
-            let own = [step0, step1].map(|&body| store.count_calls(body, n as u32));
+            let own = [step0, step1].map(|&body| {
+                store.calls(body).filter(|&f| f == n as u32).take(2).count()
+            });
             let once = own.iter().all(|&n| n <= 1) && own.contains(&1);
             // Whether it copies each bit, and does nothing else.
             let copies = copies(store, n as u32, *step0, false)

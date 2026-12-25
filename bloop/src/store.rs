@@ -8,7 +8,8 @@
 //! are shared, and a short string takes no space in the table.
 //!
 //! A term can be exponentially larger as a tree than in the table, so every
-//! operation here visits a shared call once.
+//! operation on arbitrary terms visits a shared call once. The bounded scan
+//! for leaps explicitly counts occurrences instead.
 
 use crate::hash::{HashMap, HashSet, Index};
 use crate::term::{Atom, Head, Step, Tail, Term};
@@ -353,33 +354,19 @@ impl Store {
         Id { bits: 1, entry }
     }
 
-    /// How many calls of `fN` there are in `t`, written out in full.
-    pub fn count_calls(&self, t: Id, n: u32) -> usize {
-        let (mut count, mut todo) = (0, vec![t]);
-        while let Some(t) = todo.pop() {
-            let (_, head) = self.split_bits(t);
-            if let Node::Call(f, a, b) = self.node(head) {
-                count += usize::from(f == n);
-                todo.extend([a, b]);
-            }
-        }
-        count
-    }
-
-    /// Whether `t`, written out in full, has at least `n` calls.
-    pub fn has_calls(&self, t: Id, n: usize) -> bool {
-        let (mut calls, mut todo) = (0, vec![t]);
-        while let Some(t) = todo.pop() {
-            let (_, head) = self.split_bits(t);
-            if let Node::Call(_, a, b) = self.node(head) {
-                calls += 1;
-                if calls >= n {
-                    return true;
+    /// Function numbers in tree order, including repeated occurrences of
+    /// shared calls. Use only on source syntax or with a bound on the scan.
+    pub fn calls(&self, t: Id) -> impl Iterator<Item = u32> + '_ {
+        let mut todo = vec![t];
+        std::iter::from_fn(move || {
+            while let Some(t) = todo.pop() {
+                if let Node::Call(f, a, b) = self.node(self.skip_bits(t)) {
+                    todo.extend([b, a]);
+                    return Some(f);
                 }
-                todo.extend([a, b]);
             }
-        }
-        false
+            None
+        })
     }
 
     /// Splits off the first `n` leading bits of `t`, if it has that many, for

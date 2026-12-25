@@ -532,3 +532,27 @@ fn leaps_change_nothing() {
     }
     assert!(used > 5000 && differ > 5000, "{used} leaps, {differ} unfolded");
 }
+
+#[test]
+fn a_leap_must_not_duplicate_a_shared_recursive_call() {
+    // f1 e x = f0 x x. Unfolding f1 around the recursive call of f2
+    // duplicates it, even though each step of f2 has only one such call.
+    let mut s = Store::default();
+    let recurse = call(2, var(0), call(0, var(0), e()));
+    let defs = [
+        [var(1), var(1), var(1)],
+        [call(0, var(1), var(1)), e(), e()],
+        [e(), recurse.clone(), call(1, e(), recurse)],
+    ].map(|body| body.each_ref().map(|t| s.add(t)));
+    let mut memo = Memo::default();
+    let byte = "00000001";
+    for b in [e(), bits("1", e())] {
+        let t = s.add(&call(2, bits(byte, e()), b));
+        assert_eq!(normalize(&mut s, &defs, &mut memo, t), s.e());
+    }
+    let t = s.add(&call(2, bits(&byte.repeat(16), e()), e()));
+    memo.applications = 0;
+    assert_eq!(normalize(&mut s, &defs, &mut memo, t), s.e());
+    // A shared call per bit is cheap. Two per byte, recursively, cost 2^16.
+    assert!(memo.applications < 1024, "{} applications", memo.applications);
+}
