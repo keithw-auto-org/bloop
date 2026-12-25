@@ -63,16 +63,16 @@ The certificate contains five `qed` commands, in order.
 5. The binary grammar accepts x exactly when N(P(x)).
 
 The last result concerns syntax before storage padding. The grammar in
-`proofs/src/injective/grammar.rs` shares stack symbols and bitstring
+`proofs/src/canonical/grammar.rs` shares stack symbols and bitstring
 operations with the printer. It specifies its own productions, including
 the index and path restrictions, without emitting or inspecting text.
 The proof inducts on the input from an arbitrary stack, then specializes
 to the initial stack. Its index case uses the digit proof for arbitrary
 lengths.
 
-The checker in `proofs/src/injective/statement.rs` requires the exact
+The checker in `proofs/src/canonical/statement.rs` requires the exact
 printer, NUL test and grammar prefix, the recognizer definition for the
-same reader, and all five statements. The generator in `proofs/src/injective`
+same reader, and all five statements. The generator in `proofs/src/canonical`
 uses printer-specific rules for the first and fifth results. The second
 uses the first as a lemma with only general string rules and the fact
 that N is boolean.
@@ -81,10 +81,10 @@ Run the following from the repository root.
 
 ```sh
 cargo test --release --workspace
-cargo run --release -p bloop-proofs -- export injective.bin
-cargo run --release -p bloop-proofs -- check injective.bin
-cargo run --release -p bloop-proofs -- export injective.bloop
-cargo run --release -p bloop-proofs -- check injective.bloop
+cargo run --release -p bloop-proofs -- export canonical.bin
+cargo run --release -p bloop-proofs -- check canonical.bin
+cargo run --release -p bloop-proofs -- export canonical.bloop
+cargo run --release -p bloop-proofs -- check canonical.bloop
 ```
 
 Both commands use ASCII for filenames ending in `.bloop` and packed

@@ -2,6 +2,6 @@
 //! generates a proof as a program for the checker, and can check that a
 //! certificate proves what it should.
 
-pub mod injective;
+pub mod canonical;
 mod inverse;
 mod strings;

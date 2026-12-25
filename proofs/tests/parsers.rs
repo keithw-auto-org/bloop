@@ -7,7 +7,7 @@
 
 use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term, decode, encode};
 use bloop_ascii::{PRINTER, parse, print};
-use bloop_proofs::injective::prove;
+use bloop_proofs::canonical::prove;
 use std::sync::LazyLock;
 
 /// The proof, generated once for every test here.

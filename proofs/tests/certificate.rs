@@ -1,7 +1,8 @@
 //! The certificate that `bloop-proofs export` writes, on its own.
 
-use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term, check_bytes, decode, encode, pack, unpad};
-use bloop_proofs::injective::check;
+use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+use bloop::{check_bytes, decode, encode, pack, unpad};
+use bloop_proofs::canonical::check;
 use std::{fs, path::Path, process::Command as Process};
 
 /// Reject a panic or signal even when the file is supposed to fail.
@@ -17,7 +18,7 @@ fn run(command: &str, path: &Path, expected: i32) {
 #[test]
 fn an_exported_certificate_stands_alone() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let path = directory.join("injective.bin");
+    let path = directory.join("canonical.bin");
     run("export", &path, 0);
     let certificate = fs::read(&path).unwrap();
     // It is an ordinary program, for any checker.
@@ -25,7 +26,7 @@ fn an_exported_certificate_stands_alone() {
     run("check", &path, 0);
 
     // The text is the same program.
-    let text_path = directory.join("injective.bloop");
+    let text_path = directory.join("canonical.bloop");
     run("export", &text_path, 0);
     run("check", &text_path, 0);
     let program = decode(&unpad(&certificate).unwrap()).unwrap();
