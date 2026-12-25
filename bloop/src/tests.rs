@@ -397,3 +397,103 @@ fn the_index_only_trusts_the_list() {
     assert_eq!(index.find_or_add(&7u64, &[7u64]), Some(0));
     assert_eq!(index.find_or_add(&7u64, &[8u64]), None);
 }
+
+/// Random numbers below n.
+fn random(seed: &mut u64, n: u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed >> 20) % n
+}
+
+/// Random definitions that a leap may help with, after two that aren't random:
+/// `f0 x p` puts x's first bit in front of p, and `f1 x e` is x without it.
+///
+/// The rest go through their first argument, and may also look at the bits of
+/// their second, change it, and call earlier ones. To keep results from getting
+/// enormous, a step calls its own function once, and uses v1 about once.
+fn random_definitions(seed: &mut u64) -> Vec<[Term; 3]> {
+    let mut defs = vec![[var(1), bits("0", var(1)), bits("1", var(1))], [e(), var(0), var(0)]];
+    let few = |seed: &mut u64| -> Vec<bool> {
+        (0..random(seed, 4).saturating_sub(1)).map(|_| random(seed, 2) == 1).collect()
+    };
+    for n in 2..6u32 {
+        // Something in front of t: an earlier function of v0, or a bit of v1.
+        let wrap = |seed: &mut u64, mut t: Term| {
+            for _ in 0..random(seed, 3) {
+                t = match random(seed, 3) {
+                    0 => call(0, call(1, var(1), e()), t),
+                    1 => call(0, var(1), t),
+                    _ if n == 2 => t,
+                    _ => {
+                        let f = 2 + random(seed, u64::from(n - 2)) as u32;
+                        call(f, var(0).after(few(seed)), t)
+                    }
+                };
+                t = t.after(few(seed));
+            }
+            t
+        };
+        let step = |seed: &mut u64| {
+            // The next second argument: v1, or without its first bit.
+            let next = [var(1), call(1, var(1), e())][random(seed, 2) as usize].clone();
+            let next = next.after(few(seed));
+            let last = [var(1), e()][random(seed, 2) as usize].clone();
+            let last = wrap(seed, last);
+            let t = if random(seed, 6) > 0 { call(n, var(0), next) } else { last };
+            let t = t.after(few(seed));
+            wrap(seed, t)
+        };
+        let (step0, step1) = (step(seed), step(seed));
+        let base = [var(1), e(), call(0, var(1), e())][random(seed, 3) as usize].clone();
+        defs.push([base.after(few(seed)), step0, step1]);
+    }
+    defs
+}
+
+#[test]
+fn leaps_change_nothing() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15;
+    let (mut used, mut differ) = (0, 0);
+    for _ in 0..150 {
+        let mut s = Store::default();
+        let mut defs: Vec<[Id; 3]> = random_definitions(&mut seed)
+            .iter()
+            .map(|bodies| bodies.each_ref().map(|t| s.add(t)))
+            .collect();
+        let (mut with, mut without) = (Memo::default(), Memo::default());
+        without.leaps.off = true;
+        for round in 0..40 {
+            // A call whose arguments are long, repeat themselves, and may have
+            // variables, among them the ones that leaps use.
+            let argument = |seed: &mut u64, most: u64| {
+                let pattern: Vec<bool> =
+                    (0..1 + random(seed, 9)).map(|_| random(seed, 2) == 1).collect();
+                let len = random(seed, most) as usize;
+                let tail = [e(), e(), var(0), var(1), var(2)][random(seed, 5) as usize].clone();
+                tail.after(pattern.into_iter().cycle().take(len))
+            };
+            // Each function may call the one before for every bit.
+            let n = random(&mut seed, 4) as usize;
+            let (a, b) = (argument(&mut seed, [150, 80, 24, 12][n]), argument(&mut seed, 20));
+            let t = s.add(&call(2 + n as u32, a, b));
+            let plain = normalize(&mut s, &defs, &mut without, t);
+            assert_eq!(normalize(&mut s, &defs, &mut with, t), plain, "{:?}", s.term(t));
+            differ += usize::from(plain != t);
+            if round % 10 == 9 {
+                // Collect everything but the definitions and the leaps.
+                let roots: Vec<Id> = defs.iter().flatten().copied().collect();
+                let moved = s.collect(roots.into_iter().chain(with.leaps.roots()));
+                for t in defs.iter_mut().flatten() {
+                    *t = moved.get(*t).unwrap();
+                }
+                with.update(&moved);
+                without = Memo::default();
+                without.leaps.off = true;
+            }
+        }
+        assert_eq!(without.leaps.used, 0);
+        used += with.leaps.used;
+    }
+    assert!(used > 5000 && differ > 5000, "{used} leaps, {differ} unfolded");
+}

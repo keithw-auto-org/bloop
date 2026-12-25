@@ -315,6 +315,52 @@ impl Store {
         (bits, t)
     }
 
+    /// How many calls of `fN` there are in `t`, written out in full.
+    pub fn count_calls(&self, t: Id, n: u32) -> usize {
+        let (mut count, mut todo) = (0, vec![t]);
+        while let Some(t) = todo.pop() {
+            let (_, head) = self.split_bits(t);
+            if let Node::Call(f, a, b) = self.node(head) {
+                count += usize::from(f == n);
+                todo.extend([a, b]);
+            }
+        }
+        count
+    }
+
+    /// Whether `t`, written out in full, has at least `n` calls.
+    pub fn has_calls(&self, t: Id, n: usize) -> bool {
+        let (mut calls, mut todo) = (0, vec![t]);
+        while let Some(t) = todo.pop() {
+            let (_, head) = self.split_bits(t);
+            if let Node::Call(_, a, b) = self.node(head) {
+                calls += 1;
+                if calls >= n {
+                    return true;
+                }
+                todo.extend([a, b]);
+            }
+        }
+        false
+    }
+
+    /// Splits off the first `n` leading bits of `t`, if it has that many, for
+    /// n up to 32: gives them followed by the variable `x`, and the rest.
+    pub fn split_at(&self, t: Id, n: u32, x: Id) -> Option<(Id, Id)> {
+        let inline = 63 - t.bits.leading_zeros();
+        let (head, rest) = if n <= inline {
+            (t.bits, Id { bits: t.bits >> n, ..t })
+        } else {
+            let Shape::Block(block, entry) = self.entries[t.entry as usize].shape else {
+                return None;
+            };
+            let head = (t.bits ^ 1 << inline) | block << inline;
+            let more = n - inline;
+            (head, Id { bits: block >> more | 1 << (64 - more), entry })
+        };
+        Some((Id { bits: head & ((1 << n) - 1) | 1 << n, ..x }, rest))
+    }
+
     /// Follow the path once, keeping the parents needed to rebuild the term.
     pub fn focus(&self, mut t: Id, path: &[Step]) -> Option<(Id, Context)> {
         let mut parents = Vec::with_capacity(path.len());

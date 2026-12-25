@@ -10,6 +10,7 @@ mod decode;
 mod encode;
 mod eval;
 mod hash;
+mod leap;
 mod store;
 mod term;
 

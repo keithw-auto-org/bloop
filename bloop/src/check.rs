@@ -64,7 +64,7 @@ impl Checker {
         let theorems = self.theorems.iter_mut().flatten();
         let mut roots: Vec<&mut Id> = theorems.flat_map(|(lhs, rhs)| [lhs, rhs]).collect();
         roots.extend(self.defs.iter_mut().flatten());
-        let moved = self.store.collect(roots.iter().map(|t| **t));
+        let moved = self.store.collect(roots.iter().map(|t| **t).chain(self.memo.leaps.roots()));
         for t in roots {
             *t = moved.get(*t).expect("roots are kept");
         }

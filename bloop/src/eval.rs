@@ -8,12 +8,15 @@
 //!   the check, by its function and arguments, so it is unfolded once.
 //! - Pending work is kept in a vector, so deep recursion in a Bloop program
 //!   can't overflow the Rust stack.
+//! - The next few bits of a call's first argument are unfolded at once, if the
+//!   same was done before for the same bits. See `leap`.
 //! - A call's second argument is evaluated only when the chosen body needs
 //!   it, at most once.
 //! - The bindings and thunks made while evaluating a body are dropped when
 //!   it returns, since a result is a term and never refers to them.
 
 use crate::hash::HashMap;
+use crate::leap::{Call, LENGTHS, Leap, Leaps, PARTS};
 use crate::store::{Id, Moved, Node, Store};
 
 /// A function's bodies: `[base, step0, step1]`.
@@ -28,6 +31,7 @@ pub struct Memo {
     /// For calls outside any body, so that a shared subterm of the term
     /// being normalized is evaluated once.
     terms: HashMap<Id, Id>,
+    pub leaps: Leaps,
 }
 
 impl Memo {
@@ -39,6 +43,7 @@ impl Memo {
         if self.calls.len() > 1 << 16 {
             self.calls = HashMap::default();
         }
+        self.leaps.limit();
     }
 
     /// Updates the memo after a collection that `moved` each term, dropping
@@ -50,6 +55,7 @@ impl Memo {
         let call = |((f, a, b), v)| Some(((f, to(a)?, to(b)?), to(v)?));
         self.calls = calls.filter_map(call).collect();
         self.terms = terms.filter_map(|(t, v)| Some((to(t)?, to(v)?))).collect();
+        self.leaps.update(moved);
     }
 }
 
@@ -94,6 +100,9 @@ enum Frame {
     Leave { bindings: usize, thunks: usize, call: Option<(u32, Id, Id)> },
     /// It is the normal form of this term outside any body, to remember.
     RememberTerm(Id),
+    /// It is the second argument of `fN a`, whose next step needs it. There
+    /// were this many thunks before it was made.
+    Needed(u32, Id, usize),
 }
 
 /// The next step: evaluate code in an environment, or return a normal form.
@@ -102,6 +111,24 @@ enum Control {
     Return(Id),
 }
 use Control::{Eval, Return};
+
+/// How to take the next step of a call.
+enum Step {
+    /// As usual.
+    Unfold,
+    /// Go on with this code, where v0 and v1 are these.
+    Leap(Id, Id, Arg),
+    /// First find out the second argument.
+    Need,
+}
+
+/// The most leaps to be making at once, and the most work to do for one.
+const MOST_MAKING: u32 = 8;
+const MOST_WORK: u32 = 1 << 14;
+
+/// A leap goes to a term with fewer calls than this, written out in full. The
+/// same call may be in many places, which are evaluated one by one.
+const MOST_CALLS: usize = 32;
 
 struct Machine<'a> {
     store: &'a mut Store,
@@ -112,12 +139,21 @@ struct Machine<'a> {
     stack: Vec<Frame>,
     /// The bits that the frames on the stack put in front of results.
     bits: Vec<bool>,
+    /// The leap being made, if one is: its function and which length it has.
+    /// Then `more` says that it got stuck on v1.
+    making: Option<(u32, usize)>,
+    more: bool,
+    /// How many leaps are being made, each for one before.
+    depth: u32,
 }
 
 /// The normal form of `t`, unfolding calls of the functions in `defs`.
 pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> Id {
     let (bindings, thunks, stack, bits) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let mut m = Machine { store, defs, memo, bindings, thunks, stack, bits };
+    memo.leaps.plan(store, defs);
+    let (making, more, depth) = (None, false, 0);
+    let mut m =
+        Machine { store, defs, memo, bindings, thunks, stack, bits, making, more, depth };
     let mut control = Eval(t, None);
     loop {
         control = match control {
@@ -186,6 +222,7 @@ impl Machine<'_> {
                 }
                 Return(v)
             }
+            Frame::Needed(f, a, thunks) => self.apply(f, a, Arg::Value(v), thunks),
             Frame::RememberTerm(t) => {
                 self.memo.terms.insert(t, v);
                 Return(v)
@@ -203,6 +240,7 @@ impl Machine<'_> {
             Node::Bit(true, rest) => (step1, rest),
             // The call is stuck, once its second argument is normal.
             Node::Var(_) | Node::Call(..) => {
+                self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
                 self.stack.push(Frame::Stuck(f, a));
                 return self.force(b);
             }
@@ -214,23 +252,143 @@ impl Machine<'_> {
         if let Some(&v) = call.and_then(|call| self.memo.calls.get(&call)) {
             return Return(v);
         }
-        // If this value is about to become another body's, that one's `Leave`
-        // drops all that this one would. Then a function that puts bits in
-        // front of its recursive call's value takes no more stack for each.
+        let (code, v0, v1) = match self.leap(f, a, b) {
+            Step::Unfold => (body, v0, b),
+            Step::Leap(code, v0, v1) => (code, v0, v1),
+            Step::Need => {
+                self.stack.push(Frame::Needed(f, a, thunks));
+                return self.force(b);
+            }
+        };
+        if call.is_some() {
+            let bindings = self.bindings.len();
+            self.stack.push(Frame::Leave { bindings, thunks, call });
+        } else {
+            self.leave(thunks);
+        }
+        self.bindings.push(Bindings { v0, v1 });
+        Eval(code, Some(self.bindings.len() - 1))
+    }
+
+    /// Drops what is made from now on once the value of a body is known.
+    ///
+    /// If this value is about to become another body's, that one's `Leave`
+    /// drops all that this one would. Then a function that puts bits in front
+    /// of its recursive call's value takes no more stack for each.
+    fn leave(&mut self, thunks: usize) {
         let leaving = matches!(
             &self.stack[..],
             [.., Frame::Leave { .. }] | [.., Frame::Leave { .. }, Frame::Bits(_)]
         );
-        if call.is_some() || !leaving {
+        if !leaving {
             let bindings = self.bindings.len();
-            self.stack.push(Frame::Leave { bindings, thunks, call });
+            self.stack.push(Frame::Leave { bindings, thunks, call: None });
         }
-        self.bindings.push(Bindings { v0, v1: b });
-        Eval(body, Some(self.bindings.len() - 1))
+    }
+
+    /// The best next step for `fN a b`.
+    fn leap(&mut self, f: u32, a: Id, b: Arg) -> Step {
+        let plan = *self.memo.leaps.plan_for(f);
+        for length in (plan.shortest..LENGTHS.len()).rev() {
+            // A leap is made from others, but not from itself or longer ones.
+            if self.making.is_some_and(|(g, making)| g == f && length >= making) {
+                continue;
+            }
+            let v0 = self.store.var(0);
+            let Some((bits, rest)) = self.store.split_at(a, LENGTHS[length], v0) else { continue };
+            match self.find(f, bits, rest, b, length) {
+                Step::Unfold => {}
+                step => return step,
+            }
+        }
+        Step::Unfold
+    }
+
+    /// The leap for `fN bits.v0 b`, if it is known or this makes it.
+    fn find(&mut self, f: u32, bits: Id, rest: Id, b: Arg, length: usize) -> Step {
+        let v1 = self.store.var(1);
+        let b = match b {
+            Arg::Lazy(i) => match self.thunks[i] {
+                Thunk::Done(v) => Arg::Value(v),
+                Thunk::Pending(..) => b,
+            },
+            b => b,
+        };
+        for part in self.memo.leaps.plan_for(f).part[length]..PARTS {
+            let (top, below) = match (part, b) {
+                (0, _) => (v1, b),
+                (_, Arg::Lazy(_)) => return Step::Need,
+                (1, Arg::Value(b)) => match self.store.split_at(b, 8, v1) {
+                    Some((top, below)) => (top, Arg::Value(below)),
+                    None => continue,
+                },
+                (_, Arg::Value(whole)) if self.store.is_closed(whole) => (whole, b),
+                _ => return Step::Unfold,
+            };
+            let call = Call { f, a: bits, b: top };
+            let Some((i, mut leap)) = self.memo.leaps.get(call) else { return Step::Unfold };
+            if let Leap::Wanted = leap {
+                if self.depth == MOST_MAKING {
+                    return Step::Unfold;
+                }
+                let made = self.make(call, length);
+                self.memo.leaps.set(i, made);
+                leap = made;
+                if let (Leap::More, 0) = (leap, part) {
+                    self.memo.leaps.plan_for(f).part[length] = 1;
+                }
+            }
+            if let Leap::To(to) = leap {
+                #[cfg(test)]
+                {
+                    self.memo.leaps.used += 1;
+                }
+                return Step::Leap(to, rest, below);
+            }
+        }
+        Step::Unfold
+    }
+
+    /// Makes a leap: normalizes the call, as far as its variables allow.
+    fn make(&mut self, call: Call, length: usize) -> Leap {
+        let mut m = Machine {
+            store: &mut *self.store,
+            defs: self.defs,
+            memo: &mut *self.memo,
+            bindings: Vec::new(),
+            thunks: Vec::new(),
+            stack: Vec::new(),
+            bits: Vec::new(),
+            making: Some((call.f, length)),
+            more: false,
+            depth: self.depth + 1,
+        };
+        let mut control = m.apply(call.f, call.a, Arg::Value(call.b), 0);
+        for work in 0..MOST_WORK {
+            control = match control {
+                Eval(t, env) => m.eval(t, env),
+                Return(v) => match m.stack.pop() {
+                    Some(frame) => m.resume(frame, v),
+                    None if m.more => return Leap::More,
+                    None if self.store.has_calls(v, MOST_CALLS) => break,
+                    None => {
+                        self.memo.leaps.plan_for(call.f).made(length, work);
+                        return Leap::To(v);
+                    }
+                },
+            };
+            if m.more {
+                return Leap::More;
+            }
+        }
+        // Whatever this function does, it isn't good at leaping.
+        self.memo.leaps.plan_for(call.f).shortest = LENGTHS.len();
+        Leap::More
     }
 
     /// The argument `code` in `env`, left unevaluated unless its normal form
-    /// is at hand: it is a literal, a variable, or already evaluated.
+    /// is at hand: it is a literal, a variable, bits and then one of those, or
+    /// already evaluated.
     fn suspend(&mut self, code: Id, env: Env) -> Arg {
         if self.store.is_literal(code) {
             return Arg::Value(code);
@@ -245,11 +403,22 @@ impl Machine<'_> {
                 value => value,
             },
             (Node::Var(_), None) => Arg::Value(code),
-            _ => {
-                self.thunks.push(Thunk::Pending(code, env));
-                Arg::Lazy(self.thunks.len() - 1)
+            (Node::Bit(..), Some(_)) => {
+                let (bits, head) = self.store.split_bits(code);
+                if let Node::Var(_) = self.store.node(head) {
+                    if let Arg::Value(v) = self.suspend(head, env) {
+                        return Arg::Value(self.store.bits(&bits, v));
+                    }
+                }
+                self.delay(code, env)
             }
+            _ => self.delay(code, env),
         }
+    }
+
+    fn delay(&mut self, code: Id, env: Env) -> Arg {
+        self.thunks.push(Thunk::Pending(code, env));
+        Arg::Lazy(self.thunks.len() - 1)
     }
 
     /// Returns an argument's normal form, evaluating it first if need be.
