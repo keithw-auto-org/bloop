@@ -299,7 +299,13 @@ impl Machine<'_> {
             return Return(v);
         }
         let (code, v0, v1) = match self.leap(f, a, b) {
-            Step::Unfold => (body, v0, b),
+            // A different prefix may have taught the cache to ask for b.
+            // Only force it if this body will evaluate it anyway.
+            Step::Need if self.needs_parameter(body) => {
+                self.stack.push(Frame::Needed(f, a, thunks));
+                return self.force(b);
+            }
+            Step::Unfold | Step::Need => (body, v0, b),
             Step::Leap(code, v0, v1) => (code, v0, v1),
             Step::Again(mut out, mut next) => {
                 // Take one leap after another, as long as they lead to more.
@@ -314,14 +320,23 @@ impl Machine<'_> {
                     }
                 }
             }
-            Step::Need => {
-                self.stack.push(Frame::Needed(f, a, thunks));
-                return self.force(b);
-            }
         };
         self.remember(call, thunks);
         self.bindings.push(Bindings { v0, v1 });
         Eval(code, Some(self.bindings.len() - 1))
+    }
+
+    /// A sufficient test for strictness. Evaluating a term always evaluates
+    /// the tail of its bits and the first argument of each call on this path.
+    /// In particular, the printer consults the stack to decide what to emit.
+    fn needs_parameter(&self, mut body: Id) -> bool {
+        loop {
+            match self.store.node(self.store.skip_bits(body)) {
+                Node::Call(_, a, _) => body = a,
+                Node::Var(1) => return true,
+                _ => return false,
+            }
+        }
     }
 
     /// Puts the leading bits of `t` in front of the next result.
@@ -429,8 +444,9 @@ impl Machine<'_> {
                     _ if self.store.is_closed(next) => Arg::Value(next),
                     Arg::Value(below) => Arg::Value(self.store.copy_bits(next, below)),
                     Arg::Lazy(_) if next == v1 => below,
-                    // That can't be written without the value.
-                    Arg::Lazy(_) => return Step::Need,
+                    // Replay the full residual to put bits in front of a thunk
+                    // without forcing it just to take a shortcut.
+                    Arg::Lazy(_) => return Step::Leap(out, rest, below),
                 };
                 return Step::Again(out, (rest, next));
             }

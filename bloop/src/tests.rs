@@ -556,3 +556,29 @@ fn a_leap_must_not_duplicate_a_shared_recursive_call() {
     // A shared call per bit is cheap. Two per byte, recursively, cost 2^16.
     assert!(memo.applications < 1024, "{} applications", memo.applications);
 }
+
+#[test]
+fn a_warm_leap_cache_does_not_force_an_unused_argument() {
+    let mut s = Store::default();
+    let defs = [
+        [bits("1", e()), e(), e()],
+        [e(), e(), call(1, var(0), call(0, var(1), e()))],
+        [e(), call(2, var(0), bits("1", var(1))), e()],
+    ].map(|body| body.each_ref().map(|t| s.add(t)));
+    let expensive = (0..100).fold(e(), |t, _| call(0, t, e()));
+    for f in [1, 2] {
+        let mut memo = Memo::default();
+        // For f1, specializing on 1 asks for more of v1, but step 0
+        // ignores it. For f2, the leap on 0 prepends a bit to v1 and
+        // recurses into a base case that ignores it.
+        let prefix = if f == 1 { "1" } else { "0" };
+        for b in [e(), bits("1", e())] {
+            let t = s.add(&call(f, bits(prefix, e()), b));
+            assert_eq!(normalize(&mut s, &defs, &mut memo, t), s.e());
+        }
+        let t = s.add(&call(f, bits("0", e()), expensive.clone()));
+        memo.applications = 0;
+        assert_eq!(normalize(&mut s, &defs, &mut memo, t), s.e());
+        assert!(memo.applications < 10, "f{f} forced its argument");
+    }
+}
