@@ -86,18 +86,22 @@ pub fn check(text: &str) -> Result<()> {
 /// printer. Fails if the bits aren't a well-formed program.
 pub fn spell(program: &[bool]) -> Result<String> {
     let mut printer = Printer::new(printer_definitions(), PRINT);
-    let text = match bloop::decode(program) {
-        Ok(commands) => {
-            let commands = commands.into_iter().map(|cmd| bloop::encode(&[cmd]));
-            commands.flat_map(|cmd| printer.print(cmd)).collect()
+    let mut text = Vec::new();
+    let mut remaining = program;
+    for command in bloop::command_bits(program) {
+        // Joining requires only the prefix to be well formed. If decoding
+        // stops (e.g. an index exceeds u32), print the entire remaining
+        // suffix once. The Bloop printer decides whether to accept it.
+        let bits = command.as_deref().unwrap_or(remaining);
+        let printed = printer.print(bits.to_vec());
+        if printed.contains(&0) {
+            let why = command.err().unwrap_or_else(|| "the printer rejects it".into());
+            return Err(format!("not a well-formed program: {why}"));
         }
-        // It may still be well-formed, with a number too large for `decode`.
-        Err(_) => printer.print(program.to_vec()),
-    };
-    if text.contains(&0) {
-        let why = bloop::decode(program).err().unwrap_or("the printer rejects it".into());
-        return Err(format!("not a well-formed program: {why}"));
+        text.extend_from_slice(&printed);
+        remaining = &remaining[bits.len()..];
     }
+    debug_assert!(remaining.is_empty());
     String::from_utf8(text).map_err(|_| "the printer printed something other than ASCII".into())
 }
 

@@ -603,3 +603,16 @@ fn direct_normalization_preserves_theorem_numbers_and_facts() {
     checker.run(&rewrite).unwrap();
     assert_eq!(checker.statement(Eqn::Thm(1)), Some((input, value)));
 }
+
+#[test]
+fn command_slices_stop_at_the_first_incomplete_command() {
+    let a = to_program(&[Command::Define([e(), e(), e()])]);
+    let b = to_program(&[Command::Rewrite(Fact::Term(var(9)), vec![Step::B], None)]);
+    let program = [a.as_slice(), b.as_slice(), &[false]].concat();
+    let mut commands = crate::command_bits(&program);
+    assert_eq!(commands.next(), Some(Ok(a.as_slice())));
+    assert_eq!(commands.next(), Some(Ok(b.as_slice())));
+    assert!(commands.next().unwrap().is_err());
+    assert!(commands.next().is_none());
+    assert!(crate::command_bits(&[]).next().is_none());
+}

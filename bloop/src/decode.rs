@@ -32,6 +32,25 @@ pub fn decode(bits: &[bool]) -> Result<Vec<Command>> {
     Ok(commands)
 }
 
+/// The original bits of successive commands, without storage padding.
+/// Stop after the first error. At most one decoded command is held at a time.
+pub fn command_bits(bits: &[bool]) -> impl Iterator<Item = Result<&[bool]>> {
+    let mut r = Reader { bits, pos: 0 };
+    std::iter::from_fn(move || {
+        let start = r.pos;
+        if start == bits.len() {
+            return None;
+        }
+        Some(match r.command() {
+            Ok(_) => Ok(&bits[start..r.pos]),
+            Err(e) => {
+                r.pos = bits.len();
+                Err(e)
+            }
+        })
+    })
+}
+
 struct Reader<'a> {
     bits: &'a [bool],
     pos: usize,
