@@ -114,12 +114,21 @@ pub fn prove() -> Vec<Command> {
 /// Checks a certificate, as packed bytes. It must be about the printer in the
 /// `bloop_ascii` crate, state both theorems, and be accepted by the checker.
 pub fn check(certificate: &[u8]) -> Result<()> {
-    let program = bloop::decode(&bloop::unpad(certificate)?)?;
+    check_program(bloop::decode(&bloop::unpad(certificate)?)?)
+}
+
+/// Check the statements and the proof on the very same commands.
+fn check_program(program: Vec<Command>) -> Result<()> {
+    check_statements(&program)?;
+    bloop::check_commands(program)
+}
+
+fn check_statements(program: &[Command]) -> Result<()> {
     if !program.starts_with(&definitions()) {
         return Err("it doesn't start with this printer and NUL test".into());
     }
-    let stated: Vec<[Term; 2]> = program
-        .into_iter()
+    let stated: Vec<[&Term; 2]> = program
+        .iter()
         .filter_map(|cmd| match cmd {
             Command::Qed(_, l, r) => Some([l, r]),
             _ => None,
@@ -136,13 +145,13 @@ pub fn check(certificate: &[u8]) -> Result<()> {
         },
         _ => None,
     };
-    if read(&inverse[0]).map(inverse_statement).as_ref() != Some(inverse) {
+    if !read(inverse[0]).is_some_and(|f| *inverse == inverse_statement(f).each_ref()) {
         return Err("its first theorem isn't that printing has an inverse".into());
     }
-    if *injective != injective_statement() {
+    if *injective != injective_statement().each_ref() {
         return Err("its second theorem isn't that the printer is injective".into());
     }
-    bloop::check_bytes(certificate)
+    Ok(())
 }
 
 /// From the fact that parsing undoes printing, the printer is injective.

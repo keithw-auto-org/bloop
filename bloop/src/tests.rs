@@ -292,3 +292,12 @@ fn bits_are_the_same_however_they_are_grouped() {
         }
     }
 }
+
+#[test]
+fn decoded_commands_are_checked_too() {
+    let mut program = vec![Command::Rewrite(Fact::Term(var(0)), vec![Step::B], None)];
+    crate::check_commands(program.clone()).unwrap();
+    program.push(Command::Qed(Eqn::Thm(0), var(0), e()));
+    let err = crate::check_commands(program.clone()).unwrap_err();
+    assert_eq!(check_bits(&to_program(&program)).unwrap_err(), err);
+}

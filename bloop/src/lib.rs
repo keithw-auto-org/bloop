@@ -67,7 +67,12 @@ pub fn check_bytes(bytes: &[u8]) -> Result<()> {
 
 /// Checks a program given as its bits.
 pub fn check_bits(bits: &[bool]) -> Result<()> {
-    let commands = decode(bits)?;
+    check_commands(decode(bits)?)
+}
+
+/// Checks an already decoded program. Consume the commands so each can
+/// be released as soon as it has been checked.
+pub fn check_commands(commands: Vec<Command>) -> Result<()> {
     let last_use = last_uses(&commands);
     let (mut checker, mut made) = (Checker::default(), 0);
     for (i, cmd) in commands.into_iter().enumerate() {
