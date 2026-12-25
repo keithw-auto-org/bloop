@@ -4,7 +4,7 @@
 use super::grammar;
 use bloop::{Command, Result, Tail, Term};
 use bloop_ascii::functions::{AND, APPEND, DROP, EQUAL, NONEMPTY, NOT, PRINT};
-use bloop_ascii::{PRINTER, parse};
+use bloop_ascii::{parse, printer_definitions};
 
 const E: Term = Term::e();
 const V0: Term = Term::var(0);
@@ -93,7 +93,7 @@ pub(super) fn sound_statement(read: u32, recognize: u32) -> [Term; 2] {
 
 /// What every certificate starts with.
 pub(super) fn definitions() -> (Vec<Command>, u32) {
-    let mut prefix = parse(PRINTER).expect("the printer is canonical");
+    let mut prefix = printer_definitions();
     prefix.extend(nul_test());
     let accept = grammar::append_to(&mut prefix);
     (prefix, accept)

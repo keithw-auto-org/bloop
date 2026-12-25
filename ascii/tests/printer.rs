@@ -36,6 +36,8 @@ fn printer_is_canonical_and_accepted() {
     assert!(commands.iter().all(|cmd| matches!(cmd, Command::Define(_))));
     assert_eq!(commands.len(), PRINT as usize + 1);
     assert_eq!(print(&commands).unwrap(), PRINTER);
+    assert_eq!(commands, bloop_ascii::printer_definitions());
+    assert_eq!(bloop::pack(&encode(&commands)).as_slice(), bloop_ascii::PACKED_PRINTER);
     check_bits(&encode(&commands)).unwrap();
 }
 
