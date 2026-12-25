@@ -1,6 +1,6 @@
 //! The certificate that `bloop-proofs export` writes, on its own.
 
-use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+use bloop::{Checker, Command, Tail, Term};
 use bloop::{check_bytes, decode, encode, pack, unpad};
 use bloop_proofs::canonical::check;
 use std::{fs, path::Path, process::Command as Process};
@@ -94,12 +94,9 @@ fn exercise_recognizers(program: &[Command]) {
     }
     let Tail::Call(c, ..) = claims[2].tail else { panic!("missing recognizer") };
     let Tail::Call(accept, _, start) = &claims[4].tail else { panic!("missing grammar") };
-    let mut next = 0;
     let mut test = |t: Term, ok: bool| {
-        checker.run(&Command::Rewrite(Fact::Term(t), vec![Step::B], None)).unwrap();
-        let (input, result) = checker.statement(Eqn::Thm(next)).unwrap();
-        assert_eq!(result, Term::literal(vec![true; usize::from(ok)]), "{input:?}");
-        next += 1;
+        let result = checker.normalize(&t).unwrap();
+        assert_eq!(result, Term::literal(vec![true; usize::from(ok)]), "{t:?}");
     };
     for (text, ok) in [
         ("", true), ("\0", false), ("define e e e\n", true),

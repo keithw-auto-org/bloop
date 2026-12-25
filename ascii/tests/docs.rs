@@ -1,6 +1,6 @@
 //! `lib/printer.md` agrees with the code about the printer's symbols and functions.
 
-use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+use bloop::{Checker, Tail, Term};
 use bloop_ascii::functions::{DECIMAL, NEXT, PRINT, PRINTER_FUNCTIONS, SAY};
 use bloop_ascii::printer_definitions;
 use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS, Sym};
@@ -46,8 +46,7 @@ fn look_up(f: u32, b: bool, sym: Sym) -> Term {
     printer_definitions().iter().for_each(|cmd| checker.run(cmd).unwrap());
     let stack = Term::var(0).after(sym.code().bytes().map(|b| b == b'1'));
     let call = Term::call(f, stack.after([b]), Term::e());
-    checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
-    checker.statement(Eqn::Thm(0)).unwrap().1
+    checker.normalize(&call).unwrap()
 }
 
 /// A rule as the table shows it: the text in backticks, then the symbols that

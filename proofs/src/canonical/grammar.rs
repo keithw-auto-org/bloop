@@ -111,13 +111,12 @@ pub(super) fn append_to(program: &mut Vec<Command>) -> u32 {
 mod tests {
     use super::*;
     use crate::canonical::statement::definitions;
-    use bloop::{Checker, Eqn, Fact, Step, Tail, decode, encode};
+    use bloop::{Checker, Tail, decode, encode};
 
     /// Runs the grammar, by having a checker normalize calls of it.
     struct Grammar {
         checker: Checker,
         accept: u32,
-        theorems: u32,
     }
 
     impl Grammar {
@@ -125,15 +124,12 @@ mod tests {
             let (definitions, accept) = definitions();
             let mut checker = Checker::default();
             definitions.iter().for_each(|cmd| checker.run(cmd).unwrap());
-            Grammar { checker, accept, theorems: 0 }
+            Grammar { checker, accept }
         }
 
         fn accepts(&mut self, bits: &[bool]) -> bool {
             let call = Term::call(self.accept, Term::literal(bits.to_vec()), start());
-            self.checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
-            let (_, answer) = self.checker.statement(Eqn::Thm(self.theorems)).unwrap();
-            self.checker.forget(self.theorems);
-            self.theorems += 1;
+            let answer = self.checker.normalize(&call).unwrap();
             assert_eq!(answer.tail, Tail::E);
             assert!(answer.bits.is_empty() || answer.bits == [true]);
             !answer.bits.is_empty()

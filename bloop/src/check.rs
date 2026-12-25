@@ -43,6 +43,17 @@ impl Checker {
         Ok(())
     }
 
+    /// Normalize a term using the current definitions, without creating a
+    /// theorem. As with `statement`, writing out a shared result can be costly.
+    pub fn normalize(&mut self, t: &Term) -> Result<Term> {
+        let result = self.term(t).map(|id| {
+            let value = normalize(&mut self.store, &self.defs, &mut self.memo, id);
+            self.store.term(value)
+        });
+        self.collect_if_needed();
+        result
+    }
+
     /// What a fact states, if it exists: its left and right sides.
     ///
     /// This is for looking at proofs. The checker itself never needs it, and
@@ -57,6 +68,10 @@ impl Checker {
     /// remembered normal forms once there are many.
     pub fn forget(&mut self, n: u32) {
         self.theorems[n as usize] = None;
+        self.collect_if_needed();
+    }
+
+    fn collect_if_needed(&mut self) {
         self.memo.limit();
         if self.store.len() < MIN_COLLECTION.max(2 * self.kept) {
             return;

@@ -5,7 +5,7 @@
 //! rejected canonical text, or misread it, that text couldn't be used. The
 //! proof shows that the Bloop functions do neither, so this compares them.
 
-use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term, decode, encode};
+use bloop::{Checker, Command, Tail, Term, decode, encode};
 use bloop_ascii::{PRINTER, parse, spell};
 use bloop_proofs::canonical::prove;
 use std::sync::LazyLock;
@@ -18,7 +18,6 @@ struct Bloop {
     checker: Checker,
     read: u32,
     recognize: u32,
-    theorems: u32,
 }
 
 impl Bloop {
@@ -41,15 +40,13 @@ impl Bloop {
         let (recognize, ..) = call(stated[2][0]);
         let (_, _, reprinted) = call(stated[3][0]);
         let (read, ..) = call(&call(&reprinted).1);
-        Bloop { checker, read, recognize, theorems: 0 }
+        Bloop { checker, read, recognize }
     }
 
     fn call(&mut self, f: u32, x: &[bool]) -> Vec<bool> {
         let call = Term::call(f, Term::literal(x.to_vec()), Term::e());
-        self.checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
-        let (_, mut value) = self.checker.statement(Eqn::Thm(self.theorems)).unwrap();
-        self.checker.forget(self.theorems);
-        self.theorems += 1;
+        let mut value = self.checker.normalize(&call).unwrap();
+        assert_eq!(value.tail, Tail::E);
         std::mem::take(&mut value.bits)
     }
 

@@ -582,3 +582,24 @@ fn a_warm_leap_cache_does_not_force_an_unused_argument() {
         assert!(memo.applications < 10, "f{f} forced its argument");
     }
 }
+
+#[test]
+fn direct_normalization_preserves_theorem_numbers_and_facts() {
+    let mut checker = crate::Checker::default();
+    let input = call(0, bits("1", e()), var(3));
+    assert!(checker.normalize(&input).is_err());
+    checker.run(&Command::Define([e(), var(0), var(1)])).unwrap();
+    let rewrite = Command::Rewrite(Fact::Term(input.clone()), vec![Step::B], None);
+    checker.run(&rewrite).unwrap();
+    for i in 0..100 {
+        let arg = bits(&format!("{i:b}"), e());
+        let t = call(0, bits("1", e()), arg.clone());
+        assert_eq!(checker.normalize(&t).unwrap(), arg);
+    }
+    let value = checker.normalize(&input).unwrap();
+    assert_eq!(value, var(3));
+    assert_eq!(checker.statement(Eqn::Thm(0)), Some((input.clone(), value.clone())));
+    assert!(checker.statement(Eqn::Thm(1)).is_none());
+    checker.run(&rewrite).unwrap();
+    assert_eq!(checker.statement(Eqn::Thm(1)), Some((input, value)));
+}
