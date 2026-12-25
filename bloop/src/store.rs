@@ -153,7 +153,10 @@ impl Store {
 
     /// `bits`, first to last, followed by `t`.
     pub fn bits(&mut self, bits: &[bool], t: Id) -> Id {
-        bits.iter().rev().fold(t, |t, &b| self.bit(b, t))
+        bits.rchunks(64).fold(t, |end, chunk| {
+            let word = chunk.iter().rev().fold(0, |w, &b| (w << 1) | u64::from(b));
+            self.put_front(word, chunk.len() as u32, end)
+        })
     }
 
     /// Adds a term.
@@ -444,7 +447,7 @@ impl Store {
         let mut next = t;
         loop {
             // Rebuild a call once both arguments are, starting with those.
-            let (_, head) = self.split_bits(next);
+            let head = self.skip_bits(next);
             if let (Node::Call(f, a, b), false) = (self.node(head), self.is_closed(head)) {
                 if !done.contains_key(&head) {
                     let new = [a, b].map(|t| self.rebuilt(t, &var, &done));
@@ -476,12 +479,12 @@ impl Store {
         if self.is_closed(t) {
             return Some(t);
         }
-        let (bits, head) = self.split_bits(t);
+        let head = self.skip_bits(t);
         let new = match self.node(head) {
             Node::Var(x) => var(x).unwrap_or(head),
             _ => *done.get(&head)?,
         };
-        Some(self.bits(&bits, new))
+        Some(if t == head { new } else { self.copy_bits(t, new) })
     }
 
     /// Matches pattern `p` against `t`, returning the bindings under which

@@ -86,8 +86,6 @@ enum Thunk {
 
 /// What to do with the next result.
 enum Frame {
-    /// Put this many bits in front of it, the last ones in `Machine::bits`.
-    Bits(usize),
     /// Put the leading bits of this many terms in front of it, the last ones
     /// in `Machine::copies`.
     Copy(usize),
@@ -144,8 +142,6 @@ struct Machine<'a> {
     bindings: Vec<Bindings>,
     thunks: Vec<Thunk>,
     stack: Vec<Frame>,
-    /// The bits that the frames on the stack put in front of results.
-    bits: Vec<bool>,
     /// The terms whose leading bits they put in front of results.
     copies: Vec<Id>,
     /// The leap being made, if one is: its function and which length it has.
@@ -182,7 +178,6 @@ impl<'a> Machine<'a> {
             bindings: Vec::new(),
             thunks: Vec::new(),
             stack: Vec::new(),
-            bits: Vec::new(),
             copies: Vec::new(),
             making: None,
             more: false,
@@ -206,13 +201,9 @@ impl<'a> Machine<'a> {
             return Return(t);
         }
         match (self.store.node(t), env) {
-            (Node::Bit(b, rest), _) => {
-                self.bits.push(b);
-                match self.stack.last_mut() {
-                    Some(Frame::Bits(n)) => *n += 1,
-                    _ => self.stack.push(Frame::Bits(1)),
-                }
-                Eval(rest, env)
+            (Node::Bit(..), _) => {
+                self.copy(t);
+                Eval(self.store.skip_bits(t), env)
             }
             (Node::Call(f, a, b), _) => {
                 if env.is_none() {
@@ -232,12 +223,6 @@ impl<'a> Machine<'a> {
 
     fn resume(&mut self, frame: Frame, v: Id) -> Control {
         match frame {
-            Frame::Bits(n) => {
-                let start = self.bits.len() - n;
-                let v = self.store.bits(&self.bits[start..], v);
-                self.bits.truncate(start);
-                Return(v)
-            }
             Frame::Copy(n) => {
                 let start = self.copies.len() - n;
                 let copies = self.copies[start..].iter().rev();
@@ -372,7 +357,7 @@ impl<'a> Machine<'a> {
         let leaving = matches!(
             &self.stack[..],
             [.., Frame::Leave { .. }]
-                | [.., Frame::Leave { .. }, Frame::Bits(_) | Frame::Copy(_)]
+                | [.., Frame::Leave { .. }, Frame::Copy(_)]
         );
         if !leaving {
             let bindings = self.bindings.len();
