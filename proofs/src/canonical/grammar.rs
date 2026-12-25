@@ -110,3 +110,90 @@ pub(super) fn append_to(program: &mut Vec<Command>) -> u32 {
     let at = |sym| Term::call(EQUAL, Q, push(&[sym], E));
     define(program, [Term::call(APPEND, at(Cmd), at(Nl)), zero, one])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canonical::statement::definitions;
+    use bloop::{Checker, Eqn, Fact, Step, Tail, decode, encode};
+
+    /// Runs the grammar, by having a checker normalize calls of it.
+    struct Grammar {
+        checker: Checker,
+        accept: u32,
+        theorems: u32,
+    }
+
+    impl Grammar {
+        fn new() -> Grammar {
+            let (definitions, accept) = definitions();
+            let mut checker = Checker::default();
+            definitions.iter().for_each(|cmd| checker.run(cmd).unwrap());
+            Grammar { checker, accept, theorems: 0 }
+        }
+
+        fn accepts(&mut self, bits: &[bool]) -> bool {
+            let call = Term::call(self.accept, Term::literal(bits.to_vec()), start());
+            self.checker.run(&Command::Rewrite(Fact::Term(call), vec![Step::B], None)).unwrap();
+            let (_, answer) = self.checker.statement(Eqn::Thm(self.theorems)).unwrap();
+            self.checker.forget(self.theorems);
+            self.theorems += 1;
+            assert_eq!(answer.tail, Tail::E);
+            assert!(answer.bits.is_empty() || answer.bits == [true]);
+            !answer.bits.is_empty()
+        }
+    }
+
+    /// Whether the checker's decoder reads these bits. It also reads a rewrite
+    /// with an empty path, which the checker then rejects, and the grammar
+    /// leaves out.
+    fn decodes(bits: &[bool]) -> bool {
+        let empty_path = |cmd: &Command| matches!(cmd, Command::Rewrite(_, p, _) if p.is_empty());
+        decode(bits).is_ok_and(|program| !program.iter().any(empty_path))
+    }
+
+    // The proof says that the printer accepts exactly what this grammar does.
+    // It can't say that the grammar is the checker's, which is written in Rust.
+
+    #[test]
+    fn every_short_bitstring_is_read_as_the_checker_does() {
+        let mut grammar = Grammar::new();
+        let mut accepted = 0;
+        for len in 0..=14 {
+            for word in 0..1u32 << len {
+                let bits: Vec<bool> = (0..len).map(|i| word >> i & 1 == 1).collect();
+                assert_eq!(grammar.accepts(&bits), decodes(&bits), "{bits:?}");
+                accepted += u32::from(decodes(&bits));
+            }
+        }
+        assert!(accepted > 500, "only {accepted} are well-formed");
+    }
+
+    #[test]
+    fn damaged_programs_are_read_as_the_checker_does() {
+        // One of every command, with every kind of fact, equation, and term.
+        let sample = "\
+define e 01 1.v205
+rewrite f12 0 e BS f3@1
+rewrite f4@0 A
+rewrite t7 BA t10
+induct f1 v1 f0 1.f9 e v1 e t0 f2@e 0
+qed t3 e 10
+";
+        let bits = encode(&bloop_ascii::parse(sample).unwrap());
+        let mut grammar = Grammar::new();
+        assert!(grammar.accepts(&bits));
+        let mut accepted = 0;
+        for i in 0..bits.len() {
+            // Cut off, or with a bit flipped, dropped, or added.
+            let (before, after) = (&bits[..i], &bits[i + 1..]);
+            for middle in [&[!bits[i]][..], &[], &[bits[i], false], &[bits[i], true]] {
+                let bits = [before, middle, after].concat();
+                assert_eq!(grammar.accepts(&bits), decodes(&bits), "at bit {i}, {middle:?}");
+                accepted += usize::from(decodes(&bits));
+            }
+            assert_eq!(grammar.accepts(before), decodes(before), "cut at bit {i}");
+        }
+        assert!(accepted > 0 && accepted < 4 * bits.len(), "{accepted} are well-formed");
+    }
+}
