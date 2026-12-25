@@ -22,7 +22,10 @@ It is canonical ASCII, so it has no comments; this file explains it.
 `printer.bloop` is not stored in the repository. The crate's build script
 generates it with `build/printer.rs`, which writes its longer terms from
 a table of the state machine's actions; `bloop_ascii::PRINTER` holds the
-result, after `decimal.bloop`.
+result, after `decimal.bloop`. The build also combines the generated
+definitions with the decimal library in `bloop_ascii::PACKED_PRINTER`.
+The certificate checker reads this packed program directly. A test
+compares its bytes with the encoding of the complete ASCII version.
 
 ## What it prints
 
@@ -44,21 +47,52 @@ NUL-free. The low-level `check_printed` checks exact output even for
 errors. The higher-level `certify` first parses canonical text, which
 excludes NUL.
 
-On inputs whose output is NUL-free, two things are proved in Bloop, for all
-bitstrings. Printing has an inverse: a Bloop function gives back the program
-from its text. And so the printer is injective: no two programs print the
-same text. So a text is the canonical form of at most one program, and a
-certificate identifies the program.
+## What the certificate proves
 
-`proofs/src/injective` generates the proof and says exactly what it states.
-To export it as a packed certificate, and to check one:
+Write P for the printer and N for the aligned NUL-free test. R is a
+Bloop reader. Its behavior on other text is unconstrained. The Bloop
+recognizer C checks N(t) and compares P(R(t)) with the entire input t.
+This comparison catches misspellings even in bits that R skips.
 
-```
+The certificate contains five `qed` commands, in order.
+
+1. If N(P(x)), then R(P(x)) = x.
+2. If N(P(x)), then P(x) = P(y) exactly when x = y.
+3. C(P(x)) = N(P(x)).
+4. If C(t), then P(R(t)) = t.
+5. The binary grammar accepts x exactly when N(P(x)).
+
+The last result concerns syntax before storage padding. The grammar in
+`proofs/src/injective/grammar.rs` shares stack symbols and bitstring
+operations with the printer. It specifies its own productions, including
+the index and path restrictions, without emitting or inspecting text.
+The proof inducts on the input from an arbitrary stack, then specializes
+to the initial stack. Its index case uses the digit proof for arbitrary
+lengths.
+
+The checker in `proofs/src/injective/statement.rs` requires the exact
+printer, NUL test and grammar prefix, the recognizer definition for the
+same reader, and all five statements. The generator in `proofs/src/injective`
+uses printer-specific rules for the first and fifth results. The second
+uses the first as a lemma with only general string rules and the fact
+that N is boolean.
+
+Run the following from the repository root.
+
+```sh
+cargo test --release --workspace
 cargo run --release -p bloop-proofs -- export injective.bin
 cargo run --release -p bloop-proofs -- check injective.bin
+cargo run --release -p bloop-proofs -- export injective.bloop
+cargo run --release -p bloop-proofs -- check injective.bloop
 ```
 
-The certificate is an ordinary Bloop program, so any checker can check it.
+Both commands use ASCII for filenames ending in `.bloop` and packed
+bytes otherwise. The ASCII command parses the certificate with the
+Rust reference parser. Use the packed file to avoid that step.
+The ordinary `bloop` command checks any packed derivation, including
+older certificates with two statements. Regenerate those files for
+the new five-statement `bloop-proofs check` policy.
 
 The printer prints itself: certifying `decimal.bloop` followed by
 `printer.bloop` succeeds, so the printer's own text is the canonical form
