@@ -1,6 +1,7 @@
 //! The certificate policy. This module builds terms directly and does
 //! not depend on the proof generator or its simplifier.
 
+use super::grammar;
 use bloop::{Command, Result, Tail, Term};
 use bloop_ascii::functions::{AND, APPEND, DROP, EQUAL, NONEMPTY, NOT, PRINT};
 use bloop_ascii::{PRINTER, parse};
@@ -91,13 +92,20 @@ pub(super) fn sound_statement(read: u32, recognize: u32) -> [Term; 2] {
 }
 
 /// What every certificate starts with.
-pub(super) fn definitions() -> Vec<Command> {
-    let printer = parse(PRINTER).expect("the printer is canonical");
-    printer.into_iter().chain(nul_test()).collect()
+pub(super) fn definitions() -> (Vec<Command>, u32) {
+    let mut prefix = parse(PRINTER).expect("the printer is canonical");
+    prefix.extend(nul_test());
+    let accept = grammar::append_to(&mut prefix);
+    (prefix, accept)
+}
+
+/// The domain is exactly the independently specified binary grammar.
+pub(super) fn domain_statement(accept: u32) -> [Term; 2] {
+    [call(accept, &V0, &grammar::start()), printed(&V0)[1].clone()]
 }
 
 /// Checks a certificate, as packed bytes. It must be about the printer in the
-/// `bloop_ascii` crate, state all four theorems, and be accepted by the checker.
+/// `bloop_ascii` crate, state all five theorems, and be accepted by the checker.
 pub fn check(certificate: &[u8]) -> Result<()> {
     check_program(bloop::decode(&bloop::unpad(certificate)?)?)
 }
@@ -114,8 +122,9 @@ fn check_program(program: Vec<Command>) -> Result<()> {
 }
 
 fn check_statements(program: &[Command]) -> Result<()> {
-    if !program.starts_with(&definitions()) {
-        return Err("it doesn't start with this printer and NUL test".into());
+    let (prefix, accept) = definitions();
+    if !program.starts_with(&prefix) {
+        return Err("it doesn't start with this printer, NUL test and grammar".into());
     }
     let stated: Vec<[&Term; 2]> = program
         .iter()
@@ -124,8 +133,8 @@ fn check_statements(program: &[Command]) -> Result<()> {
             _ => None,
         })
         .collect();
-    let [inverse, injective, complete, sound] = &stated[..] else {
-        return Err(format!("it states {} theorems instead of 4", stated.len()));
+    let [inverse, injective, complete, sound, domain] = &stated[..] else {
+        return Err(format!("it states {} theorems instead of 5", stated.len()));
     };
     // `read` can be any function that makes the statement true.
     let read = |l: &Term| match &l.tail {
@@ -159,6 +168,9 @@ fn check_statements(program: &[Command]) -> Result<()> {
     }
     if *sound != sound_statement(reader, recognize).each_ref() {
         return Err("wrong soundness statement".into());
+    }
+    if *domain != domain_statement(accept).each_ref() {
+        return Err("wrong printer domain statement".into());
     }
     Ok(())
 }

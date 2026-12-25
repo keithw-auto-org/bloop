@@ -19,21 +19,23 @@
 //! NUL-freedom and compares the reprinted candidate with its input.
 //! We prove C(print x) = nul_free(print x) and, under C(t), print(read t) = t.
 //!
-//! The printer prints a NUL for bits that aren't a well-formed program, and
-//! canonical ASCII never contains one, so a text is the canonical form of at
-//! most one program.
+//! **Binary syntax** is specified in `grammar`. We prove
+//! accept(x, Cmd) = nul_free(print x) on all bitstrings. This checks
+//! syntax, including canonical indices and nonempty paths. Proof validity
+//! is a separate question.
 //!
 //! `read` is a parser made for this proof. It is right about text that the
-//! printer prints. About any other text it says nothing, not even that the
-//! text is wrong, so it is not a way to check canonical ASCII.
+//! printer prints without NUL. Only C checks the spelling of arbitrary input.
 //!
 //! The code here generates the proof, and none of it is trusted. `check` says
 //! what a certificate has to be, and only it, the checker, and the printer
 //! matter for whether to believe the theorems.
 
+mod grammar;
 mod numerals;
 mod parser;
 mod printer;
+mod statement;
 
 use crate::inverse::{given, injective_from_left_inverse};
 use crate::strings::{Strings, and, yes};
@@ -41,43 +43,45 @@ use bloop::Command;
 use bloop_ascii::functions::{EQUAL, PRINT};
 use bloop_prove::*;
 
-mod statement;
 pub use statement::{check, check_text};
 use statement::{NUL_FREE, definitions, injective_statement, inverse_statement};
 
-/// The proof: the printer, the NUL test, and the proofs of all four theorems, each
+/// The proof: the printer, the NUL test, and the proofs of all five theorems, each
 /// ending in a `qed`.
 pub fn prove() -> Vec<Command> {
-    let definitions = definitions();
+    let (definitions, accept) = definitions();
     let count = definitions.len();
     let mut p = Prover::new(definitions);
     let s = Strings::new(&mut p);
     let test = call(NUL_FREE, &V0, &V1);
     p.both_rule(NUL_FREE, &V1, &and(&test, &yes()), &test, &[(1, 8)]);
-    let (read, inverse) = p.with_local_rules(|p| prove_inverse(p, s));
+    let (read, inverse, domain) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
     p.qed(&inverse);
 
-    // None of the printer, parser or decimal rules escape prove_inverse.
+    // None of the printer, parser or decimal rules escape prove_printer_laws.
     let t = injective_from_left_inverse(&mut p, PRINT, NUL_FREE, read, &inverse);
     let [l, r] = injective_statement();
     assert_eq!((&*t.l, &*t.r), (&l, &r));
     p.qed(&t);
     prove_recognizer(&mut p, read, &inverse);
+    p.qed(&domain);
     p.finish(count).program
 }
 
-fn prove_inverse(p: &mut Prover, s: Strings) -> (u32, Thm) {
+fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm) {
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
     let parser = parser::Parser::new(p, n.value);
-    let (undone, start) = printer::parsing_undoes_printing(p, s, &n, &parser);
+    let (undone, start, text) = printer::parsing_undoes_printing(p, s, &n, &parser);
 
     // Give the inverse a unary interface independent of the parser's state.
     p.rule(undone);
     let read = p.define(|_| [E, lit("0", &V0), lit("1", &V0)].map(|t| parser.parse(&t, &start)));
     p.prove_rule(&one(read, &V0), &parser.parse(&V0, &start), &[(0, 1)]);
     let [l, r] = inverse_statement(read);
-    (read, p.prove(&l, &r, &[]))
+    let inverse = p.prove(&l, &r, &[]);
+    let domain = printer::domain(p, accept, text);
+    (read, inverse, domain)
 }
 
 fn prove_recognizer(p: &mut Prover, read: u32, inverse: &Thm) {
@@ -113,7 +117,7 @@ mod tests {
 
     #[test]
     fn the_nul_test_is_right() {
-        let mut p = Prover::new(definitions());
+        let mut p = Prover::new(definitions().0);
         // A full nonzero byte resets the scanner on an arbitrary suffix.
         // Removing the final append of e needs only this one lemma.
         let append = p.induct(bloop_ascii::functions::APPEND, &E, &V0, &[]);

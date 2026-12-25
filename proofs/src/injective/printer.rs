@@ -409,13 +409,14 @@ impl Follow {
 /// where t is the printer's text for x, and n is whether it has no NUL.
 ///
 /// Also adds a rule that rewrites `print x` to the term for t that this is
-/// about, and returns the theorem and `start`.
+/// about, and returns the theorem, `start`,
+/// and the immediate-output printer for the domain proof.
 pub fn parsing_undoes_printing(
     p: &mut Prover,
     s: Strings,
     n: &Numerals,
     parser: &Parser,
-) -> (Thm, Term) {
+) -> (Thm, Term, u32) {
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.number, data)));
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.function, data)));
     let printer = Printer::new(p);
@@ -451,5 +452,29 @@ pub fn parsing_undoes_printing(
     let undone = p.simplify(&undone);
     let text = call(printer.text, &V0, &lit(&stack_code(&[Cmd]), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
-    (undone, lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E))
+    let initial = lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E);
+    (undone, initial, printer.text)
+}
+
+/// For any stack q, the grammar accepts x from q iff the printer's
+/// remaining output from q contains no NUL. The induction parameter
+/// changes to the next stack on each recursive call.
+pub(super) fn domain(p: &mut Prover, accept: u32, text: u32) -> Thm {
+    let clean = |stack: &Term| one(NUL_FREE, &call(text, &V0, stack));
+
+    // An error state ignores the rest and ends with NUL.
+    let dead = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
+    p.both_rule(dead, &V1, &clean(&lit(&Err.code(), &E)), &E, &[]);
+
+    // Inspect a stack symbol and, at an index terminator, the most
+    // recent pair. The digit lemma discharges the unbounded decimal
+    // output. Both the remaining input and stack suffix stay symbolic.
+    let depth = (SYMBOL_BITS + 2) as u32;
+    let all = p.induct(accept, &V1, &clean(&V1), &[(1, depth)]);
+    let initial = p.inst(&all, &[(1, super::grammar::start())]);
+    let [l, r] = super::statement::domain_statement(accept);
+    let printed = p.simp(&r);
+    let back = p.sym(&printed);
+    assert_eq!(*initial.l, l);
+    p.trans(&initial, &back)
 }

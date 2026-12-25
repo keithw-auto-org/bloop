@@ -37,7 +37,7 @@ fn run(args: &[String]) -> Result<String, String> {
                 injective::check(&bytes)
             };
             result.map_err(|e| format!("{path}: {e}"))?;
-            Ok(format!("{path}: verified inverse, injectivity and canonical text recognition"))
+            Ok(format!("{path}: verified inverse, injectivity, canonical text and binary syntax"))
         }
         _ => Err("usage: bloop-proofs (export | check) FILE".into()),
     }
