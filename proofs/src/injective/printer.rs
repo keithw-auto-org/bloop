@@ -409,13 +409,13 @@ impl Follow {
 /// where t is the printer's text for x, and n is whether it has no NUL.
 ///
 /// Also adds a rule that rewrites `print x` to the term for t that this is
-/// about, and returns the theorem, that term, and `start`.
+/// about, and returns the theorem and `start`.
 pub fn parsing_undoes_printing(
     p: &mut Prover,
     s: Strings,
     n: &Numerals,
     parser: &Parser,
-) -> (Thm, Term, Term) {
+) -> (Thm, Term) {
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.number, data)));
     n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.function, data)));
     let printer = Printer::new(p);
@@ -451,5 +451,5 @@ pub fn parsing_undoes_printing(
     let undone = p.simplify(&undone);
     let text = call(printer.text, &V0, &lit(&stack_code(&[Cmd]), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
-    (undone, text, lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E))
+    (undone, lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E))
 }

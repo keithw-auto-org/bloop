@@ -519,6 +519,15 @@ impl Prover {
         self.trans(&lt, &r)
     }
 
+    /// Keep the definitions and theorems made by `body`, but discard
+    /// any simplification rules it adds when it returns.
+    pub fn with_local_rules<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let count = self.rules.len();
+        let result = body(self);
+        self.rules.truncate(count);
+        result
+    }
+
     /// Uses `t` as a rewriting rule from now on.
     /// The left side must be a call with no leading bits, since `simp`
     /// searches for rules at calls after descending through the bits.

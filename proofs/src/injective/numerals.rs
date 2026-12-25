@@ -3,7 +3,6 @@
 //! most nine, the list's value to be the numeral, and reading the printed
 //! digits to give the list back.
 
-use super::NUL_FREE;
 use crate::strings::*;
 use bloop::Term;
 use bloop_ascii::functions::*;
@@ -254,11 +253,4 @@ impl Numerals {
         let t = p.unprefix(TAIL, &t);
         p.rule(t);
     }
-}
-
-/// Proves that the NUL test says e or 1, and that decimal text passes it.
-pub fn nul_free_rules(p: &mut Prover, n: &Numerals) {
-    let t = call(NUL_FREE, &V0, &V1);
-    p.both_rule(NUL_FREE, &V1, &and(&t, &yes()), &t, &[(1, 8)]);
-    n.read_digits(p, |t, _| one(NUL_FREE, t));
 }

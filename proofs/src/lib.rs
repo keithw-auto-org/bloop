@@ -3,4 +3,5 @@
 //! certificate proves what it should.
 
 pub mod injective;
+mod inverse;
 mod strings;
