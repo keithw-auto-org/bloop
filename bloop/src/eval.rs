@@ -69,15 +69,16 @@ enum Thunk {
 
 /// What to do with the next result.
 enum Frame {
-    /// Put this bit in front of it.
-    Bit(bool),
+    /// Put this many bits in front of it, the last ones in `Machine::bits`.
+    Bits(usize),
     /// It is the first argument of `fN`, whose second is this code in this environment.
     Apply(u32, Id, Env),
     /// It is the second argument of `fN a`, a call that can't unfold.
     Stuck(u32, Id),
     /// It is the value of this thunk.
     Fill(usize),
-    /// It is the value of a body. Drop the bindings and thunks made for it,
+    /// It is the value of a body, or of one whose value is this one's, perhaps
+    /// with bits in front. Drop the bindings and thunks made for it,
     /// leaving this many of each, and if the call's arguments were both
     /// normal, remember its normal form.
     Leave { bindings: usize, thunks: usize, call: Option<(u32, Id, Id)> },
@@ -99,12 +100,14 @@ struct Machine<'a> {
     bindings: Vec<Bindings>,
     thunks: Vec<Thunk>,
     stack: Vec<Frame>,
+    /// The bits that the frames on the stack put in front of results.
+    bits: Vec<bool>,
 }
 
 /// The normal form of `t`, unfolding calls of the functions in `defs`.
 pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> Id {
-    let (bindings, thunks, stack) = (Vec::new(), Vec::new(), Vec::new());
-    let mut m = Machine { store, defs, memo, bindings, thunks, stack };
+    let (bindings, thunks, stack, bits) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut m = Machine { store, defs, memo, bindings, thunks, stack, bits };
     let mut control = Eval(t, None);
     loop {
         control = match control {
@@ -124,7 +127,11 @@ impl Machine<'_> {
         }
         match (self.store.node(t), env) {
             (Node::Bit(b, rest), _) => {
-                self.stack.push(Frame::Bit(b));
+                self.bits.push(b);
+                match self.stack.last_mut() {
+                    Some(Frame::Bits(n)) => *n += 1,
+                    _ => self.stack.push(Frame::Bits(1)),
+                }
                 Eval(rest, env)
             }
             (Node::Call(f, a, b), _) => {
@@ -145,7 +152,12 @@ impl Machine<'_> {
 
     fn resume(&mut self, frame: Frame, v: Id) -> Control {
         match frame {
-            Frame::Bit(b) => Return(self.store.bit(b, v)),
+            Frame::Bits(n) => {
+                let start = self.bits.len() - n;
+                let v = self.store.bits(&self.bits[start..], v);
+                self.bits.truncate(start);
+                Return(v)
+            }
             Frame::Apply(f, b, env) => {
                 let thunks = self.thunks.len();
                 let b = self.suspend(b, env);
@@ -192,8 +204,17 @@ impl Machine<'_> {
         if let Some(&v) = call.and_then(|call| self.memo.calls.get(&call)) {
             return Return(v);
         }
-        let bindings = self.bindings.len();
-        self.stack.push(Frame::Leave { bindings, thunks, call });
+        // If this value is about to become another body's, that one's `Leave`
+        // drops all that this one would. Then a function that puts bits in
+        // front of its recursive call's value takes no more stack for each.
+        let leaving = matches!(
+            &self.stack[..],
+            [.., Frame::Leave { .. }] | [.., Frame::Leave { .. }, Frame::Bits(_)]
+        );
+        if call.is_some() || !leaving {
+            let bindings = self.bindings.len();
+            self.stack.push(Frame::Leave { bindings, thunks, call });
+        }
         self.bindings.push(Bindings { v0, v1: b });
         Eval(body, Some(self.bindings.len() - 1))
     }
