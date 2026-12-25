@@ -164,14 +164,14 @@ fn next_split(terms: &[&Term], splits: &Splits) -> Option<(u32, Vec<(u32, u32)>)
 /// A finished proof.
 pub struct Proof {
     pub program: Vec<Command>,
-    fns: Vec<u32>,
+    fns: Vec<Option<u32>>,
 }
 
 impl Proof {
-    /// The number in the finished proof of a function that it needs, given
-    /// the number that `define` or `table` returned.
-    pub fn function(&self, f: u32) -> u32 {
-        self.fns[f as usize]
+    /// Translates a function number from before `finish`. Returns `None`
+    /// for a function that was removed or never defined.
+    pub fn function(&self, f: u32) -> Option<u32> {
+        self.fns.get(f as usize).copied().flatten()
     }
 }
 
@@ -569,20 +569,21 @@ impl Prover {
                 });
             }
         }
-        // The new number of each: how many needed ones come before it.
-        let count = |all: &[usize]| -> Vec<u32> {
-            let before = all.iter().scan(0, |n, i| {
-                *n += u32::from(needed[*i]);
-                Some(*n - u32::from(needed[*i]))
-            });
-            before.collect()
+        // Assign numbers only to surviving definitions and theorems.
+        let numbers = |all: &[usize]| -> Vec<Option<u32>> {
+            let mut next = 0;
+            all.iter().map(|&i| needed[i].then(|| {
+                let number = next;
+                next += 1;
+                number
+            })).collect()
         };
-        let (fns, thms) = (count(&fns), count(&thms));
+        let (fns, thms) = (numbers(&fns), numbers(&thms));
         let kept = self.program.iter().zip(&needed).filter(|(_, needed)| **needed);
         let program = kept.map(|(cmd, _)| {
             renumber(cmd, &mut |name| match name {
-                Name::Fn(f) => fns[f as usize],
-                Name::Thm(n) => thms[n as usize],
+                Name::Fn(f) => fns[f as usize].expect("referenced function was kept"),
+                Name::Thm(n) => thms[n as usize].expect("referenced theorem was kept"),
             })
         });
         Proof { program: program.collect(), fns }

@@ -91,7 +91,10 @@ fn nothing_unneeded_is_kept() {
     assert_eq!(p.define(|_| [E, V0, V0]), used);
     assert_eq!(p.simp(&one(used, &lit("011", &V0))).n, t.n);
     let proof = finish(p, &t);
-    assert_eq!((unused, used, proof.function(used)), (3, 4, 3));
+    assert_eq!(proof.function(APPEND), Some(APPEND));
+    assert_eq!(proof.function(unused), None);
+    assert_eq!(proof.function(used), Some(3));
+    assert_eq!(proof.function(u32::MAX), None);
     assert_eq!(proof.program.len(), 3 + 1 + 1 + 1, "the library, `used`, a theorem, and a qed");
     assert!(matches!(proof.program.last(), Some(Command::Qed(..))));
 }
