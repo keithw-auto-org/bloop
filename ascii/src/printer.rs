@@ -26,8 +26,8 @@ impl Printer {
     }
 
     /// The text for some bits, which need not be a well-formed program.
-    pub fn print(&mut self, program: Vec<bool>) -> Vec<u8> {
-        let print = Term::call(self.print, Term::literal(program), Term::e());
+    pub fn print(&mut self, program: &[bool]) -> Vec<u8> {
+        let print = Term::call(self.print, Term::literal(program.to_vec()), Term::e());
         let normalize = Command::Rewrite(Fact::Term(print), vec![Step::B], None);
         self.checker.run(&normalize).expect("a term can always be normalized");
         let theorem = Eqn::Thm(self.printed);

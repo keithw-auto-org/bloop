@@ -30,7 +30,7 @@ fn main() {
 
     // The printer prints its own definitions.
     let (_, print) = printer.functions.iter().find(|(name, _)| *name == "PRINT").unwrap();
-    let text = run::Printer::new(definitions, *print).print(bloop::encode(&printer.definitions));
+    let text = run::Printer::new(definitions, *print).print(&bloop::encode(&printer.definitions));
     assert!(!text.contains(&0), "the printer rejects its own definitions");
     fs::write(out.join("printer.bloop"), text).unwrap();
 

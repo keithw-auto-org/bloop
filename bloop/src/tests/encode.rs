@@ -1,7 +1,7 @@
 //! `encode` and `pack`, as the inverses of `decode` and `unpad`.
 
 use super::to_bits;
-use crate::{Case, Command, Eqn, Fact, Step, Term, decode, encode, pack, unpad};
+use crate::{Case, Command, Eqn, Fact, Step, Term, decode, encode, pack, split, unpad};
 
 #[test]
 fn append_encodes_to_its_bits() {
@@ -98,5 +98,8 @@ fn random_programs_round_trip() {
         let bits = encode(&commands);
         assert_eq!(decode(&bits).unwrap(), commands);
         assert_eq!(unpad(&pack(&bits)).unwrap(), bits);
+        // Each part is one command's bits.
+        let parts: Vec<Vec<bool>> = commands.iter().map(|cmd| encode(&[cmd.clone()])).collect();
+        assert_eq!(split(&bits).unwrap(), parts);
     }
 }

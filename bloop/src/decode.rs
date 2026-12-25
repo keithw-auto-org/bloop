@@ -22,6 +22,18 @@ pub fn unpad(bytes: &[u8]) -> Result<Vec<bool>> {
     }
 }
 
+/// Splits a program into the bits of each command.
+pub fn split(bits: &[bool]) -> Result<Vec<&[bool]>> {
+    let mut r = Reader { bits, pos: 0 };
+    let mut commands = Vec::new();
+    while r.pos < bits.len() {
+        let start = r.pos;
+        r.command()?;
+        commands.push(&bits[start..r.pos]);
+    }
+    Ok(commands)
+}
+
 /// Decodes a whole program into its commands.
 pub fn decode(bits: &[bool]) -> Result<Vec<Command>> {
     let mut r = Reader { bits, pos: 0 };

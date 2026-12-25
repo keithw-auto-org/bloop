@@ -27,6 +27,13 @@ pub struct Id {
 /// The top bit of a word.
 const TOP: u64 = 1 << 63;
 
+impl Id {
+    /// How many leading bits are in the word.
+    fn inline(self) -> u32 {
+        63 - self.bits.leading_zeros()
+    }
+}
+
 /// A substitution: the variables it binds, and to what.
 pub type Subst = HashMap<u32, Id>;
 
@@ -137,22 +144,35 @@ impl Store {
         self.whole(Shape::Var(x))
     }
 
-    pub fn bit(&mut self, b: bool, t: Id) -> Id {
-        let bits = t.bits << 1 | u64::from(b);
-        if t.bits & TOP == 0 {
-            return Id { bits, ..t };
-        }
-        // That makes 64 bits, and pushed the 1 that ends them off the top.
-        self.whole(Shape::Block(bits, t.entry))
-    }
-
     pub fn call(&mut self, f: u32, a: Id, b: Id) -> Id {
         self.whole(Shape::Call(f, a, b))
     }
 
+    /// The lowest `n` bits of a word, the first lowest, followed by `t`. The
+    /// others have to be 0.
+    fn word(&mut self, word: u64, n: u32, t: Id) -> Id {
+        let more = n + t.inline();
+        if more < 64 {
+            return Id { bits: word | t.bits << n, ..t };
+        }
+        // The last 64 become a block.
+        let both = u128::from(word) | u128::from(t.bits) << n;
+        let first = more - 64;
+        let block = Shape::Block((both >> first) as u64, t.entry);
+        Id { bits: both as u64 & ((1 << first) - 1) | 1 << first, entry: self.intern(block) }
+    }
+
+    /// `b`, followed by `t`.
+    pub fn bit(&mut self, b: bool, t: Id) -> Id {
+        self.word(u64::from(b), 1, t)
+    }
+
     /// `bits`, first to last, followed by `t`.
     pub fn bits(&mut self, bits: &[bool], t: Id) -> Id {
-        bits.iter().rev().fold(t, |t, &b| self.bit(b, t))
+        bits.rchunks(64).fold(t, |t, bits| {
+            let word = bits.iter().rev().fold(0, |word, &b| word << 1 | u64::from(b));
+            self.word(word, bits.len() as u32, t)
+        })
     }
 
     /// Adds a term.
@@ -305,43 +325,16 @@ impl Store {
         true
     }
 
-    /// Splits `t` into its leading bits and what follows them.
-    pub fn split_bits(&self, mut t: Id) -> (Vec<bool>, Id) {
-        let mut bits = Vec::new();
-        while let Node::Bit(b, rest) = self.node(t) {
-            bits.push(b);
-            t = rest;
-        }
-        (bits, t)
-    }
-
-    /// The leading bits of `t`, and then `end`. Takes a step for each 64 bits.
-    pub fn copy_bits(&mut self, t: Id, mut end: Id) -> Id {
-        let mut blocks = Vec::new();
+    /// The blocks that `t` has after the bits in its own word.
+    fn blocks(&self, t: Id) -> impl Iterator<Item = u64> {
         let mut entry = t.entry;
-        while let Shape::Block(block, rest) = self.entries[entry as usize].shape {
-            blocks.push(block);
-            entry = rest;
-        }
-        for block in blocks.into_iter().rev() {
-            end = self.put_front(block, 64, end);
-        }
-        let n = 63 - t.bits.leading_zeros();
-        self.put_front(t.bits ^ 1 << n, n, end)
-    }
-
-    /// `n` bits, the first lowest, and then `end`, for n up to 64.
-    fn put_front(&mut self, bits: u64, n: u32, end: Id) -> Id {
-        let inline = 63 - end.bits.leading_zeros();
-        let both = u128::from(bits) | u128::from(end.bits ^ 1 << inline) << n;
-        let more = n + inline;
-        if more < 64 {
-            return Id { bits: both as u64 | 1 << more, ..end };
-        }
-        // The last 64 become a block.
-        let first = more - 64;
-        let block = Shape::Block((both >> first) as u64, end.entry);
-        Id { bits: both as u64 & ((1 << first) - 1) | 1 << first, entry: self.intern(block) }
+        std::iter::from_fn(move || match self.entries[entry as usize].shape {
+            Shape::Block(block, rest) => {
+                entry = rest;
+                Some(block)
+            }
+            _ => None,
+        })
     }
 
     /// `t` without its leading bits.
@@ -351,6 +344,22 @@ impl Store {
             entry = rest;
         }
         Id { bits: 1, entry }
+    }
+
+    /// Splits `t` into its leading bits and what follows them.
+    pub fn split_bits(&self, t: Id) -> (Vec<bool>, Id) {
+        let mut bits = Vec::new();
+        let mut add = |word: u64, n: u32| bits.extend((0..n).map(|i| word >> i & 1 == 1));
+        add(t.bits, t.inline());
+        self.blocks(t).for_each(|block| add(block, 64));
+        (bits, self.skip_bits(t))
+    }
+
+    /// The leading bits of `t`, and then `end`.
+    pub fn copy_bits(&mut self, t: Id, end: Id) -> Id {
+        let blocks: Vec<u64> = self.blocks(t).collect();
+        let end = blocks.into_iter().rev().fold(end, |end, block| self.word(block, 64, end));
+        self.word(t.bits ^ 1 << t.inline(), t.inline(), end)
     }
 
     /// How many calls of `fN` there are in `t`, written out in full.
@@ -385,7 +394,7 @@ impl Store {
     /// Splits off the first `n` leading bits of `t`, if it has that many, for
     /// n up to 32: gives them followed by the variable `x`, and the rest.
     pub fn split_at(&self, t: Id, n: u32, x: Id) -> Option<(Id, Id)> {
-        let inline = 63 - t.bits.leading_zeros();
+        let inline = t.inline();
         let (head, rest) = if n <= inline {
             (t.bits, Id { bits: t.bits >> n, ..t })
         } else {
