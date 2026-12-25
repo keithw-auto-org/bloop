@@ -1,0 +1,443 @@
+//! Parsing undoes printing: an induction over the program being printed, for
+//! every state that the printer can be in.
+
+use crate::numerals::Numerals;
+use crate::parser::{Parser, ascii, syms};
+use crate::prover::*;
+use crate::strings::*;
+use crate::{AFTER, DISPATCH, DROP, FINAL, NUL_FREE, PAIRS, PRINT, REVAPP, RUN, TAKE, UNPAIR};
+use bloop::Term;
+
+/// What may come next on the printer's stack: a list of terms and facts, then
+/// the rest of a command; or a rewrite's last two parts; or its last; or
+/// nothing. `DEAD` is for a stack that the printer never has.
+const ANY: &str = "00000";
+const JUST: &str = "00001";
+const NL: &str = "00010";
+const END: &str = "00011";
+const DEAD: &str = "00100";
+
+/// The text for some bits with a stack, and what the stack may be.
+struct Printer {
+    /// `text x q` is what the printer prints for the bits x, with the stack q.
+    text: u32,
+    /// `stack q s` is whether the printer can have the stack q, where s is
+    /// one of the constants above.
+    stack: u32,
+    /// Whether q can be the stack after a number; after a function's number,
+    /// for a call in a fact; and after one in an equation in a fact.
+    after_number: u32,
+    after_call: u32,
+    after_function: u32,
+}
+
+/// The first `n` bits dropped.
+fn drop(n: usize, t: &Term) -> Term {
+    call(DROP, &lit(&"1".repeat(n), &E), t)
+}
+
+/// The printer's text and next stack, as a pair, on reading b with the stack q.
+fn step(b: &str, q: &Term) -> Term {
+    call(DISPATCH, &call(TAKE, &lit("11111", &E), q), &lit(b, &drop(5, q)))
+}
+
+impl Printer {
+    fn new(p: &mut Prover) -> Printer {
+        // The printer keeps the text of each step until the next. This doesn't.
+        let text = p.define(|f| {
+            let go = |b| {
+                let [now, next] = parts(&step(b, &V1));
+                app(&now, &call(f, &V0, &next))
+            };
+            [call(FINAL, &E, &V1), go("0"), go("1")]
+        });
+        let [now, next] = parts(&V1);
+        let t = p.induct(RUN, &V1, &app(&now, &call(text, &V0, &next)), &[]);
+        p.rule(t);
+
+        let stack = define_stack(p);
+        let list = call(stack, &V0, &lit(ANY, &E));
+        let after_call = p.table(&[(syms("TermF TermF"), list.clone())], &E);
+        let after_function = p.table(&[(syms("Case"), list.clone())], &E);
+        let mut rows = vec![(syms("Case"), list)];
+        for name in ["TermF", "Fact", "PathS", "Nl"] {
+            let below = call(stack, &lit(&syms(name), &V0), &lit(ANY, &E));
+            rows.push((syms(name), p.simp(&below).r));
+        }
+        let after_number = p.table(&rows, &E);
+        Printer { text, stack, after_number, after_call, after_function }
+    }
+
+    fn stack(&self, state: &str, q: &Term) -> Term {
+        call(self.stack, q, &lit(state, &E))
+    }
+}
+
+/// Defines `stack`, as a machine that reads the stack a bit at a time.
+fn define_stack(p: &mut Prover) -> u32 {
+    let mut states = 5; // The constants above are the first five.
+    let mut rows: Vec<(String, Term)> = Vec::new();
+    let list = [("TermF", ANY), ("Fact", ANY), ("PathS", JUST), ("Nl", END)];
+    for (from, symbols) in [(ANY, &list[..]), (JUST, &[("Just", NL)]), (NL, &[("Nl", END)])] {
+        // The states within a symbol, and the bits of it that lead to each.
+        let mut within = vec![(from.to_string(), String::new())];
+        while let Some((state, read)) = within.pop() {
+            for b in ["0", "1"] {
+                let read = format!("{read}{b}");
+                let next = match symbols.iter().find(|(s, _)| syms(s).starts_with(&read)) {
+                    None => DEAD.to_string(),
+                    Some((s, then)) if syms(s) == read => then.to_string(),
+                    Some(_) => {
+                        states += 1;
+                        let new = format!("{:05b}", states - 1);
+                        within.push((new.clone(), read));
+                        new
+                    }
+                };
+                rows.push((format!("{b}{state}"), lit(&next, &E)));
+            }
+        }
+    }
+    for state in [END, DEAD] {
+        rows.extend(["0", "1"].map(|b| (format!("{b}{state}"), lit(DEAD, &E))));
+    }
+    let next = p.table(&rows, &E);
+    let ended = p.table(&[(END.to_string(), yes())], &E);
+    let stack = p.define(|f| {
+        let go = |b| call(f, &V0, &one(next, &lit(b, &V1)));
+        [one(ended, &V1), go("0"), go("1")]
+    });
+    let f = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
+    p.both_rule(f, &V1, &call(stack, &V0, &lit(DEAD, &E)), &E, &[]);
+    stack
+}
+
+/// The printer sometimes finishes something without printing anything, and
+/// the parser finds out only at the separator that comes next.
+struct CatchUp {
+    /// Whether text begins with one of the separators that can come next.
+    begins: u32,
+    /// The condition on the printer's stack, which is v1.
+    stack: Term,
+    /// The parser's state, which `out` and the stack v1 bring up to date.
+    state: Term,
+    out: Term,
+    /// The digits read, if this is the end of a number, are v2.
+    /// How many symbols of the stack it takes to see this.
+    symbols: u32,
+}
+
+impl CatchUp {
+    fn prove(&self, p: &mut Prover, s: Strings, parser: &Parser, text: u32) -> Thm {
+        let begins = self.begins;
+        let printed = call(text, &V0, &V1);
+        let good = one(NUL_FREE, &printed);
+        // What is printed next begins with a separator, or has a NUL.
+        let l = and(&self.stack, &good);
+        let r = and(&self.stack, &and(&good, &one(begins, &printed)));
+        let on_stack = 5 * self.symbols.max(1);
+        let begun = p.prove(&l, &r, &[(1, on_stack), (0, 5), (1, 1)]);
+
+        // Any text t that begins with one will do, under any condition n. To
+        // split on the stack, make it v0 and pack the rest.
+        let [n, rest] = parts(&V1);
+        let [digits, t] = parts(&rest);
+        let at = |u: &Term| subst(u, &[(1, V0), (2, digits.clone())]);
+        let when = |u: &Term| {
+            and(&at(&self.stack), &and(&n, &and(&one(begins, &t), &tagged(u))))
+        };
+        let l = when(&parser.parse(&t, &at(&self.state)));
+        let r = when(&app(&at(&self.out), &parser.parse(&t, &lit("0", &V0))));
+        let any_text = p.prove(&l, &r, &[(0, 5 * self.symbols)]);
+        let packed = s.pair(&good, &s.pair(&V2, &printed));
+        let t = p.inst(&any_text, &[(0, V1), (1, packed)]);
+        let caught_up = p.simplify(&t);
+
+        // Put the two together.
+        let l = tagged(&parser.parse(&printed, &self.state));
+        let r = tagged(&app(&self.out, &parser.parse(&printed, &lit("0", &V1))));
+        let [l, r] = [l, r].map(|side| {
+            let t = p.within(&and(&HOLE, &side), &begun);
+            p.simplify(&t)
+        });
+        let r = p.sym(&r);
+        let t = p.trans(&l, &caught_up);
+        p.trans(&t, &r)
+    }
+}
+
+/// A function that says whether text begins with one of some characters.
+fn begins_with(p: &mut Prover, characters: &str) -> u32 {
+    let row = |c: char| (ascii(&c.to_string()), yes());
+    p.table(&characters.chars().map(row).collect::<Vec<_>>(), &E)
+}
+
+/// Proves the rules for catching up in every state where that can happen.
+fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: &Printer) {
+    let mut begins = |separators| begins_with(p, separators);
+    let (space, line, at) = (begins(" "), begins("\n"), begins("@"));
+    let (space_or_line, any) = (begins(" \n"), begins(" \n@"));
+
+    // First, what the parser does at a separator, whatever the stack v0 is.
+    let mut at_separator = |begins: u32, state: Term, out: Term, stack: Term| {
+        let begins = one(begins, &V1);
+        let l = and(&begins, &tagged(&parser.parse(&V1, &state)));
+        let now = parser.parse(&V1, &lit("0", &stack));
+        let r = and(&begins, &tagged(&app(&out, &now)));
+        p.prove_rule(&l, &r, &[(1, 12)]);
+    };
+    let index = |digits: &Term| one(PAIRS, &one(n.value, digits));
+    let [digits, below] = parts(&V0);
+    let number = index(&digits);
+    let nl = lit(&syms("Nl"), &V0);
+    let just = |rest: &Term| lit(&format!("0{}", syms("Just")), rest);
+    let two_terms = lit(&syms("TermF TermF"), &below);
+    let case = lit(&syms("Case"), &below);
+    at_separator(space_or_line, lit(&parser.term, &V0), lit("00", &E), V0);
+    at_separator(space_or_line, lit(&parser.path, &V0), lit("00", &E), V0);
+    at_separator(line, just(&nl), yes(), nl);
+    at_separator(any, lit(&parser.number, &V0), number.clone(), below);
+    at_separator(space, lit(&parser.function, &V0), lit("011", &number), two_terms);
+    at_separator(at, lit(&parser.function, &V0), lit("10", &number), case);
+
+    // Then, for the printer's text and a stack that it can have.
+    let within = |state: &str, stack: &Term| lit(state, &s.pair(&V2, stack));
+    let number = index(&V2);
+    let simple = [
+        (space_or_line, printer.stack(ANY, &V1), lit(&parser.term, &V1), lit("00", &E), 0),
+        (space_or_line, printer.stack(JUST, &V1), lit(&parser.path, &V1), lit("00", &E), 2),
+        (line, printer.stack(NL, &V1), just(&V1), yes(), 1),
+    ];
+    let after = |f: u32| one(f, &V1);
+    let numbers = [
+        (any, after(printer.after_number), within(&parser.number, &V1), number.clone(), 0),
+        (
+            space,
+            after(printer.after_call),
+            within(&parser.function, &drop(10, &V1)),
+            lit("011", &number),
+            2,
+        ),
+        (
+            at,
+            after(printer.after_function),
+            within(&parser.function, &drop(5, &V1)),
+            lit("10", &number),
+            1,
+        ),
+    ];
+    let count = simple.len();
+    let all = simple.into_iter().chain(numbers).enumerate();
+    for (i, (begins, stack, state, out, symbols)) in all {
+        let case = CatchUp { begins, stack, state, out, symbols };
+        let t = case.prove(p, s, parser, printer.text);
+        if i >= count {
+            // The number 0 is printed as a digit outright.
+            let zero = p.inst(&t, &[(2, lit("0", &E))]);
+            let zero = p.simplify(&zero);
+            p.rule(zero);
+        }
+        p.rule(t);
+    }
+}
+
+/// Notes on where the printer is, which the proof keeps in front of its stack.
+/// The first six are for between atoms: they say what may be on the stack,
+/// which is all that matters until its top symbol does. The rest are for
+/// within an atom: whether its term or equation began as a fact, or as a
+/// rewrite's equation.
+mod note {
+    pub const LIST: &str = "0000";
+    pub const JUST: &str = "0001";
+    pub const NL: &str = "0010";
+    pub const NUMBER: &str = "0011";
+    pub const CALL: &str = "0100";
+    pub const CASE: &str = "0101";
+    pub const WITHIN: &str = "1000";
+    pub const FACT_TERM: &str = "1001";
+    pub const FACT_EQN: &str = "1010";
+    pub const LAST_EQN: &str = "1011";
+}
+use note::{CALL, CASE, FACT_EQN, FACT_TERM, LAST_EQN, LIST, NUMBER, WITHIN};
+
+/// How the parser follows the printer, by the printer's note and top symbols.
+/// In every term, v0 is the rest of the printer's stack.
+#[derive(Default)]
+struct Follow {
+    /// What the printer has read that the parser has not output yet, the
+    /// parser's state, and whether the printer's stack is possible.
+    states: Vec<(String, [Term; 3])>,
+    /// For each bit that the printer reads, what the parser outputs, and the
+    /// next note.
+    moves: Vec<(String, [Term; 2], [&'static str; 2])>,
+}
+
+impl Follow {
+    fn new(s: Strings, parser: &Parser, printer: &Printer) -> Follow {
+        let mut f = Follow::default();
+        let listed = printer.stack(ANY, &V0);
+        let in_rewrite = printer.stack(JUST, &V0);
+        let last = printer.stack(NL, &V0);
+
+        // Between atoms.
+        for (note, ok) in [
+            (LIST, listed.clone()),
+            (note::JUST, in_rewrite.clone()),
+            (note::NL, last.clone()),
+            (NUMBER, one(printer.after_number, &V0)),
+            (CALL, one(printer.after_call, &V0)),
+            (CASE, one(printer.after_function, &V0)),
+        ] {
+            f.states.push((note.into(), [E, lit("0", &V0), ok]));
+        }
+        for (notes, sym, out, next) in [
+            (&[LIST, NUMBER, CALL][..], "TermF", ["", ""], [WITHIN; 2]),
+            (&[LIST, NUMBER], "Fact", ["", ""], [FACT_TERM, FACT_EQN]),
+            (&[LIST, NUMBER], "PathS", ["", ""], [WITHIN; 2]),
+            (&[LIST, NUMBER, note::NL], "Nl", ["", ""], [WITHIN; 2]),
+            (&[NUMBER, CASE], "Case", ["0", ""], [LIST, WITHIN]),
+            (&[note::JUST], "Just", ["", "1"], [LAST_EQN, note::NL]),
+        ] {
+            for note in notes {
+                f.moves.push((format!("{note}{}", syms(sym)), out.map(|o| lit(o, &E)), next));
+            }
+        }
+
+        // Within one.
+        let between = |sym: &str| lit(&format!("0{}", syms(sym)), &V0);
+        let line = lit(&format!("{}{}", parser.line, syms("Nl")), &V0);
+        let ended = printer.stack(END, &V0);
+        let (line, ended) = (&line, &ended);
+        f.row(WITHIN, "Cmd", "", line, ended, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, "Cmd0", "0", line, ended, ["00", "01"], [LIST; 2]);
+        f.row(WITHIN, "Cmd1", "1", line, ended, ["10", "11"], [WITHIN; 2]);
+        let (at, ok) = (&between("TermF"), &listed);
+        f.row(WITHIN, "TermF0", "0", at, ok, ["00", ""], [LIST, WITHIN]);
+        f.row(WITHIN, "TermF1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, "BitF", "01", at, ok, ["010", "011"], [WITHIN; 2]);
+        let at = &between("Fact");
+        f.row(FACT_TERM, "TermF", "0", at, ok, ["", ""], [FACT_TERM; 2]);
+        f.row(FACT_TERM, "TermF0", "00", at, ok, ["000", ""], [LIST, FACT_TERM]);
+        f.row(FACT_TERM, "TermF1", "01", at, ok, ["010", ""], [WITHIN, FACT_TERM]);
+        f.row(FACT_TERM, "BitF", "001", at, ok, ["0010", "0011"], [WITHIN; 2]);
+        f.row(FACT_EQN, "Eqn", "1", at, ok, ["", "11"], [FACT_EQN, WITHIN]);
+        let at = &lit(&parser.term, &V0);
+        f.row(WITHIN, "TermR", "", at, ok, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, "TermR0", "0", at, ok, ["00", ""], [LIST, WITHIN]);
+        f.row(WITHIN, "TermR1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, "BitR", "01", at, ok, ["010", "011"], [WITHIN; 2]);
+        f.row(WITHIN, "Eqn", "", &between("Eqn"), ok, ["0", "1"], [WITHIN; 2]);
+        f.row(LAST_EQN, "Eqn", "0", &between("Just"), &last, ["00", "01"], [WITHIN; 2]);
+        f.row(WITHIN, "Case1", "1", &between("Case"), ok, ["10", "11"], [LIST; 2]);
+        let (at, ok) = (&between("PathS"), &in_rewrite);
+        f.row(WITHIN, "PathS0", "0", at, ok, ["", "01"], [WITHIN; 2]);
+        f.row(WITHIN, "PathS1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        let at = &lit(&parser.path, &V0);
+        f.row(WITHIN, "Path", "", at, ok, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, "Path0", "0", at, ok, ["00", "01"], [note::JUST, WITHIN]);
+        f.row(WITHIN, "Path1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+
+        // Within a number, where v0 is the code for the bits read, then the
+        // rest of the stack.
+        let numeral = call(REVAPP, &one(UNPAIR, &V0), &E);
+        let below = one(AFTER, &V0);
+        for (note, tag, state, rest, ok, done) in [
+            (WITHIN, "", &parser.number, below.clone(), printer.after_number, NUMBER),
+            (FACT_TERM, "011", &parser.function, drop(10, &below), printer.after_call, CALL),
+            (FACT_EQN, "10", &parser.function, drop(5, &below), printer.after_function, CASE),
+        ] {
+            let at = lit(&format!("{state}0"), &rest);
+            let ok = one(ok, &below);
+            let read = lit(tag, &one(s.px, &numeral));
+            let [m, d] = ["IdxM", "IdxD"].map(|sym| format!("{note}{}", syms(sym)));
+            f.states.push((m.clone(), [read.clone(), at.clone(), ok.clone()]));
+            f.states.push((d.clone(), [app(&read, &yes()), at, ok]));
+            f.moves.push((m, [lit(tag, &one(PAIRS, &numeral)), E], [done, note]));
+            f.moves.push((d, [E, E], [note; 2]));
+        }
+        f
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        note: &str,
+        sym: &str,
+        read: &str,
+        parser: &Term,
+        ok: &Term,
+        out: [&str; 2],
+        next: [&'static str; 2],
+    ) {
+        let key = format!("{note}{}", syms(sym));
+        self.states.push((key.clone(), [lit(read, &E), parser.clone(), ok.clone()]));
+        self.moves.push((key, out.map(|o| lit(o, &E)), next));
+    }
+
+    /// Tables of what is read but not output, the parser's state, and whether
+    /// the stack is possible.
+    fn define_states(&self, p: &mut Prover) -> [u32; 3] {
+        [0, 1, 2].map(|i| {
+            let row = |(key, terms): &(String, [Term; 3])| (key.clone(), terms[i].clone());
+            p.table(&self.states.iter().map(row).collect::<Vec<_>>(), &E)
+        })
+    }
+
+    /// Tables of what the parser outputs, and of the next note, for each bit.
+    fn define_moves(&self, p: &mut Prover) -> [[u32; 2]; 2] {
+        let out = [0, 1].map(|b| {
+            let rows = self.moves.iter().map(|(key, out, _)| (key.clone(), out[b].clone()));
+            p.table(&rows.collect::<Vec<_>>(), &E)
+        });
+        let next = [0, 1].map(|b| {
+            let rows = self.moves.iter().map(|(key, _, next)| (key.clone(), lit(next[b], &E)));
+            p.table(&rows.collect::<Vec<_>>(), &E)
+        });
+        [out, next]
+    }
+}
+
+/// Proves that parsing undoes printing: `and n 1.(parse t start) = and n 1.x`,
+/// where t is the printer's text for x, and n is whether it has no NUL.
+///
+/// Also adds a rule that rewrites `print x` to the term for t that this is
+/// about, and returns the theorem, that term, and `start`.
+pub fn parsing_undoes_printing(
+    p: &mut Prover,
+    s: Strings,
+    n: &Numerals,
+    parser: &Parser,
+) -> (Thm, Term, Term) {
+    n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.number, data)));
+    n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.function, data)));
+    let printer = Printer::new(p);
+    catch_up(p, s, n, parser, &printer);
+    let follow = Follow::new(s, parser, &printer);
+    let [read, state, possible] = follow.define_states(p);
+    let [out, next] = follow.define_moves(p);
+
+    // For a program x and a possible state v1: parsing what the printer
+    // prints gives what it has read but the parser hasn't output, then x.
+    let stack = drop(4, &V1);
+    let text = call(printer.text, &V0, &stack);
+    let when = |u: &Term| and(&one(possible, &V1), &and(&one(NUL_FREE, &text), &tagged(u)));
+    let parsed = when(&parser.parse(&text, &one(state, &V1)));
+    let program = when(&app(&one(read, &V1), &V0));
+    // Both sides follow this recursion on x.
+    let f = p.define(|f| {
+        let go = |b: usize| {
+            let [_, below] = parts(&step(["0", "1"][b], &stack));
+            let rest = call(f, &V0, &app(&one(next[b], &V1), &below));
+            and(&one(possible, &V1), &call(s.then, &rest, &one(out[b], &V1)))
+        };
+        [subst(&program, &[(0, E)]), go(0), go(1)]
+    });
+    let every_state = p.both(f, &V1, &parsed, &program, &[(1, 16)]);
+
+    let start = lit(&format!("{WITHIN}{}", syms("Cmd")), &E);
+    let t = p.inst(&every_state, &[(1, start)]);
+    let undone = p.simplify(&t);
+    let text = call(printer.text, &V0, &lit(&syms("Cmd"), &E));
+    p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
+    (undone, text, lit(&format!("{}{}", parser.line, syms("Nl")), &E))
+}

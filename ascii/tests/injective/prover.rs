@@ -1,0 +1,480 @@
+//! A small proof generator. It drives the checker one command at a time and
+//! asks it what each theorem says, so nothing here needs to be trusted.
+
+use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+
+/// Which variables to split on, the preferred one first, and how many times each.
+pub type Splits = [(u32, u32)];
+
+/// A theorem `l = r`.
+#[derive(Clone, Debug)]
+pub struct Thm {
+    pub n: u32,
+    pub l: Term,
+    pub r: Term,
+}
+
+pub const E: Term = Term::e();
+pub const V0: Term = Term::var(0);
+pub const V1: Term = Term::var(1);
+pub const V2: Term = Term::var(2);
+pub const V3: Term = Term::var(3);
+
+/// Marks places in a term, for `within`.
+pub const HOLE: Term = Term::var(9);
+
+/// `fN a b`.
+pub fn call(f: u32, a: &Term, b: &Term) -> Term {
+    Term::call(f, a.clone(), b.clone())
+}
+
+/// `fN a e`, for a function of one argument.
+pub fn one(f: u32, a: &Term) -> Term {
+    call(f, a, &E)
+}
+
+/// `bits`, then `t`.
+pub fn lit(bits: &str, t: &Term) -> Term {
+    t.clone().after(bits.bytes().map(|b| b == b'1'))
+}
+
+type Bindings = Vec<(u32, Term)>;
+
+/// Applies a substitution.
+pub fn subst(t: &Term, s: &[(u32, Term)]) -> Term {
+    let tail = match &t.tail {
+        Tail::Var(x) => {
+            let bound = s.iter().find(|(y, _)| x == y);
+            bound.map_or(Term::var(*x), |(_, u)| u.clone())
+        }
+        Tail::Call(f, a, b) => Term::call(*f, subst(a, s), subst(b, s)),
+        Tail::E => E,
+    };
+    tail.after(t.bits.clone())
+}
+
+fn matches(p: &Term, t: &Term, s: &mut Bindings) -> bool {
+    let Some(rest) = t.bits.strip_prefix(&p.bits[..]) else { return false };
+    match (&p.tail, &t.tail) {
+        (Tail::Var(x), tail) => {
+            let part = Term { bits: rest.to_vec(), tail: tail.clone() };
+            match s.iter().find(|(y, _)| x == y) {
+                Some((_, bound)) => *bound == part,
+                None => {
+                    s.push((*x, part));
+                    true
+                }
+            }
+        }
+        (Tail::E, Tail::E) => rest.is_empty(),
+        (Tail::Call(f, a, b), Tail::Call(g, c, d)) => {
+            rest.is_empty() && f == g && matches(a, c, s) && matches(b, d, s)
+        }
+        _ => false,
+    }
+}
+
+/// The path to the first part of `t`, innermost first, that a rule matches.
+fn find(t: &Term, rules: &[&Thm], path: &mut Vec<Step>) -> Option<u32> {
+    let depth = path.len();
+    path.extend(vec![Step::S; t.bits.len()]);
+    if let Tail::Call(_, a, b) = &t.tail {
+        for (step, arg) in [(Step::A, a), (Step::B, b)] {
+            path.push(step);
+            if let Some(n) = find(arg, rules, path) {
+                return Some(n);
+            }
+            path.pop();
+        }
+        let whole = Term { bits: Vec::new(), tail: t.tail.clone() };
+        if let Some(rule) = rules.iter().find(|r| matches(&r.l, &whole, &mut Vec::new())) {
+            return Some(rule.n);
+        }
+    }
+    path.truncate(depth);
+    None
+}
+
+/// The paths to every `v9` in `c`, which is at `path`.
+fn holes(c: &Term, path: &[Step]) -> Vec<Vec<Step>> {
+    let path = [path, &vec![Step::S; c.bits.len()]].concat();
+    match &c.tail {
+        Tail::Var(9) => vec![path],
+        Tail::Call(_, a, b) => {
+            let below = |step, t| holes(t, &[&path[..], &[step]].concat());
+            [below(Step::A, a), below(Step::B, b)].concat()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The variables that calls in `t` are stuck on, outermost first.
+fn stuck_on(t: &Term, vars: &mut Vec<u32>) {
+    if let Tail::Call(_, a, b) = &t.tail {
+        if let (true, Tail::Var(x)) = (a.bits.is_empty(), &a.tail) {
+            vars.push(*x);
+        }
+        stuck_on(a, vars);
+        stuck_on(b, vars);
+    }
+}
+
+pub struct Prover {
+    checker: Checker,
+    pub program: Vec<Command>,
+    fns: u32,
+    thms: u32,
+    /// Rewriting rules, used left to right after normalizing.
+    pub rules: Vec<Thm>,
+}
+
+impl Prover {
+    pub fn new(program: Vec<Command>) -> Prover {
+        let mut p = Prover {
+            checker: Checker::default(),
+            program: Vec::new(),
+            fns: 0,
+            thms: 0,
+            rules: Vec::new(),
+        };
+        for cmd in program {
+            p.fns += 1;
+            p.command(cmd);
+        }
+        p
+    }
+
+    fn command(&mut self, cmd: Command) {
+        if let Err(e) = self.checker.run(&cmd) {
+            panic!("{e}\n{}", bloop_ascii::print(&[cmd]).unwrap());
+        }
+        self.program.push(cmd);
+    }
+
+    fn theorem(&mut self, cmd: Command) -> Thm {
+        self.command(cmd);
+        let n = self.thms;
+        self.thms += 1;
+        let (l, r) = self.checker.statement(Eqn::Thm(n)).unwrap();
+        Thm { n, l, r }
+    }
+
+    /// Defines a function, whose bodies may call it by the number given.
+    pub fn define(&mut self, bodies: impl FnOnce(u32) -> [Term; 3]) -> u32 {
+        let f = self.fns;
+        self.command(Command::Define(bodies(f)));
+        self.fns += 1;
+        f
+    }
+
+    /// Defines `f x p` by a table from the leading bits of `x`. In each
+    /// row's term, `v0` is what follows those bits. No row is a prefix of another.
+    pub fn table(&mut self, rows: &[(String, Term)], default: &Term) -> u32 {
+        let steps = ['0', '1'].map(|b| {
+            let below: Vec<(String, Term)> = rows
+                .iter()
+                .filter_map(|(k, t)| k.strip_prefix(b).map(|k| (k.to_string(), t.clone())))
+                .collect();
+            match &below[..] {
+                [] => default.clone(),
+                [(k, t)] if k.is_empty() => t.clone(),
+                _ => {
+                    assert!(below.iter().all(|(k, _)| !k.is_empty()), "overlapping rows");
+                    let f = self.table(&below, default);
+                    call(f, &V0, &V1)
+                }
+            }
+        });
+        let [s0, s1] = steps;
+        self.define(|_| [default.clone(), s0, s1])
+    }
+
+    pub fn qed(&mut self, t: &Thm) {
+        self.command(Command::Qed(Eqn::Thm(t.n), t.l.clone(), t.r.clone()));
+    }
+
+    fn rewrite(&mut self, fact: Fact, path: Vec<Step>, by: Option<u32>) -> Thm {
+        self.theorem(Command::Rewrite(fact, path, by.map(Eqn::Thm)))
+    }
+
+    /// From `l = r`, `r = l`.
+    pub fn sym(&mut self, t: &Thm) -> Thm {
+        self.rewrite(Fact::Term(t.l.clone()), vec![Step::A], Some(t.n))
+    }
+
+    /// From `a = b` and `b = c`, `a = c`.
+    pub fn trans(&mut self, ab: &Thm, bc: &Thm) -> Thm {
+        assert!(ab.r == bc.l, "{}\nis not\n{}", show(&ab.r), show(&bc.l));
+        self.rewrite(Fact::Eqn(Eqn::Thm(ab.n)), vec![Step::B], Some(bc.n))
+    }
+
+    /// An instance of `t`.
+    pub fn inst(&mut self, t: &Thm, s: &[(u32, Term)]) -> Thm {
+        let new = self.rewrite(Fact::Term(subst(&t.l, s)), vec![Step::B], Some(t.n));
+        assert_eq!(new.r, subst(&t.r, s), "an instance needs every variable on the left");
+        new
+    }
+
+    /// `t = s`, where `s` is `t` normalized and rewritten with the rules.
+    pub fn simp(&mut self, t: &Term) -> Thm {
+        let mut thm = self.rewrite(Fact::Term(t.clone()), vec![Step::B], None);
+        for i in 0.. {
+            assert!(i < 400, "endless rewriting:\n{t:?}\nto {:?}", thm.r);
+            let rules: Vec<&Thm> = self.rules.iter().collect();
+            let mut path = vec![Step::B];
+            let Some(rule) = find(&thm.r, &rules, &mut path) else { break };
+            thm = self.rewrite(Fact::Eqn(Eqn::Thm(thm.n)), path, Some(rule));
+            thm = self.rewrite(Fact::Eqn(Eqn::Thm(thm.n)), vec![Step::B], None);
+        }
+        thm
+    }
+
+    /// Proves `l = r` by simplifying both sides and splitting on the first
+    /// characters of the variables that block them, as `splits` allows.
+    /// Splitting needs `l` and `r` to use only `v0` and `v1`.
+    pub fn prove(&mut self, l: &Term, r: &Term, splits: &Splits) -> Thm {
+        match self.try_prove(l, r, splits) {
+            Ok(t) => t,
+            Err(e) => panic!("cannot prove {}\n = {}\n{e}", show(l), show(r)),
+        }
+    }
+
+    fn try_prove(&mut self, l: &Term, r: &Term, splits: &Splits) -> Result<Thm, String> {
+        let (a, b) = (self.simp(l), self.simp(r));
+        if a.r == b.r {
+            let b = self.sym(&b);
+            return Ok(self.trans(&a, &b));
+        }
+        let mut vars = Vec::new();
+        stuck_on(&a.r, &mut vars);
+        stuck_on(&b.r, &mut vars);
+        let stuck = || format!("stuck at\n  {}\n  {}", show(&a.r), show(&b.r));
+        let Some(i) = splits.iter().position(|(x, n)| *n > 0 && vars.contains(x)) else {
+            return Err(stuck());
+        };
+        let mut left = splits.to_vec();
+        left[i].1 -= 1;
+        self.split(l, r, splits[i].0, &left)
+    }
+
+    /// Proves `l = r` by cases on whether `x` is empty or starts with 0 or 1.
+    pub fn split(&mut self, l: &Term, r: &Term, x: u32, splits: &Splits) -> Result<Thm, String> {
+        if x == 1 {
+            let swap = [(0, V1), (1, V0)];
+            let swapped: Vec<_> = splits.iter().map(|(x, n)| (1 - x, *n)).collect();
+            let t = self.split(&subst(l, &swap), &subst(r, &swap), 0, &swapped)?;
+            return Ok(self.inst(&t, &swap));
+        }
+        let shapes = [E, lit("0", &V0), lit("1", &V0)];
+        let mut facts = Vec::new();
+        for shape in &shapes {
+            let s = [(0, shape.clone())];
+            let fact = self.try_prove(&subst(l, &s), &subst(r, &s), splits);
+            let fact = fact.map_err(|e| format!("when v0 is {}: {e}", show(shape)))?;
+            facts.push(Fact::Eqn(Eqn::Thm(fact.n)));
+        }
+        // A function defined to have r's three cases equals both l and r.
+        let cases = shapes.map(|shape| subst(r, &[(0, shape)]));
+        let k = self.define(|_| cases.clone());
+        let is_l = self.induct_with(k, &V1, l, facts.try_into().unwrap());
+        let is_r = self.induct_with(k, &V1, r, cases.map(Fact::Term));
+        Ok(self.join(&is_l, &is_r))
+    }
+
+    fn induct_with(&mut self, f: u32, p: &Term, t: &Term, facts: [Fact; 3]) -> Thm {
+        self.theorem(Command::Induct(f, p.clone(), t.clone(), facts))
+    }
+
+    /// From `c = a` and `c = b`, `a = b`.
+    pub fn join(&mut self, ca: &Thm, cb: &Thm) -> Thm {
+        let ac = self.sym(ca);
+        self.trans(&ac, cb)
+    }
+
+    /// Proves `f v0 p = t` by induction, with `splits` allowed in each case.
+    pub fn induct(&mut self, f: u32, p: &Term, t: &Term, splits: &Splits) -> Thm {
+        let Command::Define(bodies) = self.definition(f) else { unreachable!() };
+        let shapes = [E, lit("0", &V0), lit("1", &V0)];
+        let facts = std::array::from_fn(|i| {
+            let l = subst(t, &[(0, shapes[i].clone())]);
+            let r = hypothesis(f, p, t, &bodies[i]);
+            match self.try_prove(&l, &r, splits) {
+                Ok(fact) => Fact::Eqn(Eqn::Thm(fact.n)),
+                Err(e) => panic!("induction f{f}, {}, case {i}: {e}", show(t)),
+            }
+        });
+        self.induct_with(f, p, t, facts)
+    }
+
+    /// Proves `l = r` by showing that both follow `f`'s recursion.
+    pub fn both(&mut self, f: u32, p: &Term, l: &Term, r: &Term, splits: &Splits) -> Thm {
+        let is_l = self.induct(f, p, l, splits);
+        let is_r = self.induct(f, p, r, splits);
+        self.join(&is_l, &is_r)
+    }
+
+    fn definition(&self, f: u32) -> Command {
+        let defines = self.program.iter().filter(|c| matches!(c, Command::Define(_)));
+        defines.skip(f as usize).next().unwrap().clone()
+    }
+
+    /// From `l = r`, `c[l] = c[r]`, where `c` marks the places with `v9`.
+    pub fn within(&mut self, c: &Term, t: &Thm) -> Thm {
+        let mut fact = Fact::Term(subst(c, &[(9, t.l.clone())]));
+        let mut new = None;
+        for path in holes(c, &[Step::B]) {
+            let thm = self.rewrite(fact, path, Some(t.n));
+            fact = Fact::Eqn(Eqn::Thm(thm.n));
+            new = Some(thm);
+        }
+        new.expect("a marked place")
+    }
+
+    /// Simplifies both sides of `t`.
+    pub fn simplify(&mut self, t: &Thm) -> Thm {
+        let (l, r) = (self.simp(&t.l), self.simp(&t.r));
+        let lt = self.join(&l, t);
+        self.trans(&lt, &r)
+    }
+
+    /// Uses `t` as a rewriting rule from now on.
+    pub fn rule(&mut self, t: Thm) {
+        self.rules.push(t);
+    }
+
+    /// Uses `t` as a rule from right to left.
+    pub fn rule_back(&mut self, t: &Thm) {
+        let t = self.sym(t);
+        self.rule(t);
+    }
+
+    /// `prove`, then `rule`.
+    pub fn prove_rule(&mut self, l: &Term, r: &Term, splits: &Splits) {
+        let t = self.prove(l, r, splits);
+        self.rule(t);
+    }
+
+    /// `both`, then `rule`.
+    pub fn both_rule(&mut self, f: u32, p: &Term, l: &Term, r: &Term, splits: &Splits) {
+        let t = self.both(f, p, l, r, splits);
+        self.rule(t);
+    }
+
+    /// The program, without the definitions from `f{keep}` on and the
+    /// theorems that its last command doesn't need.
+    pub fn finish(self, keep: usize) -> Vec<Command> {
+        let (mut fns, mut thms) = (Vec::new(), Vec::new()); // where each is made
+        for (i, cmd) in self.program.iter().enumerate() {
+            match cmd {
+                Command::Define(_) => fns.push(i),
+                Command::Rewrite(..) | Command::Induct(..) => thms.push(i),
+                Command::Qed(..) => {}
+            }
+        }
+        let mut needed = vec![false; self.program.len()];
+        *needed.last_mut().unwrap() = true;
+        fns.iter().take(keep).for_each(|i| needed[*i] = true);
+        for i in (0..self.program.len()).rev() {
+            if needed[i] {
+                renumber(&self.program[i], &mut |name| match name {
+                    Name::Fn(f) => {
+                        needed[fns[f as usize]] = true;
+                        f
+                    }
+                    Name::Thm(n) => {
+                        needed[thms[n as usize]] = true;
+                        n
+                    }
+                });
+            }
+        }
+        // The new number of each: how many needed ones come before it.
+        let count = |all: &[usize]| -> Vec<u32> {
+            let before = all.iter().scan(0, |n, i| {
+                *n += u32::from(needed[*i]);
+                Some(*n - u32::from(needed[*i]))
+            });
+            before.collect()
+        };
+        let (fns, thms) = (count(&fns), count(&thms));
+        let kept = self.program.iter().zip(&needed).filter(|(_, needed)| **needed);
+        kept.map(|(cmd, _)| {
+            renumber(cmd, &mut |name| match name {
+                Name::Fn(f) => fns[f as usize],
+                Name::Thm(n) => thms[n as usize],
+            })
+        })
+        .collect()
+    }
+
+    /// From `1.l = 1.r`, `l = r`. `tail` is the function that drops a bit.
+    pub fn unprefix(&mut self, tail: u32, t: &Thm) -> Thm {
+        let start = call(tail, &t.l, &E);
+        let a = self.rewrite(Fact::Term(start), vec![Step::B, Step::A], Some(t.n));
+        let b = self.rewrite(Fact::Eqn(Eqn::Thm(a.n)), vec![Step::B], None);
+        self.rewrite(Fact::Eqn(Eqn::Thm(b.n)), vec![Step::A], None)
+    }
+}
+
+/// Something a command mentions by number.
+enum Name {
+    Fn(u32),
+    Thm(u32),
+}
+
+/// `cmd`, with the number of everything it mentions replaced.
+fn renumber(cmd: &Command, new: &mut impl FnMut(Name) -> u32) -> Command {
+    fn term(t: &Term, new: &mut impl FnMut(Name) -> u32) -> Term {
+        let tail = match &t.tail {
+            Tail::Call(f, a, b) => {
+                let f = new(Name::Fn(*f));
+                Term::call(f, term(a, new), term(b, new))
+            }
+            tail => Term { bits: Vec::new(), tail: tail.clone() },
+        };
+        tail.after(t.bits.clone())
+    }
+    fn eqn(e: Eqn, new: &mut impl FnMut(Name) -> u32) -> Eqn {
+        match e {
+            Eqn::Fn(f, case) => Eqn::Fn(new(Name::Fn(f)), case),
+            Eqn::Thm(n) => Eqn::Thm(new(Name::Thm(n))),
+        }
+    }
+    fn fact(f: &Fact, new: &mut impl FnMut(Name) -> u32) -> Fact {
+        match f {
+            Fact::Term(t) => Fact::Term(term(t, new)),
+            Fact::Eqn(e) => Fact::Eqn(eqn(*e, new)),
+        }
+    }
+    match cmd {
+        Command::Define(bodies) => Command::Define(bodies.each_ref().map(|t| term(t, new))),
+        Command::Rewrite(f, path, by) => {
+            Command::Rewrite(fact(f, new), path.clone(), by.map(|e| eqn(e, new)))
+        }
+        Command::Induct(f, p, t, facts) => {
+            let f = new(Name::Fn(*f));
+            let facts = facts.each_ref().map(|f| fact(f, new));
+            Command::Induct(f, term(p, new), term(t, new), facts)
+        }
+        Command::Qed(e, l, r) => Command::Qed(eqn(*e, new), term(l, new), term(r, new)),
+    }
+}
+
+/// What `induct` requires a step body of `f` to become.
+fn hypothesis(f: u32, p: &Term, t: &Term, body: &Term) -> Term {
+    let go = |u: &Term| hypothesis(f, p, t, u);
+    let tail = match &body.tail {
+        Tail::Call(g, _, q) if *g == f && *p == V1 => subst(t, &[(1, go(q))]),
+        Tail::Call(g, ..) if *g == f => t.clone(),
+        Tail::Call(g, a, b) => Term::call(*g, go(a), go(b)),
+        Tail::Var(1) => p.clone(),
+        Tail::Var(x) => Term::var(*x),
+        Tail::E => E,
+    };
+    tail.after(body.bits.clone())
+}
+
+pub fn show(t: &Term) -> String {
+    let text = bloop_ascii::print(&[Command::Define([t.clone(), E, E])]).unwrap();
+    text.strip_prefix("define ").unwrap().strip_suffix(" e e\n").unwrap().to_string()
+}

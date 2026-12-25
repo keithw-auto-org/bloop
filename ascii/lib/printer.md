@@ -44,6 +44,16 @@ NUL-free. The low-level `check_printed` checks exact output even for
 errors. The higher-level `certify` first parses canonical text, which
 excludes NUL.
 
+On inputs whose output is NUL-free, the printer is injective: no two of
+them print the same text. This is proved in Bloop, for all bitstrings. The
+proof is generated and checked by `tests/injective`, which also says exactly
+what it states. So a text is the canonical form of at most one program, and
+a certificate identifies the program. To see the proof:
+
+```
+PROOF=/tmp/proof.bloop cargo test --release --test injective
+```
+
 The printer prints itself: certifying `decimal.bloop` followed by
 `printer.bloop` succeeds, so the printer's own text is the canonical form
 of its own program.
