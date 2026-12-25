@@ -23,6 +23,8 @@ fn print(c: &mut Criterion) {
     for w in workloads::prints() {
         group.bench_function(w.name, |b| b.iter(|| bloop_ascii::spell(&w.program).unwrap()));
     }
+    let w = workloads::damaged();
+    group.bench_function(w.name, |b| b.iter(|| bloop_ascii::spell(&w.program).unwrap_err()));
     group.finish();
 }
 

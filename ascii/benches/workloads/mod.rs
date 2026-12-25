@@ -26,6 +26,8 @@ pub fn checks() -> Vec<Workload> {
         // term, and deep inside it, as when stepping a machine's large state.
         ("long_chain", chain(1000, 0)),
         ("deep_chain", chain(1000, 500)),
+        ("shared_recursion", shared_recursion(16)),
+        ("unused_argument", unused_argument(8192)),
     ]
     .map(|(name, program)| Workload { name, program })
     .into()
@@ -37,6 +39,41 @@ pub fn prints() -> Vec<Workload> {
     [("print_500_rewrites", rewrites(500, 500)), ("print_2000_rewrites", rewrites(2000, 2000))]
         .map(|(name, program)| Workload { name, program })
         .into()
+}
+
+/// As large as the second print workload, with one trailing bit.
+pub fn damaged() -> Workload {
+    let mut program = rewrites(2000, 2000);
+    program.push(false);
+    Workload { name: "print_damaged_tail", program }
+}
+
+/// The two occurrences of v1 in f1 must share the call to f2.
+fn shared_recursion(bytes: usize) -> Vec<bool> {
+    let word = "00000001".repeat(bytes);
+    encode(&format!("\
+define v1 v1 v1
+define f0 v1 v1 e e
+define e f2 v0 f0 v0 e f1 e f2 v0 f0 v0 e
+rewrite f2 00000001 e B
+rewrite f2 00000001 1 B
+rewrite f2 {word} e B
+qed t2 f2 {word} e e
+"))
+}
+
+/// Warm the cache with the one step. The zero step can ignore the traversal.
+fn unused_argument(bits: usize) -> Vec<bool> {
+    let word = "0".repeat(bits);
+    encode(&format!("\
+define 1 e e
+define e e f1 v0 f0 v1 e
+define e f2 v0 e f2 v0 e
+rewrite f1 1 e B
+rewrite f1 1 1 B
+rewrite f1 0 f2 {word} e B
+qed t2 f1 0 f2 {word} e e
+"))
 }
 
 fn encode(text: &str) -> Vec<bool> {
