@@ -7,8 +7,8 @@
 //! confirms it by running the Bloop printer in the checker.
 //!
 //! The Bloop printer is the only printer here. All text comes from it, even
-//! its own: the build has it print its own definitions. The tests compare it
-//! with a helper written in Rust.
+//! its own: the build has it print its own definitions. The tests check it and
+//! the parser against each other, and against examples of each kind of atom.
 //!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
