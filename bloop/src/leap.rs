@@ -90,6 +90,8 @@ pub struct Plan {
     /// Each bit of its first argument is in front of its value: `append` is
     /// like this. So all leading bits can be copied at once.
     pub copies: bool,
+    /// Steps known to demand the second argument, indexed by the input bit.
+    pub strict: [bool; 2],
 }
 
 /// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
@@ -97,6 +99,19 @@ fn copies(store: &Store, n: u32, step: Id, bit: bool) -> bool {
     let Node::Bit(b, rest) = store.node(step) else { return false };
     let Node::Call(f, x, y) = store.node(rest) else { return false };
     b == bit && f == n && store.node(x) == Node::Var(0) && store.node(y) == Node::Var(1)
+}
+
+/// Bits demand their tail and calls demand their first argument. A guarded
+/// recursive call also demands its parameter if the induction hypothesis
+/// says that the function is strict on the shorter input.
+fn demands_parameter(store: &Store, mut t: Id, recursive: Option<u32>) -> bool {
+    loop {
+        match store.node(store.skip_bits(t)) {
+            Node::Call(f, a, b) => t = if Some(f) == recursive { b } else { a },
+            Node::Var(1) => return true,
+            _ => return false,
+        }
+    }
 }
 
 impl Plan {
@@ -132,7 +147,7 @@ pub struct Leaps {
 impl Leaps {
     /// Plans for the functions defined since the last time.
     pub fn plan(&mut self, store: &Store, defs: &[[Id; 3]]) {
-        for (n, [_, step0, step1]) in defs.iter().enumerate().skip(self.plans.len()) {
+        for (n, [base, step0, step1]) in defs.iter().enumerate().skip(self.plans.len()) {
             // How often each step calls its own function. Twice could be the
             // same call twice, and a leap would double that for every bit.
             let own = [step0, step1].map(|&body| {
@@ -147,7 +162,19 @@ impl Leaps {
             let (shortest, copies) =
                 if self.off { (LENGTHS.len(), false) } else { (shortest, copies) };
             let part = [Part::Unused; LENGTHS.len()];
-            self.plans.push(Plan { shortest, part, short: (0, 0), copies });
+            // The recursive assumption is justified only if the base and
+            // BOTH steps demand v1. Otherwise prove each step independently.
+            let steps = [*step0, *step1];
+            let strict = if shortest == LENGTHS.len() {
+                [false; 2]
+            } else if demands_parameter(store, *base, None)
+                && steps.iter().all(|&t| demands_parameter(store, t, Some(n as u32)))
+            {
+                [true; 2]
+            } else {
+                steps.map(|t| demands_parameter(store, t, None))
+            };
+            self.plans.push(Plan { shortest, part, short: (0, 0), copies, strict });
         }
     }
 

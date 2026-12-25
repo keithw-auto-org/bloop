@@ -639,3 +639,26 @@ fn command_slices_stop_at_the_first_incomplete_command() {
     assert!(commands.next().is_none());
     assert!(crate::command_bits(&[]).next().is_none());
 }
+
+#[test]
+fn strictness_through_recursion_requires_all_cases() {
+    let mut s = Store::default();
+    let step = |f| call(f, var(0), call(0, var(1), e()));
+    let defs = [
+        [e(), var(0), var(0)],
+        // Drop a bit of v1 on every step, then return what is left.
+        [var(1), step(1), step(1)],
+        // The base case can discard the parameter.
+        [e(), step(2), step(2)],
+        // One recursive step can eventually reach the other, discarding step.
+        [var(1), step(3), e()],
+        // One step directly inspects the parameter, the other ignores it.
+        [e(), call(0, var(1), call(4, var(0), e())), e()],
+    ].map(|body| body.each_ref().map(|t| s.add(t)));
+    let mut memo = Memo::default();
+    memo.leaps.plan(&s, &defs);
+    assert_eq!(memo.leaps.plan_for(1).strict, [true, true]);
+    assert_eq!(memo.leaps.plan_for(2).strict, [false, false]);
+    assert_eq!(memo.leaps.plan_for(3).strict, [false, false]);
+    assert_eq!(memo.leaps.plan_for(4).strict, [true, false]);
+}

@@ -270,10 +270,10 @@ impl<'a> Machine<'a> {
             }
         }
         let [base, step0, step1] = self.defs[f as usize];
-        let (body, v0) = match self.store.node(a) {
-            Node::E => (base, a),
-            Node::Bit(false, rest) => (step0, rest),
-            Node::Bit(true, rest) => (step1, rest),
+        let (body, v0, bit) = match self.store.node(a) {
+            Node::E => (base, a, false), // No leap is possible on e.
+            Node::Bit(false, rest) => (step0, rest, false),
+            Node::Bit(true, rest) => (step1, rest, true),
             // The call is stuck, once its second argument is normal.
             Node::Var(_) | Node::Call(..) => {
                 self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
@@ -291,7 +291,7 @@ impl<'a> Machine<'a> {
         let (code, v0, v1) = match self.leap(f, a, b) {
             // A different prefix may have taught the cache to ask for b.
             // Only force it if this body will evaluate it anyway.
-            Step::Need if self.needs_parameter(body) => {
+            Step::Need if self.memo.leaps.plan_for(f).strict[usize::from(bit)] => {
                 self.stack.push(Frame::Needed(f, a, thunks));
                 return self.force(b);
             }
@@ -314,19 +314,6 @@ impl<'a> Machine<'a> {
         self.remember(call, thunks);
         self.bindings.push(Bindings { v0, v1 });
         Eval(code, Some(self.bindings.len() - 1))
-    }
-
-    /// A sufficient test for strictness. Evaluating a term always evaluates
-    /// the tail of its bits and the first argument of each call on this path.
-    /// In particular, the printer consults the stack to decide what to emit.
-    fn needs_parameter(&self, mut body: Id) -> bool {
-        loop {
-            match self.store.node(self.store.skip_bits(body)) {
-                Node::Call(_, a, _) => body = a,
-                Node::Var(1) => return true,
-                _ => return false,
-            }
-        }
     }
 
     /// Puts the leading bits of `t` in front of the next result.
