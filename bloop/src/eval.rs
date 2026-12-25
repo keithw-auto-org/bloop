@@ -16,8 +16,9 @@
 //!   it returns, since a result is a term and never refers to them.
 
 use crate::hash::{HashMap, Table};
-use crate::leap::{Call, LENGTHS, Leap, Leaps, PARTS};
+use crate::leap::{Call, LENGTHS, Leap, Leaps, Part};
 use crate::store::{Id, Moved, Node, Store};
+use std::ops::ControlFlow::{self, Break, Continue};
 
 /// A function's bodies: `[base, step0, step1]`.
 pub type Def = [Id; 3];
@@ -130,11 +131,6 @@ enum Step {
 
 /// The most leaps to be making at once, and the most work to do for one.
 const MOST_MAKING: u32 = 8;
-
-/// How often a leap has to be wanted before it's made, for each part of the
-/// second argument that it takes. One that takes everything is less likely to
-/// be of use again: to print a number for the second time, say.
-const WANTED: [u32; PARTS as usize] = [1, 1, 4];
 const MOST_WORK: u32 = 1 << 14;
 
 /// A leap goes to a term with fewer calls than this, written out in full. The
@@ -164,38 +160,47 @@ struct Machine<'a> {
 
 /// The normal form of `t`, unfolding calls of the functions in `defs`.
 pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> Id {
-    let (bindings, thunks, stack) = (Vec::new(), Vec::new(), Vec::new());
-    let (bits, copies) = (Vec::new(), Vec::new());
     memo.leaps.plan(store, defs);
-    let (making, more, depth) = (None, false, 0);
     let vars = [0, 1].map(|x| store.var(x));
-    let mut m = Machine {
-        store,
-        defs,
-        memo,
-        bindings,
-        thunks,
-        stack,
-        bits,
-        copies,
-        making,
-        more,
-        depth,
-        vars,
-    };
+    let mut m = Machine::new(store, defs, memo, vars);
     let mut control = Eval(t, None);
     loop {
-        control = match control {
-            Eval(t, env) => m.eval(t, env),
-            Return(v) => match m.stack.pop() {
-                Some(frame) => m.resume(frame, v),
-                None => return v,
-            },
+        match m.step(control) {
+            Continue(next) => control = next,
+            Break(v) => return v,
         }
     }
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
+    fn new(store: &'a mut Store, defs: &'a [Def], memo: &'a mut Memo, vars: [Id; 2]) -> Self {
+        Self {
+            store,
+            defs,
+            memo,
+            vars,
+            bindings: Vec::new(),
+            thunks: Vec::new(),
+            stack: Vec::new(),
+            bits: Vec::new(),
+            copies: Vec::new(),
+            making: None,
+            more: false,
+            depth: 0,
+        }
+    }
+
+    #[inline]
+    fn step(&mut self, control: Control) -> ControlFlow<Id, Control> {
+        Continue(match control {
+            Eval(t, env) => self.eval(t, env),
+            Return(v) => match self.stack.pop() {
+                Some(frame) => self.resume(frame, v),
+                None => return Break(v),
+            },
+        })
+    }
+
     fn eval(&mut self, t: Id, env: Env) -> Control {
         if self.store.is_literal(t) {
             return Return(t);
@@ -403,29 +408,29 @@ impl Machine<'_> {
             },
             b => b,
         };
-        for part in self.memo.leaps.plan_for(f).part[length]..PARTS {
+        for &part in self.memo.leaps.plan_for(f).part[length].candidates() {
             let (top, below) = match (part, b) {
-                (0, _) => (v1, b),
+                (Part::Unused, _) => (v1, b),
                 (_, Arg::Lazy(_)) => return Step::Need,
-                (1, Arg::Value(b)) => match self.store.split_at(b, 8, v1) {
+                (Part::Prefix, Arg::Value(b)) => match self.store.split_at(b, 8, v1) {
                     Some((top, below)) => (top, Arg::Value(below)),
                     None => continue,
                 },
-                (_, Arg::Value(whole)) if self.store.is_closed(whole) => (whole, b),
+                (Part::Whole, Arg::Value(whole)) if self.store.is_closed(whole) => (whole, b),
                 _ => return Step::Unfold,
             };
             let call = Call { f, a: bits, b: top };
             let Some((i, mut leap)) = self.memo.leaps.get(call) else { return Step::Unfold };
             if let Leap::Wanted(times) = leap {
-                if self.depth == MOST_MAKING || times < WANTED[usize::from(part)] {
+                if self.depth == MOST_MAKING || times < part.wanted() {
                     self.memo.leaps.set(i, Leap::Wanted(times + 1));
                     return Step::Unfold;
                 }
                 let made = self.make(call, length);
                 self.memo.leaps.set(i, made);
                 leap = made;
-                if let (Leap::More, 0) = (leap, part) {
-                    self.memo.leaps.plan_for(f).part[length] = 1;
+                if let (Leap::More, Part::Unused) = (leap, part) {
+                    self.memo.leaps.plan_for(f).part[length] = Part::Prefix;
                 }
             }
             if let Leap::To(to) = leap {
@@ -479,40 +484,25 @@ impl Machine<'_> {
 
     /// Makes a leap: normalizes the call, as far as its variables allow.
     fn make(&mut self, call: Call, length: usize) -> Leap {
-        let mut m = Machine {
-            store: &mut *self.store,
-            defs: self.defs,
-            memo: &mut *self.memo,
-            bindings: Vec::new(),
-            thunks: Vec::new(),
-            stack: Vec::new(),
-            bits: Vec::new(),
-            copies: Vec::new(),
-            making: Some((call.f, length)),
-            more: false,
-            depth: self.depth + 1,
-            vars: self.vars,
-        };
+        let mut m = Machine::new(self.store, self.defs, self.memo, self.vars);
+        m.making = Some((call.f, length));
+        m.depth = self.depth + 1;
         let mut control = m.apply(call.f, call.a, Arg::Value(call.b), 0);
         for work in 0..MOST_WORK {
-            control = match control {
-                Eval(t, env) => m.eval(t, env),
-                Return(v) => match m.stack.pop() {
-                    Some(frame) => m.resume(frame, v),
-                    None if m.more => return Leap::More,
-                    None if !m.small_and_linear(call.f, v) => break,
-                    None => {
-                        self.memo.leaps.plan_for(call.f).made(length, work);
-                        return self.again(call.f, v).unwrap_or(Leap::To(v));
-                    }
-                },
-            };
             if m.more {
                 return Leap::More;
             }
+            match m.step(control) {
+                Continue(next) => control = next,
+                Break(v) if !m.small_and_linear(call.f, v) => break,
+                Break(v) => {
+                    m.memo.leaps.plan_for(call.f).made(length, work);
+                    return m.again(call.f, v).unwrap_or(Leap::To(v));
+                }
+            }
         }
         // Whatever this function does, it isn't good at leaping.
-        self.memo.leaps.plan_for(call.f).shortest = LENGTHS.len();
+        m.memo.leaps.plan_for(call.f).shortest = LENGTHS.len();
         Leap::More
     }
 
@@ -534,10 +524,10 @@ impl Machine<'_> {
             },
             (Node::Var(_), None) => Arg::Value(code),
             (Node::Bit(..), Some(_)) => {
-                let (bits, head) = self.store.split_bits(code);
+                let head = self.store.skip_bits(code);
                 if let Node::Var(_) = self.store.node(head) {
                     if let Arg::Value(v) = self.suspend(head, env) {
-                        return Arg::Value(self.store.bits(&bits, v));
+                        return Arg::Value(self.store.copy_bits(code, v));
                     }
                 }
                 self.delay(code, env)

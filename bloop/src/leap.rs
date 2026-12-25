@@ -15,7 +15,33 @@ pub const LENGTHS: [u32; 2] = [1, 8];
 
 /// How much a leap takes of the call's second argument: nothing, its first
 /// eight bits, or everything.
-pub const PARTS: u8 = 3;
+#[derive(Clone, Copy)]
+pub enum Part {
+    Unused,
+    Prefix,
+    Whole,
+}
+
+impl Part {
+    /// Try the least specific pattern first.
+    pub fn candidates(self) -> &'static [Part] {
+        use Part::*;
+        match self {
+            Unused => &[Unused, Prefix, Whole],
+            Prefix => &[Prefix, Whole],
+            Whole => &[Whole],
+        }
+    }
+
+    /// Specializing on a whole value is less likely to pay off. For
+    /// example, many numbers are printed only twice.
+    pub fn wanted(self) -> u32 {
+        match self {
+            Part::Unused | Part::Prefix => 1,
+            Part::Whole => 4,
+        }
+    }
+}
 
 /// The call `fN a b`, where a is bits and then v0. And b is v1, or bits and
 /// then v1, or a term without variables.
@@ -58,7 +84,7 @@ pub struct Plan {
     /// The first of `LENGTHS` to use, or none if this is their number.
     pub shortest: usize,
     /// The least that leaps of each length take of the second argument.
-    pub part: [u8; LENGTHS.len()],
+    pub part: [Part; LENGTHS.len()],
     /// How many short leaps were made, and how much work they save together.
     short: (u32, u32),
     /// Each bit of its first argument is in front of its value: `append` is
@@ -120,7 +146,7 @@ impl Leaps {
             #[cfg(test)]
             let (shortest, copies) =
                 if self.off { (LENGTHS.len(), false) } else { (shortest, copies) };
-            let part = [0; LENGTHS.len()];
+            let part = [Part::Unused; LENGTHS.len()];
             self.plans.push(Plan { shortest, part, short: (0, 0), copies });
         }
     }
