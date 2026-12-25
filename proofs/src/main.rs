@@ -13,7 +13,7 @@
 //! Both commands use canonical ASCII for `.bloop` and packed bytes otherwise.
 
 use bloop_proofs::injective;
-use std::{env, fs, process::ExitCode};
+use std::{env, fs, process::ExitCode, thread};
 
 fn run(args: &[String]) -> Result<String, String> {
     let io = |path: &str, e: std::io::Error| format!("{path}: {e}");
@@ -45,7 +45,15 @@ fn run(args: &[String]) -> Result<String, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    match run(&args) {
+    // As in the bloop CLI, term decoding and traversal recurse on calls.
+    // Keep a worker panic distinguishable from a rejected certificate.
+    let result = thread::Builder::new()
+        .stack_size(1 << 30)
+        .spawn(move || run(&args))
+        .expect("spawn proof worker")
+        .join()
+        .expect("proof worker panicked");
+    match result {
         Ok(message) => {
             println!("{message}");
             ExitCode::SUCCESS

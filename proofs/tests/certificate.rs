@@ -4,32 +4,39 @@ use bloop::{Command, Term, check_bytes, decode, encode, pack, unpad};
 use bloop_proofs::injective::check;
 use std::{fs, path::Path, process::Command as Process};
 
-/// Runs the `bloop-proofs` command, and says whether it succeeded.
-fn run(command: &str, path: &Path) -> bool {
+/// Reject a panic or signal even when the file is supposed to fail.
+fn run(command: &str, path: &Path, expected: i32) {
     let mut process = Process::new(env!("CARGO_BIN_EXE_bloop-proofs"));
-    process.arg(command).arg(path).output().unwrap().status.success()
+    let output = process.arg(command).arg(path).output().unwrap();
+    assert_eq!(
+        output.status.code(), Some(expected),
+        "{command} {path:?}: {}", String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
 fn an_exported_certificate_stands_alone() {
     let directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let path = directory.join("injective.bin");
-    assert!(run("export", &path));
+    run("export", &path, 0);
     let certificate = fs::read(&path).unwrap();
     // It is an ordinary program, for any checker.
     check_bytes(&certificate).unwrap();
-    assert!(run("check", &path));
+    run("check", &path, 0);
 
     // The text is the same program.
     let text_path = directory.join("injective.bloop");
-    assert!(run("export", &text_path));
-    assert!(run("check", &text_path));
+    run("export", &text_path, 0);
+    run("check", &text_path, 0);
     let program = decode(&unpad(&certificate).unwrap()).unwrap();
     let text = fs::read_to_string(&text_path).unwrap();
     assert_eq!(bloop_ascii::parse(&text).unwrap(), program);
     // An ordinary valid program does not establish the requested theorems.
     fs::write(&text_path, "define e e e\n").unwrap();
-    assert!(!run("check", &text_path));
+    run("check", &text_path, 1);
+
+    fs::write(&text_path, "define e e").unwrap();
+    run("check", &text_path, 1);
 
     // A certificate for something else doesn't pass, even if its proof is right.
     let rejected = |program: Vec<Command>, why: &str| {
@@ -55,5 +62,5 @@ fn an_exported_certificate_stands_alone() {
 
     // A damaged file is an error, not a crash.
     fs::write(&path, &certificate[..certificate.len() / 2]).unwrap();
-    assert!(!run("check", &path));
+    run("check", &path, 1);
 }

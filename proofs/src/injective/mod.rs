@@ -153,11 +153,26 @@ mod tests {
     #[test]
     fn the_nul_test_is_right() {
         let mut p = Prover::new(definitions());
-        let characters = (0..128).map(|c| char::from(c).to_string());
+        // A full nonzero byte resets the scanner on an arbitrary suffix.
+        // Removing the final append of e needs only this one lemma.
+        let append = p.induct(bloop_ascii::functions::APPEND, &E, &V0, &[]);
+        p.rule(append);
+        for byte in 0..=u8::MAX {
+            let text = V0.after((0..8).map(|i| (byte >> i) & 1 == 1));
+            let t = p.simp(&one(NUL_FREE, &text));
+            let expected = if byte == 0 { E } else { one(NUL_FREE, &V0) };
+            assert_eq!(*t.r, expected, "byte {byte}");
+        }
+        for len in 0..8 {
+            for word in 0..(1u8 << len) {
+                let text = E.after((0..len).map(|i| (word >> i) & 1 == 1));
+                assert_eq!(*p.simp(&one(NUL_FREE, &text)).r, yes());
+            }
+        }
         // The second of these has 13 zeros in a row, but in two bytes.
         let texts = ["", "\u{1}@", "define e e e\n", "define\0", "\0define", "a\0b", "\u{1}\0@"];
-        for text in characters.chain(texts.map(String::from)) {
-            let t = p.simp(&one(NUL_FREE, &lit(&parser::ascii(&text), &E)));
+        for text in texts {
+            let t = p.simp(&one(NUL_FREE, &lit(&parser::ascii(text), &E)));
             let expected = if text.contains('\0') { E } else { yes() };
             assert_eq!(*t.r, expected, "{text:?}");
         }
