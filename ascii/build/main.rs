@@ -22,6 +22,11 @@ fn main() {
     let text = print::print(&printer.definitions).expect("definitions always have canonical text");
     fs::write(out.join("printer.bloop"), text).unwrap();
     let constant = |(name, f): &(&str, u32)| format!("pub const {name}: u32 = {f};\n");
-    let functions: String = printer.functions.iter().map(constant).collect();
-    fs::write(out.join("functions.rs"), functions).unwrap();
+    let constants: String = printer.functions.iter().map(constant).collect();
+    let all = format!(
+        "/// Every named function of `printer.bloop`, in order.\n\
+         pub const PRINTER_FUNCTIONS: &[(&str, u32)] = &{:?};\n",
+        printer.functions
+    );
+    fs::write(out.join("functions.rs"), constants + &all).unwrap();
 }

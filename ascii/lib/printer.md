@@ -67,22 +67,22 @@ of its own program.
 ## How it works
 
 The printer reads the program one bit at a time. Its state, the second
-argument of `f59`, has two parts:
+argument of `RUN`, has two parts:
 
-- **The text to print next,** as an index code, `(1 b)* 0`. `f59` prints it
-  with `f24` and passes the rest on, so each step can choose both its text
-  and its next state in one result.
+- **The text to print next,** as an index code, `(1 b)* 0`. `RUN` prints
+  it with `UNPAIR` and passes the rest on, so each step can choose both its
+  text and its next state in one result.
 - **A stack of 5-bit symbols,** saying what the grammar expects next, top
   first. While an index is being read, its bits so far follow its symbol,
   also as an index code, most recent bit first.
 
-On each input bit, `f59` takes the top symbol (`f21`) and the stack below it
-(`f6`), and dispatches on the symbol's code through a tree of functions,
-`f57` at the root down to `f27`–`f42`, one bit of the code per function.
+On each input bit, `RUN` takes the top symbol (`TAKE`) and the stack below
+it (`DROP`), and dispatches on the symbol's code through a tree of
+functions, one bit of the code per function, with `DISPATCH` at the root.
 Each leaf is an action for one symbol: given the input bit followed by the
 rest of the stack, it returns the text to print and the new stack.
 
-When the program ends, `f58` prints a final line feed if the stack is just
+When the program ends, `FINAL` prints a final line feed if the stack is just
 `NL` (a command has just finished), nothing if it is just `CMD` (the
 program is empty), and 0x00 otherwise.
 
@@ -110,33 +110,36 @@ program is empty), and 0x00 otherwise.
 
 An empty stack reads as `00000`, so it behaves as an error. A command
 pushes the symbols for its arguments, then `NL`. When an index ends, its
-numeral is printed in decimal with `f16`, after checking with `f26` that it
-has no trailing 0.
+numeral is printed in decimal with `DECIMAL`, after checking with `ACCOK`
+that it has no trailing 0.
 
 ## The functions
 
-| Function | Computes |
-| --- | --- |
-| `f17 x p` | lead: x's first bit (0 if x is empty), followed by p |
-| `f18 x e` | 1 if x starts with 0, else e |
-| `f19 x e` | 1 if x starts with 1, else e |
-| `f20 x p` | 1 if x and p are the same string, else e |
-| `f21 x p` | the first \|x\| bits of p, padded with 0s |
-| `f22 x p` | x reversed, followed by p |
-| `f23 x e` | the index code of the bits x |
-| `f24 x e` | the bits of an index code x |
-| `f25 x e` | what follows an index code x |
-| `f26 e p` | nonempty if the index code p has no trailing 0 |
-| `f27`–`f42` | dispatch on the last bit of a symbol code: the actions |
-| `f43`–`f57` | dispatch on the earlier bits; `f57` is the root |
-| `f58 e p` | the text printed at the end of a program, with stack p |
-| `f59 x p` | the text of the rest of a program x, in state p |
-| `f60 x e` | the canonical ASCII text of a program x |
+The names are the ones in `bloop_ascii::functions`, which has the functions
+of `decimal.bloop` too.
+
+| Function | Name | Computes |
+| --- | --- | --- |
+| `f17 x p` | `LEAD` | x's first bit (0 if x is empty), followed by p |
+| `f18 x e` | `STARTS0` | 1 if x starts with 0, else e |
+| `f19 x e` | `STARTS1` | 1 if x starts with 1, else e |
+| `f20 x p` | `EQUAL` | 1 if x and p are the same string, else e |
+| `f21 x p` | `TAKE` | the first \|x\| bits of p, padded with 0s |
+| `f22 x p` | `REVAPP` | x reversed, followed by p |
+| `f23 x e` | `PAIRS` | the index code of the bits x |
+| `f24 x e` | `UNPAIR` | the bits of an index code x |
+| `f25 x e` | `AFTER` | what follows an index code x |
+| `f26 e p` | `ACCOK` | nonempty if the index code p has no trailing 0 |
+| `f27`–`f42` | | dispatch on the last bit of a symbol code: the actions |
+| `f43`–`f57` | `DISPATCH`, the last | dispatch on the earlier bits, from the root |
+| `f58 e p` | `FINAL` | the text printed at the end of a program, with stack p |
+| `f59 x p` | `RUN` | the text of the rest of a program x, in state p |
+| `f60 x e` | `PRINT` | the canonical ASCII text of a program x |
 
 Functions written `f e p` take their argument second: their first argument
 is always `e`, so their definitions have one real body, the base case.
 
-`f24` and `f25` read an index code with their second argument recording
+`UNPAIR` and `AFTER` read an index code with their second argument recording
 whether the next bit is a marker or a bit. Each makes exactly one recursive
 call per bit. This keeps the work linear in the length of the code even
 with an evaluator that evaluates both branches of a conditional.

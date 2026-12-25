@@ -1,0 +1,75 @@
+//! `lib/printer.md` agrees with the code about the printer's symbols and functions.
+
+use bloop_ascii::functions::{DECIMAL, DISPATCH, PRINT, PRINTER_FUNCTIONS};
+use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS};
+
+const PRINTER_MD: &str = include_str!("../lib/printer.md");
+
+/// The first two cells of each row in the table after a heading.
+fn table(heading: &str) -> Vec<[&'static str; 2]> {
+    let (_, section) = PRINTER_MD.split_once(heading).expect(heading);
+    let rows = section.lines().skip_while(|line| !line.starts_with("| ---")).skip(1);
+    rows.take_while(|line| line.starts_with('|'))
+        .map(|line| {
+            let mut cells = line.split('|').skip(1).map(str::trim);
+            [cells.next().unwrap(), cells.next().unwrap()]
+        })
+        .collect()
+}
+
+#[test]
+fn symbols() {
+    assert!(PRINTER_MD.contains(&format!("{SYMBOL_BITS}-bit symbols")));
+    let mut symbols = SYMBOLS.iter();
+    for [codes, names] in table("## The symbols") {
+        // Each row has the next few symbols, and lists their codes, or gives
+        // the first and last of three or more.
+        let row: Vec<_> = names.split(", ").map(|_| symbols.next().expect(names)).collect();
+        let actual: Vec<_> = row.iter().map(|sym| format!("{sym:?}").to_uppercase()).collect();
+        assert_eq!(names, actual.join(", "));
+        let code: Vec<_> = row.iter().map(|sym| format!("`{}`", sym.code())).collect();
+        let actual = match &code[..] {
+            [first, _, .., last] => format!("{first}–{last}"),
+            _ => code.join(", "),
+        };
+        assert_eq!(codes, actual, "the codes of {names}");
+    }
+    assert_eq!(symbols.next(), None, "a symbol is missing");
+}
+
+#[test]
+fn functions() {
+    // The dispatch tree has a function for each proper prefix of a code. The
+    // longest prefixes come first, and the root comes last.
+    let longest = 1 << (SYMBOL_BITS - 1);
+    let first = DISPATCH + 2 - 2 * longest;
+    let mut expected = Vec::new();
+    for &(name, f) in PRINTER_FUNCTIONS {
+        if f == DISPATCH {
+            let (last, next) = (first + longest - 1, first + longest);
+            expected.push([format!("`f{first}`–`f{last}`"), String::new()]);
+            expected.push([format!("`f{next}`–`f{f}`"), format!("`{name}`, the last")]);
+        } else {
+            expected.push([format!("`f{f}`"), format!("`{name}`")]);
+        }
+    }
+    // A named function's first cell also shows its arguments.
+    let actual = table("## The functions").into_iter().map(|[call, name]| {
+        let f = call.split_once(' ').map_or(call.into(), |(f, _)| format!("{f}`"));
+        [f, name.to_string()]
+    });
+    assert_eq!(actual.collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn other_function_numbers() {
+    // Apart from that table, the only numbers are the printer's main function,
+    // and where the numbering of `decimal.bloop` and `printer.bloop` starts.
+    let allowed = [PRINT, 0, DECIMAL, DECIMAL + 1];
+    let outside = PRINTER_MD.lines().filter(|line| !line.starts_with("| `f"));
+    for word in outside.flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric())) {
+        if let Some(Ok(f)) = word.strip_prefix('f').map(str::parse) {
+            assert!(allowed.contains(&f), "{word} may go stale here; use its name");
+        }
+    }
+}
