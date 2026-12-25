@@ -1,7 +1,10 @@
 //! A small proof generator. It drives the checker one command at a time and
 //! asks it what each theorem says, so nothing here needs to be trusted.
 
-use bloop::{Checker, Command, Eqn, Fact, Step, Tail, Term};
+use crate::{AND, EQUAL};
+use bloop::{Case, Checker, Command, Eqn, Fact, Step, Tail, Term, encode, pack};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Which variables to split on, the preferred one first, and how many times each.
 pub type Splits = [(u32, u32)];
@@ -10,8 +13,8 @@ pub type Splits = [(u32, u32)];
 #[derive(Clone, Debug)]
 pub struct Thm {
     pub n: u32,
-    pub l: Term,
-    pub r: Term,
+    pub l: Rc<Term>,
+    pub r: Rc<Term>,
 }
 
 pub const E: Term = Term::e();
@@ -19,6 +22,7 @@ pub const V0: Term = Term::var(0);
 pub const V1: Term = Term::var(1);
 pub const V2: Term = Term::var(2);
 pub const V3: Term = Term::var(3);
+pub const V4: Term = Term::var(4);
 
 /// Marks places in a term, for `within`.
 pub const HOLE: Term = Term::var(9);
@@ -78,7 +82,7 @@ fn matches(p: &Term, t: &Term, s: &mut Bindings) -> bool {
 fn find(t: &Term, rules: &[&Thm], path: &mut Vec<Step>) -> Option<u32> {
     let depth = path.len();
     path.extend(vec![Step::S; t.bits.len()]);
-    if let Tail::Call(_, a, b) = &t.tail {
+    if let Tail::Call(f, a, b) = &t.tail {
         for (step, arg) in [(Step::A, a), (Step::B, b)] {
             path.push(step);
             if let Some(n) = find(arg, rules, path) {
@@ -86,9 +90,14 @@ fn find(t: &Term, rules: &[&Thm], path: &mut Vec<Step>) -> Option<u32> {
             }
             path.pop();
         }
-        let whole = Term { bits: Vec::new(), tail: t.tail.clone() };
-        if let Some(rule) = rules.iter().find(|r| matches(&r.l, &whole, &mut Vec::new())) {
-            return Some(rule.n);
+        // A rule's left side is a call, so its function has to be the same.
+        let same = |r: &&&Thm| matches!(&r.l.tail, Tail::Call(g, ..) if g == f);
+        let mut candidates = rules.iter().filter(same).peekable();
+        if candidates.peek().is_some() {
+            let whole = Term { bits: Vec::new(), tail: t.tail.clone() };
+            if let Some(rule) = candidates.find(|r| matches(&r.l, &whole, &mut Vec::new())) {
+                return Some(rule.n);
+            }
         }
     }
     path.truncate(depth);
@@ -119,6 +128,22 @@ fn stuck_on(t: &Term, vars: &mut Vec<u32>) {
     }
 }
 
+/// The first variable that `splits` allows splitting on and that calls in
+/// `terms` are stuck on, and the splits allowed after that.
+fn next_split(terms: &[&Term], splits: &Splits) -> Option<(u32, Vec<(u32, u32)>)> {
+    let mut vars = Vec::new();
+    terms.iter().for_each(|t| stuck_on(t, &mut vars));
+    let i = splits.iter().position(|(x, n)| *n > 0 && vars.contains(x))?;
+    let mut left = splits.to_vec();
+    left[i].1 -= 1;
+    Some((splits[i].0, left))
+}
+
+/// A command's encoding, to look it up by.
+fn key(cmd: &Command) -> Vec<u8> {
+    pack(&encode(std::slice::from_ref(cmd)))
+}
+
 pub struct Prover {
     checker: Checker,
     pub program: Vec<Command>,
@@ -126,6 +151,23 @@ pub struct Prover {
     thms: u32,
     /// Rewriting rules, used left to right after normalizing.
     pub rules: Vec<Thm>,
+    /// What each command so far made, by its encoding, and the first theorem
+    /// with each statement, so that nothing is defined or proved twice.
+    functions: HashMap<Vec<u8>, u32>,
+    theorems: HashMap<Vec<u8>, Thm>,
+    statements: HashMap<Vec<u8>, Thm>,
+    /// How to split, once it is set up.
+    cases: Option<Cases>,
+}
+
+/// What a proof by cases needs.
+#[derive(Clone)]
+struct Cases {
+    /// `keep x p` is p, whatever x is, and `keep v0 1 = 1`.
+    keep: u32,
+    kept: Thm,
+    /// `and (equal v0 v1) v0 = and (equal v0 v1) v1`.
+    replace: Thm,
 }
 
 impl Prover {
@@ -136,10 +178,15 @@ impl Prover {
             fns: 0,
             thms: 0,
             rules: Vec::new(),
+            functions: HashMap::new(),
+            theorems: HashMap::new(),
+            statements: HashMap::new(),
+            cases: None,
         };
         for cmd in program {
+            let Command::Define(bodies) = cmd else { panic!("not a definition") };
+            p.command(Command::Define(bodies));
             p.fns += 1;
-            p.command(cmd);
         }
         p
     }
@@ -152,19 +199,36 @@ impl Prover {
     }
 
     fn theorem(&mut self, cmd: Command) -> Thm {
+        let name = key(&cmd);
+        if let Some(t) = self.theorems.get(&name) {
+            return t.clone();
+        }
         self.command(cmd);
         let n = self.thms;
         self.thms += 1;
         let (l, r) = self.checker.statement(Eqn::Thm(n)).unwrap();
-        Thm { n, l, r }
+        let statement = Command::Qed(Eqn::Thm(0), l, r);
+        let stated = key(&statement);
+        let Command::Qed(_, l, r) = statement else { unreachable!() };
+        let new = || Thm { n, l: Rc::new(l), r: Rc::new(r) };
+        let t = self.statements.entry(stated).or_insert_with(new).clone();
+        self.theorems.insert(name, t.clone());
+        t
     }
 
     /// Defines a function, whose bodies may call it by the number given.
     pub fn define(&mut self, bodies: impl FnOnce(u32) -> [Term; 3]) -> u32 {
         let f = self.fns;
-        self.command(Command::Define(bodies(f)));
-        self.fns += 1;
-        f
+        let cmd = Command::Define(bodies(f));
+        let name = key(&cmd);
+        *self.functions.entry(name).or_insert_with(|| {
+            if let Err(e) = self.checker.run(&cmd) {
+                panic!("{e}\n{}", bloop_ascii::print(&[cmd]).unwrap());
+            }
+            self.program.push(cmd);
+            self.fns += 1;
+            f
+        })
     }
 
     /// Defines `f x p` by a table from the leading bits of `x`. In each
@@ -190,16 +254,22 @@ impl Prover {
     }
 
     pub fn qed(&mut self, t: &Thm) {
-        self.command(Command::Qed(Eqn::Thm(t.n), t.l.clone(), t.r.clone()));
+        self.command(Command::Qed(Eqn::Thm(t.n), (*t.l).clone(), (*t.r).clone()));
     }
 
     fn rewrite(&mut self, fact: Fact, path: Vec<Step>, by: Option<u32>) -> Thm {
         self.theorem(Command::Rewrite(fact, path, by.map(Eqn::Thm)))
     }
 
+    /// From `l = c`, where c has `t.l` at `path`, `l = c'` with `t.r` there.
+    fn then(&mut self, lc: &Thm, path: &[Step], t: &Thm) -> Thm {
+        let path = [&[Step::B], path].concat();
+        self.rewrite(Fact::Eqn(Eqn::Thm(lc.n)), path, Some(t.n))
+    }
+
     /// From `l = r`, `r = l`.
     pub fn sym(&mut self, t: &Thm) -> Thm {
-        self.rewrite(Fact::Term(t.l.clone()), vec![Step::A], Some(t.n))
+        self.rewrite(Fact::Term((*t.l).clone()), vec![Step::A], Some(t.n))
     }
 
     /// From `a = b` and `b = c`, `a = c`.
@@ -211,7 +281,7 @@ impl Prover {
     /// An instance of `t`.
     pub fn inst(&mut self, t: &Thm, s: &[(u32, Term)]) -> Thm {
         let new = self.rewrite(Fact::Term(subst(&t.l, s)), vec![Step::B], Some(t.n));
-        assert_eq!(new.r, subst(&t.r, s), "an instance needs every variable on the left");
+        assert_eq!(*new.r, subst(&t.r, s), "an instance needs every variable on the left");
         new
     }
 
@@ -231,7 +301,6 @@ impl Prover {
 
     /// Proves `l = r` by simplifying both sides and splitting on the first
     /// characters of the variables that block them, as `splits` allows.
-    /// Splitting needs `l` and `r` to use only `v0` and `v1`.
     pub fn prove(&mut self, l: &Term, r: &Term, splits: &Splits) -> Thm {
         match self.try_prove(l, r, splits) {
             Ok(t) => t,
@@ -245,35 +314,99 @@ impl Prover {
             let b = self.sym(&b);
             return Ok(self.trans(&a, &b));
         }
-        let mut vars = Vec::new();
-        stuck_on(&a.r, &mut vars);
-        stuck_on(&b.r, &mut vars);
-        let stuck = || format!("stuck at\n  {}\n  {}", show(&a.r), show(&b.r));
-        let Some(i) = splits.iter().position(|(x, n)| *n > 0 && vars.contains(x)) else {
-            return Err(stuck());
+        let Some(cases) = self.cases.clone() else {
+            return self.split_by_definition(l, r, splits);
         };
-        let mut left = splits.to_vec();
-        left[i].1 -= 1;
-        self.split(l, r, splits[i].0, &left)
+        let same = self.same_by_cases(&cases, l, r, splits)?;
+        // From `equal l r = 1`, `l = r`: replace l under that condition.
+        let equal: &Term = &same.l;
+        let [on_l, on_r] = [l, r].map(|side| {
+            let whole = call(AND, equal, side);
+            let t = self.rewrite(Fact::Term(whole), vec![Step::B, Step::A], Some(same.n));
+            let and1 = Some(Eqn::Fn(AND, Case::One));
+            self.theorem(Command::Rewrite(Fact::Eqn(Eqn::Thm(t.n)), vec![Step::B], and1))
+        });
+        let replace = self.inst(&cases.replace, &[(0, l.clone()), (1, r.clone())]);
+        let t = self.join(&on_l, &replace);
+        Ok(self.trans(&t, &on_r))
     }
 
-    /// Proves `l = r` by cases on whether `x` is empty or starts with 0 or 1.
-    pub fn split(&mut self, l: &Term, r: &Term, x: u32, splits: &Splits) -> Result<Thm, String> {
+    /// Proves `equal l r = 1`, splitting on variables as `splits` allows.
+    fn same_by_cases(
+        &mut self,
+        cases: &Cases,
+        l: &Term,
+        r: &Term,
+        splits: &Splits,
+    ) -> Result<Thm, String> {
+        let equal = call(EQUAL, l, r);
+        let t = self.simp(&equal);
+        if *t.r == lit("1", &E) {
+            return Ok(t);
+        }
+        let (x, left) = next_split(&[&t.r], splits)
+            .ok_or_else(|| format!("stuck at\n  {}", show(&t.r)))?;
+        // An induction is on v0, so swap x with it.
+        if x != 0 {
+            let swap = [(0, Term::var(x)), (x, V0)];
+            let swapped: Vec<_> = splits
+                .iter()
+                .map(|(y, n)| (if *y == x { 0 } else if *y == 0 { x } else { *y }, *n))
+                .collect();
+            let [l, r] = [l, r].map(|side| subst(side, &swap));
+            let t = self.same_by_cases(cases, &l, &r, &swapped)?;
+            return Ok(self.inst(&t, &swap));
+        }
+        let mut facts = Vec::new();
+        for shape in [E, lit("0", &V0), lit("1", &V0)] {
+            let s = [(0, shape.clone())];
+            let fact = self.same_by_cases(cases, &subst(l, &s), &subst(r, &s), &left);
+            let fact = fact.map_err(|e| format!("when v0 is {}: {e}", show(&shape)))?;
+            facts.push(Fact::Eqn(Eqn::Thm(fact.n)));
+        }
+        let t = self.induct_with(cases.keep, &lit("1", &E), &equal, facts.try_into().unwrap());
+        let t = self.sym(&t);
+        Ok(self.then(&t, &[], &cases.kept))
+    }
+
+    /// `and (equal v0 v1) v0 = and (equal v0 v1) v1`, once cases are set up.
+    pub fn replace(&self) -> Thm {
+        self.cases.as_ref().expect("cases are set up").replace.clone()
+    }
+
+    /// Sets up proofs by cases, given `and (equal v0 v1) v0 = and (equal v0 v1) v1`,
+    /// and the rule `equal v0 v0 = 1`. Until then, each split defines a function,
+    /// and works only for terms with no variables but v0 and v1.
+    pub fn use_cases(&mut self, replace: Thm) {
+        let keep = self.define(|_| [V1, V1, V1]);
+        let kept = self.induct(keep, &lit("1", &E), &lit("1", &E), &[]);
+        self.cases = Some(Cases { keep, kept, replace });
+    }
+
+    /// Proves `l = r` by cases on a variable that blocks them, using a
+    /// function defined to have r's three cases, which equals both l and r.
+    fn split_by_definition(
+        &mut self,
+        l: &Term,
+        r: &Term,
+        splits: &Splits,
+    ) -> Result<Thm, String> {
+        let (a, b) = (self.simp(l), self.simp(r));
+        let (x, left) = next_split(&[&a.r, &b.r], splits)
+            .ok_or_else(|| format!("stuck at\n  {}\n  {}", show(&a.r), show(&b.r)))?;
         if x == 1 {
             let swap = [(0, V1), (1, V0)];
             let swapped: Vec<_> = splits.iter().map(|(x, n)| (1 - x, *n)).collect();
-            let t = self.split(&subst(l, &swap), &subst(r, &swap), 0, &swapped)?;
+            let t = self.try_prove(&subst(l, &swap), &subst(r, &swap), &swapped)?;
             return Ok(self.inst(&t, &swap));
         }
         let shapes = [E, lit("0", &V0), lit("1", &V0)];
         let mut facts = Vec::new();
         for shape in &shapes {
             let s = [(0, shape.clone())];
-            let fact = self.try_prove(&subst(l, &s), &subst(r, &s), splits);
-            let fact = fact.map_err(|e| format!("when v0 is {}: {e}", show(shape)))?;
+            let fact = self.try_prove(&subst(l, &s), &subst(r, &s), &left)?;
             facts.push(Fact::Eqn(Eqn::Thm(fact.n)));
         }
-        // A function defined to have r's three cases equals both l and r.
         let cases = shapes.map(|shape| subst(r, &[(0, shape)]));
         let k = self.define(|_| cases.clone());
         let is_l = self.induct_with(k, &V1, l, facts.try_into().unwrap());
@@ -320,7 +453,7 @@ impl Prover {
 
     /// From `l = r`, `c[l] = c[r]`, where `c` marks the places with `v9`.
     pub fn within(&mut self, c: &Term, t: &Thm) -> Thm {
-        let mut fact = Fact::Term(subst(c, &[(9, t.l.clone())]));
+        let mut fact = Fact::Term(subst(c, &[(9, (*t.l).clone())]));
         let mut new = None;
         for path in holes(c, &[Step::B]) {
             let thm = self.rewrite(fact, path, Some(t.n));

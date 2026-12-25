@@ -2,7 +2,7 @@
 //! as rewriting rules.
 
 use crate::prover::*;
-use crate::{AFTER, AND, APP, NOT, PAIRS, REVAPP, UNPAIR};
+use crate::{AFTER, AND, APP, EQUAL, NOT, PAIRS, REVAPP, STARTS0, STARTS1, TAIL, UNPAIR};
 use bloop::Term;
 
 pub fn app(a: &Term, b: &Term) -> Term {
@@ -56,9 +56,13 @@ impl Strings {
         p.rule_back(&t);
         p.prove_rule(&and(&V0, &V0), &V0, &[(0, 1)]);
 
+        let always = p.define(|f| [yes(), one(f, &V0), one(f, &V0)]);
+        let replace = equality(p, always);
+        p.use_cases(replace);
+
         // Pairs of strings, which unpair and after take apart.
         let px = p.define(|f| [E, lit("10", &one(f, &V0)), lit("11", &one(f, &V0))]);
-        let s = Strings { px, rev: 0, always: 0, then: 0 };
+        let s = Strings { px, rev: 0, always, then: 0 };
         p.both_rule(PAIRS, &V1, &one(PAIRS, &V0), &s.pair(&V0, &E), &[]);
         p.both_rule(APP, &E, &one(UNPAIR, &s.pair(&V0, &V1)), &V0, &[]);
         let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
@@ -78,16 +82,39 @@ impl Strings {
         let t = p.induct(REVAPP, &V1, &app(&one(rev, &V0), &V1), &[]);
         p.rule(t);
 
-        let always = p.define(|f| [yes(), one(f, &V0), one(f, &V0)]);
         let then = p.define(|_| [E, E, tagged(&app(&V1, &V0))]);
         distribute(p, |z| call(then, z, &V2));
-        Strings { rev, always, then, ..s }
+        Strings { rev, then, ..s }
     }
 
     /// The pair of a and b: `pairs a`, then b.
     pub fn pair(&self, a: &Term, b: &Term) -> Term {
         app(&one(self.px, a), &lit("0", b))
     }
+}
+
+/// Proves what equality needs to say: that a string equals itself, that the
+/// answer is e or 1, and that if two strings are equal, one can replace the other.
+fn equality(p: &mut Prover, always: u32) -> Thm {
+    let same = call(EQUAL, &V0, &V1);
+    p.both_rule(always, &V1, &call(EQUAL, &V0, &V0), &yes(), &[]);
+    p.both_rule(EQUAL, &V1, &and(&same, &yes()), &same, &[(1, 1)]);
+    // Both sides are found by comparing a bit, then the rest: `keep b z` puts
+    // the bit back in front of z, which is marked with a 1 if there is one.
+    let keep = p.define(|_| [E, E, tagged(&app(&V1, &V0))]);
+    distribute(p, |z| call(keep, z, &V2));
+    let f = p.define(|f| {
+        let go = |starts, b| {
+            let rest = call(f, &V0, &one(TAIL, &V1));
+            and(&one(starts, &V1), &call(keep, &rest, &lit(b, &E)))
+        };
+        [and(&not(&V1), &yes()), go(STARTS0, "0"), go(STARTS1, "1")]
+    });
+    let [l, r] = [V0, V1].map(|v| and(&same, &tagged(&v)));
+    let marked = p.both(f, &V1, &l, &r, &[(1, 1)]);
+    distribute(p, |z| one(TAIL, z));
+    let t = p.within(&one(TAIL, &HOLE), &marked);
+    p.simplify(&t)
 }
 
 /// The two parts of a pair.

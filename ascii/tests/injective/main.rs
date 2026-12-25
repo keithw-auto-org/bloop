@@ -31,7 +31,7 @@ mod strings;
 use bloop::{Command, Eqn, Tail, Term, check_bits, encode};
 use bloop_ascii::{PRINT, PRINTER, parse, print};
 use prover::*;
-use strings::{Strings, and, not, tagged, yes};
+use strings::{Strings, and, yes};
 
 // The functions that `decimal.md` and `printer.md` describe.
 const TAIL: u32 = 0;
@@ -90,7 +90,7 @@ fn proof() -> Vec<Command> {
     numerals::nul_free_rules(&mut p, &n);
     let parser = parser::Parser::new(&mut p, n.value);
     let (undone, text, start) = printer::parsing_undoes_printing(&mut p, s, &n, &parser);
-    let t = injective(&mut p, s, &parser, undone, &text, &start);
+    let t = injective(&mut p, &parser, undone, &text, &start);
     p.qed(&t);
     p.finish(count)
 }
@@ -98,7 +98,6 @@ fn proof() -> Vec<Command> {
 /// From `parsing_undoes_printing`, the statement.
 fn injective(
     p: &mut Prover,
-    s: Strings,
     parser: &parser::Parser,
     undone: Thm,
     text: &Term,
@@ -107,18 +106,7 @@ fn injective(
     p.rule(undone);
     let equal = |a: &Term, b: &Term| call(EQUAL, a, b);
     let same = equal(&V0, &V1);
-    p.both_rule(s.always, &V1, &equal(&V0, &V0), &yes(), &[]);
-    p.both_rule(EQUAL, &V1, &and(&same, &yes()), &same, &[(1, 1)]);
-    // If two strings are equal, one can replace the other.
-    let f = p.define(|f| {
-        let go = |starts, b| {
-            let rest = call(f, &V0, &one(TAIL, &V1));
-            and(&one(starts, &V1), &call(s.then, &rest, &lit(b, &E)))
-        };
-        [and(&not(&V1), &yes()), go(STARTS0, "0"), go(STARTS1, "1")]
-    });
-    let [l, r] = [V0, V1].map(|v| and(&same, &tagged(&v)));
-    let replace = p.both(f, &V1, &l, &r, &[(1, 1)]);
+    let replace = p.replace();
 
     let texts = [V0, V1].map(|v| subst(text, &[(0, v)]));
     let nul_free = one(NUL_FREE, &texts[0]);
@@ -127,15 +115,15 @@ fn injective(
 
     // If the texts are the same, without a NUL, then so are the programs:
     // both sides of `replace_text`, parsed.
-    let parsed = and(&one(NUL_FREE, &HOLE), &tagged(&parser.parse(&HOLE, start)));
+    let parsed = and(&one(NUL_FREE, &HOLE), &parser.parse(&HOLE, start));
     let t = given(p, &replace_text, &parsed, &[]);
     let no_nul = given(p, &replace_text, &one(NUL_FREE, &HOLE), &[]);
     let no_nul = p.sym(&no_nul);
-    let no_nul = p.within(&and(&HOLE, &tagged(&V1)), &no_nul);
+    let no_nul = p.within(&and(&HOLE, &V1), &no_nul);
     let no_nul = p.simplify(&no_nul);
     let t = p.trans(&t, &no_nul);
     let condition = and(&same_text, &nul_free);
-    let [l, r] = [V0, V1].map(|v| p.simp(&and(&condition, &tagged(&v))));
+    let [l, r] = [V0, V1].map(|v| p.simp(&and(&condition, &v)));
     let t = p.trans(&l, &t);
     let r = p.sym(&r);
     let t = p.trans(&t, &r);
@@ -171,10 +159,10 @@ fn injective(
     p.trans(&t, &r)
 }
 
-/// From `and g 1.u = and g 1.w`, `and g c(u) = and g c(w)`, where `c` marks
+/// From `and g u = and g w`, `and g c(u) = and g c(w)`, where `c` marks
 /// the places with `HOLE`. It may use v2, which then gets a value in `s`.
 fn given(p: &mut Prover, t: &Thm, c: &Term, s: &[(u32, Term)]) -> Thm {
-    let at = |z: &Term| subst(c, &[(9, one(TAIL, z))]);
+    let at = |z: &Term| subst(c, &[(9, z.clone())]);
     let inside = p.induct(AND, &at(&V1), &and(&V0, &at(&and(&V0, &V1))), &[]);
     let (Tail::Call(_, g, u), Tail::Call(_, _, w)) = (&t.l.tail, &t.r.tail) else {
         panic!("not an implication: {}", show(&t.l))
@@ -217,6 +205,6 @@ fn the_nul_test_is_right() {
     let texts = ["", "\u{1}@", "define e e e\n", "define\0", "\0define", "a\0b", "\u{1}\0@"];
     for text in characters.chain(texts.map(String::from)) {
         let t = p.simp(&one(NUL_FREE, &lit(&parser::ascii(&text), &E)));
-        assert_eq!(t.r, if text.contains('\0') { E } else { yes() }, "{text:?}");
+        assert_eq!(*t.r, if text.contains('\0') { E } else { yes() }, "{text:?}");
     }
 }

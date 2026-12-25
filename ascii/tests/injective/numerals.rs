@@ -172,7 +172,7 @@ impl Numerals {
             ["0", "1"].map(|c| one(of, &call(DOUBLE, &V0, &lit(c, &one(twice, &V1)))));
         let l = and(&valid, &tagged(&s.pair(&a, &b)));
         let r = and(&valid, &tagged(&s.pair(&is[0], &is[1])));
-        let base = p.simp(&subst(&r, &[(0, E)])).r;
+        let base = p.simp(&subst(&r, &[(0, E)])).r.as_ref().clone();
         let f = p.define(|f| {
             let end = and(&one(self.digit, &V1), &call(end_digit, &one(f, &V0), &V1));
             [base, end, call(f, &V0, &lit("1", &V1))]
@@ -215,26 +215,19 @@ impl Numerals {
     pub fn read_digits(&self, p: &mut Prover, read: impl Fn(&Term, &Term) -> Term) {
         let s = self.s;
         let digit = one(self.digit, &V0);
-        // One digit, under another condition n.
-        let [n, rest] = parts(&V1);
-        let [t, data] = parts(&rest);
-        let gained = app(&one(s.px, &app(&one(s.rev, &V0), &lit("0", &E))), &data);
-        let l = and(&digit, &and(&n, &tagged(&read(&app(&one(BYTE, &V0), &t), &data))));
-        let r = and(&digit, &and(&n, &tagged(&read(&t, &gained))));
+        // One digit, under another condition v1, with text v2 and data v3.
+        let gained = app(&one(s.px, &app(&one(s.rev, &V0), &lit("0", &E))), &V3);
+        let l = and(&digit, &and(&V1, &tagged(&read(&app(&one(BYTE, &V0), &V2), &V3))));
+        let r = and(&digit, &and(&V1, &tagged(&read(&V2, &gained))));
         let t = p.prove(&l, &r, &[(0, 11)]);
-        let t = p.inst(&t, &[(1, s.pair(&V1, &s.pair(&V2, &V3)))]);
         let t = p.simplify(&t);
         p.rule(t);
         // Before any of a digit is read, nothing is gained.
-        let [t, data] = parts(&V1);
-        let gained = app(&one(s.px, &one(s.rev, &V0)), &data);
-        let l = and(&not(&V0), &tagged(&read(&t, &gained)));
-        let r = and(&not(&V0), &tagged(&read(&t, &data)));
+        let gained = app(&one(s.px, &one(s.rev, &V0)), &V2);
+        let l = and(&not(&V0), &tagged(&read(&V1, &gained)));
+        let r = and(&not(&V0), &tagged(&read(&V1, &V2)));
         if l != r {
-            let t = p.prove(&l, &r, &[(0, 1)]);
-            let t = p.inst(&t, &[(1, s.pair(&V1, &V2))]);
-            let t = p.simplify(&t);
-            p.rule(t);
+            p.prove_rule(&l, &r, &[(0, 1)]);
         }
         // A valid list. The parameter holds the ones read so far of the
         // current digit, the data, and the text after the digits.

@@ -5,7 +5,7 @@ use crate::numerals::Numerals;
 use crate::parser::{Parser, ascii, syms};
 use crate::prover::*;
 use crate::strings::*;
-use crate::{AFTER, DISPATCH, DROP, FINAL, NUL_FREE, PAIRS, PRINT, REVAPP, RUN, TAKE, UNPAIR};
+use crate::{AFTER, DISPATCH, DROP, FINAL, NUL_FREE, PAIRS, PRINT, REVAPP, RUN, TAIL, TAKE, UNPAIR};
 use bloop::Term;
 
 /// What may come next on the printer's stack: a list of terms and facts, then
@@ -62,7 +62,7 @@ impl Printer {
         let mut rows = vec![(syms("Case"), list)];
         for name in ["TermF", "Fact", "PathS", "Nl"] {
             let below = call(stack, &lit(&syms(name), &V0), &lit(ANY, &E));
-            rows.push((syms(name), p.simp(&below).r));
+            rows.push((syms(name), p.simp(&below).r.as_ref().clone()));
         }
         let after_number = p.table(&rows, &E);
         Printer { text, stack, after_number, after_call, after_function }
@@ -128,7 +128,7 @@ struct CatchUp {
 }
 
 impl CatchUp {
-    fn prove(&self, p: &mut Prover, s: Strings, parser: &Parser, text: u32) -> Thm {
+    fn prove(&self, p: &mut Prover, parser: &Parser, text: u32) -> Thm {
         let begins = self.begins;
         let printed = call(text, &V0, &V1);
         let good = one(NUL_FREE, &printed);
@@ -138,19 +138,13 @@ impl CatchUp {
         let on_stack = 5 * self.symbols.max(1);
         let begun = p.prove(&l, &r, &[(1, on_stack), (0, 5), (1, 1)]);
 
-        // Any text t that begins with one will do, under any condition n. To
-        // split on the stack, make it v0 and pack the rest.
-        let [n, rest] = parts(&V1);
-        let [digits, t] = parts(&rest);
-        let at = |u: &Term| subst(u, &[(1, V0), (2, digits.clone())]);
-        let when = |u: &Term| {
-            and(&at(&self.stack), &and(&n, &and(&one(begins, &t), &tagged(u))))
-        };
-        let l = when(&parser.parse(&t, &at(&self.state)));
-        let r = when(&app(&at(&self.out), &parser.parse(&t, &lit("0", &V0))));
-        let any_text = p.prove(&l, &r, &[(0, 5 * self.symbols)]);
-        let packed = s.pair(&good, &s.pair(&V2, &printed));
-        let t = p.inst(&any_text, &[(0, V1), (1, packed)]);
+        // Any text t that begins with one will do, under any condition n.
+        let (n, t) = (V3, V4);
+        let when = |u: &Term| and(&self.stack, &and(&n, &and(&one(begins, &t), &tagged(u))));
+        let l = when(&parser.parse(&t, &self.state));
+        let r = when(&app(&self.out, &parser.parse(&t, &lit("0", &V1))));
+        let any_text = p.prove(&l, &r, &[(1, 5 * self.symbols)]);
+        let t = p.inst(&any_text, &[(3, good.clone()), (4, printed.clone())]);
         let caught_up = p.simplify(&t);
 
         // Put the two together.
@@ -230,7 +224,7 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     let all = simple.into_iter().chain(numbers).enumerate();
     for (i, (begins, stack, state, out, symbols)) in all {
         let case = CatchUp { begins, stack, state, out, symbols };
-        let t = case.prove(p, s, parser, printer.text);
+        let t = case.prove(p, parser, printer.text);
         if i >= count {
             // The number 0 is printed as a digit outright.
             let zero = p.inst(&t, &[(2, lit("0", &E))]);
@@ -397,7 +391,7 @@ impl Follow {
     }
 }
 
-/// Proves that parsing undoes printing: `and n 1.(parse t start) = and n 1.x`,
+/// Proves that parsing undoes printing: `and n (parse t start) = and n x`,
 /// where t is the printer's text for x, and n is whether it has no NUL.
 ///
 /// Also adds a rule that rewrites `print x` to the term for t that this is
@@ -436,7 +430,8 @@ pub fn parsing_undoes_printing(
 
     let start = lit(&format!("{WITHIN}{}", syms("Cmd")), &E);
     let t = p.inst(&every_state, &[(1, start)]);
-    let undone = p.simplify(&t);
+    let undone = p.within(&one(TAIL, &HOLE), &t);
+    let undone = p.simplify(&undone);
     let text = call(printer.text, &V0, &lit(&syms("Cmd"), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
     (undone, text, lit(&format!("{}{}", parser.line, syms("Nl")), &E))
