@@ -1,3 +1,3 @@
 [workspace]
-members = ["bloop", "ascii"]
+members = ["bloop", "ascii", "prove", "proofs"]
 resolver = "3"

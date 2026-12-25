@@ -1,7 +1,24 @@
-//! A small proof generator. It drives the checker one command at a time and
-//! asks it what each theorem says, so nothing here needs to be trusted.
+//! Tactics for generating Bloop proofs.
+//!
+//! A `Prover` builds a proof one command at a time. It runs each command in a
+//! checker as it goes and asks the checker what each new theorem says, so it
+//! never has to work that out itself. Nothing here needs to be trusted: what
+//! matters is that the checker accepts the finished proof, and what its `qed`s
+//! say. A tactic that can't do its job panics and says where it got stuck.
+//!
+//! - `inst`, `sym`, `trans`, `join` and `within` make new equations from old:
+//!   by substitution, by symmetry and transitivity, and inside a larger term.
+//! - `simp` normalizes a term and rewrites it with the rules added so far.
+//! - `prove` simplifies both sides of an equation, and splits into cases on
+//!   the variables that block them. See `use_cases`.
+//! - `induct` proves that a term follows a function's recursion, and `both`
+//!   that two terms do, so that they are equal.
+//! - `define` and `table` define functions.
+//! - `finish` gives the proof, without anything that its `qed`s don't need.
+//!
+//! Terms use `v0` for the variable of an induction. Nothing is defined or
+//! proved twice: doing it again gives what was made the first time.
 
-use crate::{AND, EQUAL};
 use bloop::{Case, Checker, Command, Eqn, Fact, Step, Tail, Term, encode, pack};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -139,18 +156,33 @@ fn next_split(terms: &[&Term], splits: &Splits) -> Option<(u32, Vec<(u32, u32)>)
     Some((splits[i].0, left))
 }
 
+/// A finished proof.
+pub struct Proof {
+    pub program: Vec<Command>,
+    fns: Vec<u32>,
+}
+
+impl Proof {
+    /// The number in the finished proof of a function that it needs, given
+    /// the number that `define` or `table` returned.
+    pub fn function(&self, f: u32) -> u32 {
+        self.fns[f as usize]
+    }
+}
+
 /// A command's encoding, to look it up by.
 fn key(cmd: &Command) -> Vec<u8> {
     pack(&encode(std::slice::from_ref(cmd)))
 }
 
+/// A proof in progress.
 pub struct Prover {
     checker: Checker,
-    pub program: Vec<Command>,
+    program: Vec<Command>,
     fns: u32,
     thms: u32,
     /// Rewriting rules, used left to right after normalizing.
-    pub rules: Vec<Thm>,
+    rules: Vec<Thm>,
     /// What each command so far made, by its encoding, and the first theorem
     /// with each statement, so that nothing is defined or proved twice.
     functions: HashMap<Vec<u8>, u32>,
@@ -163,6 +195,9 @@ pub struct Prover {
 /// What a proof by cases needs.
 #[derive(Clone)]
 struct Cases {
+    /// The functions `and` and `equal`.
+    and: u32,
+    equal: u32,
     /// `keep x p` is p, whatever x is, and `keep v0 1 = 1`.
     keep: u32,
     kept: Thm,
@@ -171,6 +206,7 @@ struct Cases {
 }
 
 impl Prover {
+    /// Starts a proof with some definitions.
     pub fn new(program: Vec<Command>) -> Prover {
         let mut p = Prover {
             checker: Checker::default(),
@@ -253,6 +289,7 @@ impl Prover {
         self.define(|_| [default.clone(), s0, s1])
     }
 
+    /// States `t` in the proof, for a reader to find.
     pub fn qed(&mut self, t: &Thm) {
         self.command(Command::Qed(Eqn::Thm(t.n), (*t.l).clone(), (*t.r).clone()));
     }
@@ -321,9 +358,9 @@ impl Prover {
         // From `equal l r = 1`, `l = r`: replace l under that condition.
         let equal: &Term = &same.l;
         let [on_l, on_r] = [l, r].map(|side| {
-            let whole = call(AND, equal, side);
+            let whole = call(cases.and, equal, side);
             let t = self.rewrite(Fact::Term(whole), vec![Step::B, Step::A], Some(same.n));
-            let and1 = Some(Eqn::Fn(AND, Case::One));
+            let and1 = Some(Eqn::Fn(cases.and, Case::One));
             self.theorem(Command::Rewrite(Fact::Eqn(Eqn::Thm(t.n)), vec![Step::B], and1))
         });
         let replace = self.inst(&cases.replace, &[(0, l.clone()), (1, r.clone())]);
@@ -339,7 +376,7 @@ impl Prover {
         r: &Term,
         splits: &Splits,
     ) -> Result<Thm, String> {
-        let equal = call(EQUAL, l, r);
+        let equal = call(cases.equal, l, r);
         let t = self.simp(&equal);
         if *t.r == lit("1", &E) {
             return Ok(t);
@@ -374,13 +411,20 @@ impl Prover {
         self.cases.as_ref().expect("cases are set up").replace.clone()
     }
 
-    /// Sets up proofs by cases, given `and (equal v0 v1) v0 = and (equal v0 v1) v1`,
-    /// and the rule `equal v0 v0 = 1`. Until then, each split defines a function,
-    /// and works only for terms with no variables but v0 and v1.
-    pub fn use_cases(&mut self, replace: Thm) {
+    /// Sets up proofs by cases, which prove `l = r` as `equal l r = 1`.
+    ///
+    /// `and` and `equal` are functions: `and a b` is b if a is nonempty, and
+    /// otherwise empty, and `equal a b` is 1 if a and b are the same, and
+    /// otherwise empty. This needs the rule `equal v0 v0 = 1`, and `replace`,
+    /// which says `and (equal v0 v1) v0 = and (equal v0 v1) v1`.
+    ///
+    /// Until this is called, every split defines a function of its own, and
+    /// works only for terms with no variables but v0 and v1. That is enough
+    /// to prove what this needs.
+    pub fn use_cases(&mut self, and: u32, equal: u32, replace: Thm) {
         let keep = self.define(|_| [V1, V1, V1]);
         let kept = self.induct(keep, &lit("1", &E), &lit("1", &E), &[]);
-        self.cases = Some(Cases { keep, kept, replace });
+        self.cases = Some(Cases { and, equal, keep, kept, replace });
     }
 
     /// Proves `l = r` by cases on a variable that blocks them, using a
@@ -493,19 +537,18 @@ impl Prover {
         self.rule(t);
     }
 
-    /// The program, without the definitions from `f{keep}` on and the
-    /// theorems that its last command doesn't need.
-    pub fn finish(self, keep: usize) -> Vec<Command> {
+    /// The proof, without the definitions from `f{keep}` on, and the theorems,
+    /// that none of its `qed`s need. The rest are numbered again, in order.
+    pub fn finish(self, keep: usize) -> Proof {
         let (mut fns, mut thms) = (Vec::new(), Vec::new()); // where each is made
+        let mut needed = vec![false; self.program.len()];
         for (i, cmd) in self.program.iter().enumerate() {
             match cmd {
                 Command::Define(_) => fns.push(i),
                 Command::Rewrite(..) | Command::Induct(..) => thms.push(i),
-                Command::Qed(..) => {}
+                Command::Qed(..) => needed[i] = true,
             }
         }
-        let mut needed = vec![false; self.program.len()];
-        *needed.last_mut().unwrap() = true;
         fns.iter().take(keep).for_each(|i| needed[*i] = true);
         for i in (0..self.program.len()).rev() {
             if needed[i] {
@@ -531,13 +574,13 @@ impl Prover {
         };
         let (fns, thms) = (count(&fns), count(&thms));
         let kept = self.program.iter().zip(&needed).filter(|(_, needed)| **needed);
-        kept.map(|(cmd, _)| {
+        let program = kept.map(|(cmd, _)| {
             renumber(cmd, &mut |name| match name {
                 Name::Fn(f) => fns[f as usize],
                 Name::Thm(n) => thms[n as usize],
             })
-        })
-        .collect()
+        });
+        Proof { program: program.collect(), fns }
     }
 
     /// From `1.l = 1.r`, `l = r`. `tail` is the function that drops a bit.
@@ -607,6 +650,7 @@ fn hypothesis(f: u32, p: &Term, t: &Term, body: &Term) -> Term {
     tail.after(body.bits.clone())
 }
 
+/// `t` in canonical ASCII.
 pub fn show(t: &Term) -> String {
     let text = bloop_ascii::print(&[Command::Define([t.clone(), E, E])]).unwrap();
     text.strip_prefix("define ").unwrap().strip_suffix(" e e\n").unwrap().to_string()

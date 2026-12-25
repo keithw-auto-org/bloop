@@ -1,16 +1,27 @@
-//! Generates `printer.bloop`, the second part of the Bloop printer, into
-//! the build directory. It is not stored in the repository.
+//! Generates `printer.bloop`, the second part of the Bloop printer, and the
+//! numbers of the functions it defines, into the build directory. Neither is
+//! stored in the repository.
 
+#[allow(dead_code)]
+#[path = "../src/decimal.rs"]
+mod decimal;
 #[path = "../src/print.rs"]
 mod print;
 mod printer;
+#[path = "../src/symbols.rs"]
+mod symbols;
 
-use std::{env, fs, path::Path};
+use std::{env, fs, path::PathBuf};
 
 fn main() {
-    println!("cargo::rerun-if-changed=build");
-    println!("cargo::rerun-if-changed=src/print.rs");
-    let out = Path::new(&env::var("OUT_DIR").unwrap()).join("printer.bloop");
-    let text = print::print(&printer::generate()).expect("definitions always have canonical text");
-    fs::write(out, text).unwrap();
+    for path in ["build", "src/decimal.rs", "src/print.rs", "src/symbols.rs"] {
+        println!("cargo::rerun-if-changed={path}");
+    }
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let printer = printer::generate();
+    let text = print::print(&printer.definitions).expect("definitions always have canonical text");
+    fs::write(out.join("printer.bloop"), text).unwrap();
+    let constant = |(name, f): &(&str, u32)| format!("pub const {name}: u32 = {f};\n");
+    let functions: String = printer.functions.iter().map(constant).collect();
+    fs::write(out.join("functions.rs"), functions).unwrap();
 }

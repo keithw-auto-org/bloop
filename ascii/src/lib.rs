@@ -15,7 +15,9 @@
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
 //! other whitespace, no leading zeros, and `e` only on its own.
 
+mod decimal;
 mod print;
+pub mod symbols;
 
 use bloop::{Case, Command, Eqn, Fact, Result, Step, Term};
 pub use print::print;
@@ -28,8 +30,15 @@ pub const PRINTER: &str = concat!(
     include_str!(concat!(env!("OUT_DIR"), "/printer.bloop"))
 );
 
-/// The printer's main function: `f60 x e` is the canonical text of the program x.
-pub const PRINT: u32 = 60;
+/// The functions that `PRINTER` defines, by number. `lib/decimal.md` and
+/// `lib/printer.md` describe each one.
+pub mod functions {
+    pub use crate::decimal::*;
+    include!(concat!(env!("OUT_DIR"), "/functions.rs"));
+}
+
+/// The printer's main function: `print x e` is the canonical text of the program x.
+pub use functions::PRINT;
 
 /// Parses canonical ASCII and certifies the result. The reference parser
 /// finds a program; then the Bloop checker checks a proof that the Bloop
@@ -53,7 +62,7 @@ pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
 }
 
 /// The Bloop program that `check_printed` checks: the printer, then a
-/// normalizing rewrite of `f60 program e` and a `qed` confirming the text.
+/// normalizing rewrite of `print program e` and a `qed` confirming the text.
 pub fn certificate(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
     let program = Term::literal(program.to_vec());
     let printed = Term::literal(text_bits(text).collect());

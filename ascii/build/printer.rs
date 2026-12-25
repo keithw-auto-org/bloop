@@ -8,15 +8,9 @@
 //! handled by a dispatch tree, one function per prefix of a symbol code,
 //! whose leaves are the actions.
 
+use crate::decimal::{AND, APPEND, DECIMAL, DROP, NOT, TAIL};
+use crate::symbols::{SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 use bloop::{Command, Term};
-
-/// Functions from `decimal.bloop`.
-const TAIL: u32 = 0;
-const APPEND: u32 = 2;
-const AND: u32 = 3;
-const NOT: u32 = 4;
-const DROP: u32 = 6;
-const DECIMAL: u32 = 16;
 
 /// The first function number after `decimal.bloop`'s.
 const FIRST: u32 = DECIMAL + 1;
@@ -75,37 +69,6 @@ fn error_state(text: &str) -> Term {
     lit(&format!("{}{}", code_of(text), Err.code()), E)
 }
 
-// Derive the encoding (enum discriminant) and the dispatch order together.
-macro_rules! symbols {
-    ($($name:ident),+ $(,)?) => {
-        #[derive(Clone, Copy)]
-        enum Sym { $($name),+ }
-        const SYMBOLS: &[Sym] = &[$(Sym::$name),+];
-    };
-}
-
-// An empty stack reads as all zeros, so Err must come first.
-symbols! {
-    Err, Cmd, Cmd0, Cmd1, Nl,
-    TermF, TermF0, TermF1, TermR, TermR0, TermR1, BitF, BitR,
-    IdxM, IdxD, Fact, Eqn, Case, Case1,
-    PathS, PathS0, PathS1, Path, Path0, Path1, Just,
-}
-use Sym::*;
-
-const SYMBOL_BITS: usize = 5;
-const _: () = assert!(Err as usize == 0 && SYMBOLS.len() <= 1 << SYMBOL_BITS);
-
-impl Sym {
-    fn code(self) -> String {
-        format!("{:0width$b}", self as usize, width = SYMBOL_BITS)
-    }
-}
-
-fn stack_code(syms: &[Sym]) -> String {
-    syms.iter().map(|s| s.code()).collect()
-}
-
 /// `zero` or `one`, by the bit `b`.
 fn pick<T>(b: bool, zero: T, one: T) -> T {
     if b { one } else { zero }
@@ -140,6 +103,7 @@ impl Defs {
 
 /// The printer's helper functions, by number.
 struct Helpers {
+    lead: u32,
     starts0: u32,
     starts1: u32,
     equal: u32,
@@ -191,7 +155,7 @@ impl Helpers {
         });
         // nonempty if the index code p has no trailing 0
         let accok = d.define_param(append(call(starts0, V1, E), call(starts1, tail(V1), E)));
-        Helpers { starts0, starts1, equal, take, revapp, pairs, unpair, after, accok }
+        Helpers { lead, starts0, starts1, equal, take, revapp, pairs, unpair, after, accok }
     }
 
     /// The action for a symbol on input bit `b`. Inside an action, `v1` is
@@ -264,8 +228,14 @@ impl Helpers {
     }
 }
 
-/// Definitions for `printer.bloop`, in function number order.
-pub fn generate() -> Vec<Command> {
+/// The printer's definitions, in function number order, and the numbers of the
+/// functions that have names.
+pub struct Printer {
+    pub definitions: Vec<Command>,
+    pub functions: Vec<(&'static str, u32)>,
+}
+
+pub fn generate() -> Printer {
     let mut d = Defs::default();
     let h = Helpers::define(&mut d);
 
@@ -313,7 +283,23 @@ pub fn generate() -> Vec<Command> {
     // pending and Cmd on the stack.
     let start = || lit(&format!("{}{}", code_of(""), Cmd.code()), E);
     let print = |x: Term| call(run, x, start());
-    d.define(print(E), print(lit("0", V0)), print(lit("1", V0)));
+    let print = d.define(print(E), print(lit("0", V0)), print(lit("1", V0)));
 
-    d.0
+    let functions = vec![
+        ("LEAD", h.lead),
+        ("STARTS0", h.starts0),
+        ("STARTS1", h.starts1),
+        ("EQUAL", h.equal),
+        ("TAKE", h.take),
+        ("REVAPP", h.revapp),
+        ("PAIRS", h.pairs),
+        ("UNPAIR", h.unpair),
+        ("AFTER", h.after),
+        ("ACCOK", h.accok),
+        ("DISPATCH", dispatch),
+        ("FINAL", final_),
+        ("RUN", run),
+        ("PRINT", print),
+    ];
+    Printer { definitions: d.0, functions }
 }

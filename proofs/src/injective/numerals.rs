@@ -3,11 +3,11 @@
 //! most nine, the list's value to be the numeral, and reading the printed
 //! digits to give the list back.
 
-use crate::prover::*;
+use super::NUL_FREE;
 use crate::strings::*;
-use crate::{AFTER, BYTE, CARRY, DECIMAL, DIGITS, DOUBLE, NONEMPTY, ONES, SUCC, TAIL, TEXT};
-use crate::{NUL_FREE, UNPAIR};
 use bloop::Term;
+use bloop_ascii::functions::*;
+use bloop_prove::*;
 
 /// Functions on digit lists that the proof defines. A digit is that many ones
 /// and then a 0, and the first digit is the lowest.

@@ -1,0 +1,9 @@
+[package]
+name = "bloop-proofs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bloop = { path = "../bloop" }
+bloop-ascii = { path = "../ascii" }
+bloop-prove = { path = "../prove" }

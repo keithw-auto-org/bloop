@@ -1,12 +1,12 @@
 //! Facts about strings, conditions, and pairs that the rest of the proof uses
 //! as rewriting rules.
 
-use crate::prover::*;
-use crate::{AFTER, AND, APP, EQUAL, NOT, PAIRS, REVAPP, STARTS0, STARTS1, TAIL, UNPAIR};
 use bloop::Term;
+use bloop_ascii::functions::*;
+use bloop_prove::*;
 
 pub fn app(a: &Term, b: &Term) -> Term {
-    call(APP, a, b)
+    call(APPEND, a, b)
 }
 
 /// b if a is nonempty, and otherwise empty. With a condition for a, the
@@ -45,9 +45,9 @@ pub struct Strings {
 impl Strings {
     pub fn new(p: &mut Prover) -> Strings {
         // Appending, with e, and grouped to the right.
-        let t = p.induct(APP, &E, &V0, &[]);
+        let t = p.induct(APPEND, &E, &V0, &[]);
         p.rule(t);
-        let t = p.induct(APP, &app(&V1, &V2), &app(&app(&V0, &V1), &V2), &[]);
+        let t = p.induct(APPEND, &app(&V1, &V2), &app(&app(&V0, &V1), &V2), &[]);
         p.rule_back(&t);
         // Conditions, grouped to the right, and not repeated.
         let t = p.induct(AND, &and(&V1, &V2), &and(&and(&V0, &V1), &V2), &[]);
@@ -58,13 +58,13 @@ impl Strings {
 
         let always = p.define(|f| [yes(), one(f, &V0), one(f, &V0)]);
         let replace = equality(p, always);
-        p.use_cases(replace);
+        p.use_cases(AND, EQUAL, replace);
 
         // Pairs of strings, which unpair and after take apart.
         let px = p.define(|f| [E, lit("10", &one(f, &V0)), lit("11", &one(f, &V0))]);
         let s = Strings { px, rev: 0, always, then: 0 };
         p.both_rule(PAIRS, &V1, &one(PAIRS, &V0), &s.pair(&V0, &E), &[]);
-        p.both_rule(APP, &E, &one(UNPAIR, &s.pair(&V0, &V1)), &V0, &[]);
+        p.both_rule(APPEND, &E, &one(UNPAIR, &s.pair(&V0, &V1)), &V0, &[]);
         let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
         p.both_rule(f, &V1, &one(AFTER, &s.pair(&V0, &V1)), &V1, &[]);
         let f = p.define(|f| {

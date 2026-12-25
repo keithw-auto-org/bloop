@@ -1,16 +1,19 @@
 //! Parsing undoes printing: an induction over the program being printed, for
 //! every state that the printer can be in.
 
-use crate::numerals::Numerals;
-use crate::parser::{Parser, ascii, syms};
-use crate::prover::*;
+use super::NUL_FREE;
+use super::numerals::Numerals;
+use super::parser::{Parser, ascii};
 use crate::strings::*;
-use crate::{AFTER, DISPATCH, DROP, FINAL, NUL_FREE, PAIRS, PRINT, REVAPP, RUN, TAIL, TAKE, UNPAIR};
 use bloop::Term;
+use bloop_ascii::functions::*;
+use bloop_ascii::symbols::{SYMBOL_BITS, Sym, Sym::*, stack_code};
+use bloop_prove::*;
 
 /// What may come next on the printer's stack: a list of terms and facts, then
 /// the rest of a command; or a rewrite's last two parts; or its last; or
-/// nothing. `DEAD` is for a stack that the printer never has.
+/// nothing. `DEAD` is for a stack that the printer never has. These are states
+/// of a machine that reads the stack; `define_stack` numbers the others.
 const ANY: &str = "00000";
 const JUST: &str = "00001";
 const NL: &str = "00010";
@@ -33,12 +36,18 @@ struct Printer {
 
 /// The first `n` bits dropped.
 fn drop(n: usize, t: &Term) -> Term {
-    call(DROP, &lit(&"1".repeat(n), &E), t)
+    call(DROP, &Term::literal(vec![true; n]), t)
+}
+
+/// The stack q without its first `n` symbols.
+fn pop(n: usize, q: &Term) -> Term {
+    drop(n * SYMBOL_BITS, q)
 }
 
 /// The printer's text and next stack, as a pair, on reading b with the stack q.
 fn step(b: &str, q: &Term) -> Term {
-    call(DISPATCH, &call(TAKE, &lit("11111", &E), q), &lit(b, &drop(5, q)))
+    let width = Term::literal(vec![true; SYMBOL_BITS]);
+    call(DISPATCH, &call(TAKE, &width, q), &lit(b, &pop(1, q)))
 }
 
 impl Printer {
@@ -57,12 +66,12 @@ impl Printer {
 
         let stack = define_stack(p);
         let list = call(stack, &V0, &lit(ANY, &E));
-        let after_call = p.table(&[(syms("TermF TermF"), list.clone())], &E);
-        let after_function = p.table(&[(syms("Case"), list.clone())], &E);
-        let mut rows = vec![(syms("Case"), list)];
-        for name in ["TermF", "Fact", "PathS", "Nl"] {
-            let below = call(stack, &lit(&syms(name), &V0), &lit(ANY, &E));
-            rows.push((syms(name), p.simp(&below).r.as_ref().clone()));
+        let after_call = p.table(&[(stack_code(&[TermF, TermF]), list.clone())], &E);
+        let after_function = p.table(&[(stack_code(&[Case]), list.clone())], &E);
+        let mut rows = vec![(stack_code(&[Case]), list)];
+        for name in [TermF, Fact, PathS, Nl] {
+            let below = call(stack, &lit(&name.code(), &V0), &lit(ANY, &E));
+            rows.push((name.code(), p.simp(&below).r.as_ref().clone()));
         }
         let after_number = p.table(&rows, &E);
         Printer { text, stack, after_number, after_call, after_function }
@@ -77,19 +86,19 @@ impl Printer {
 fn define_stack(p: &mut Prover) -> u32 {
     let mut states = 5; // The constants above are the first five.
     let mut rows: Vec<(String, Term)> = Vec::new();
-    let list = [("TermF", ANY), ("Fact", ANY), ("PathS", JUST), ("Nl", END)];
-    for (from, symbols) in [(ANY, &list[..]), (JUST, &[("Just", NL)]), (NL, &[("Nl", END)])] {
+    let list = [(TermF, ANY), (Fact, ANY), (PathS, JUST), (Nl, END)];
+    for (from, symbols) in [(ANY, &list[..]), (JUST, &[(Just, NL)]), (NL, &[(Nl, END)])] {
         // The states within a symbol, and the bits of it that lead to each.
         let mut within = vec![(from.to_string(), String::new())];
         while let Some((state, read)) = within.pop() {
             for b in ["0", "1"] {
                 let read = format!("{read}{b}");
-                let next = match symbols.iter().find(|(s, _)| syms(s).starts_with(&read)) {
+                let next = match symbols.iter().find(|(s, _)| s.code().starts_with(&read)) {
                     None => DEAD.to_string(),
-                    Some((s, then)) if syms(s) == read => then.to_string(),
+                    Some((s, then)) if s.code() == read => then.to_string(),
                     Some(_) => {
                         states += 1;
-                        let new = format!("{:05b}", states - 1);
+                        let new = format!("{:0width$b}", states - 1, width = ANY.len());
                         within.push((new.clone(), read));
                         new
                     }
@@ -101,6 +110,7 @@ fn define_stack(p: &mut Prover) -> u32 {
     for state in [END, DEAD] {
         rows.extend(["0", "1"].map(|b| (format!("{b}{state}"), lit(DEAD, &E))));
     }
+    assert!(states <= 1 << ANY.len(), "the states need longer codes");
     let next = p.table(&rows, &E);
     let ended = p.table(&[(END.to_string(), yes())], &E);
     let stack = p.define(|f| {
@@ -124,7 +134,7 @@ struct CatchUp {
     out: Term,
     /// The digits read, if this is the end of a number, are v2.
     /// How many symbols of the stack it takes to see this.
-    symbols: u32,
+    symbols: usize,
 }
 
 impl CatchUp {
@@ -135,7 +145,8 @@ impl CatchUp {
         // What is printed next begins with a separator, or has a NUL.
         let l = and(&self.stack, &good);
         let r = and(&self.stack, &and(&good, &one(begins, &printed)));
-        let on_stack = 5 * self.symbols.max(1);
+        let bits = |symbols| (symbols * SYMBOL_BITS) as u32;
+        let on_stack = bits(self.symbols.max(1));
         let begun = p.prove(&l, &r, &[(1, on_stack), (0, 5), (1, 1)]);
 
         // Any text t that begins with one will do, under any condition n.
@@ -143,7 +154,7 @@ impl CatchUp {
         let when = |u: &Term| and(&self.stack, &and(&n, &and(&one(begins, &t), &tagged(u))));
         let l = when(&parser.parse(&t, &self.state));
         let r = when(&app(&self.out, &parser.parse(&t, &lit("0", &V1))));
-        let any_text = p.prove(&l, &r, &[(1, 5 * self.symbols)]);
+        let any_text = p.prove(&l, &r, &[(1, bits(self.symbols))]);
         let t = p.inst(&any_text, &[(3, good.clone()), (4, printed.clone())]);
         let caught_up = p.simplify(&t);
 
@@ -183,10 +194,10 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     let index = |digits: &Term| one(PAIRS, &one(n.value, digits));
     let [digits, below] = parts(&V0);
     let number = index(&digits);
-    let nl = lit(&syms("Nl"), &V0);
-    let just = |rest: &Term| lit(&format!("0{}", syms("Just")), rest);
-    let two_terms = lit(&syms("TermF TermF"), &below);
-    let case = lit(&syms("Case"), &below);
+    let nl = lit(&stack_code(&[Nl]), &V0);
+    let just = |rest: &Term| lit(&format!("0{}", stack_code(&[Just])), rest);
+    let two_terms = lit(&stack_code(&[TermF, TermF]), &below);
+    let case = lit(&stack_code(&[Case]), &below);
     at_separator(space_or_line, lit(&parser.term, &V0), lit("00", &E), V0);
     at_separator(space_or_line, lit(&parser.path, &V0), lit("00", &E), V0);
     at_separator(line, just(&nl), yes(), nl);
@@ -208,14 +219,14 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
         (
             space,
             after(printer.after_call),
-            within(&parser.function, &drop(10, &V1)),
+            within(&parser.function, &pop(2, &V1)),
             lit("011", &number),
             2,
         ),
         (
             at,
             after(printer.after_function),
-            within(&parser.function, &drop(5, &V1)),
+            within(&parser.function, &pop(1, &V1)),
             lit("10", &number),
             1,
         ),
@@ -252,6 +263,9 @@ mod note {
     pub const FACT_EQN: &str = "1010";
     pub const LAST_EQN: &str = "1011";
 }
+/// The number of bits in a note.
+const NOTE_BITS: usize = LIST.len();
+
 use note::{CALL, CASE, FACT_EQN, FACT_TERM, LAST_EQN, LIST, NUMBER, WITHIN};
 
 /// How the parser follows the printer, by the printer's note and top symbols.
@@ -285,51 +299,51 @@ impl Follow {
             f.states.push((note.into(), [E, lit("0", &V0), ok]));
         }
         for (notes, sym, out, next) in [
-            (&[LIST, NUMBER, CALL][..], "TermF", ["", ""], [WITHIN; 2]),
-            (&[LIST, NUMBER], "Fact", ["", ""], [FACT_TERM, FACT_EQN]),
-            (&[LIST, NUMBER], "PathS", ["", ""], [WITHIN; 2]),
-            (&[LIST, NUMBER, note::NL], "Nl", ["", ""], [WITHIN; 2]),
-            (&[NUMBER, CASE], "Case", ["0", ""], [LIST, WITHIN]),
-            (&[note::JUST], "Just", ["", "1"], [LAST_EQN, note::NL]),
+            (&[LIST, NUMBER, CALL][..], TermF, ["", ""], [WITHIN; 2]),
+            (&[LIST, NUMBER], Fact, ["", ""], [FACT_TERM, FACT_EQN]),
+            (&[LIST, NUMBER], PathS, ["", ""], [WITHIN; 2]),
+            (&[LIST, NUMBER, note::NL], Nl, ["", ""], [WITHIN; 2]),
+            (&[NUMBER, CASE], Case, ["0", ""], [LIST, WITHIN]),
+            (&[note::JUST], Just, ["", "1"], [LAST_EQN, note::NL]),
         ] {
             for note in notes {
-                f.moves.push((format!("{note}{}", syms(sym)), out.map(|o| lit(o, &E)), next));
+                f.moves.push((format!("{note}{}", sym.code()), out.map(|o| lit(o, &E)), next));
             }
         }
 
         // Within one.
-        let between = |sym: &str| lit(&format!("0{}", syms(sym)), &V0);
-        let line = lit(&format!("{}{}", parser.line, syms("Nl")), &V0);
+        let between = |sym: Sym| lit(&format!("0{}", sym.code()), &V0);
+        let line = lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &V0);
         let ended = printer.stack(END, &V0);
         let (line, ended) = (&line, &ended);
-        f.row(WITHIN, "Cmd", "", line, ended, ["", ""], [WITHIN; 2]);
-        f.row(WITHIN, "Cmd0", "0", line, ended, ["00", "01"], [LIST; 2]);
-        f.row(WITHIN, "Cmd1", "1", line, ended, ["10", "11"], [WITHIN; 2]);
-        let (at, ok) = (&between("TermF"), &listed);
-        f.row(WITHIN, "TermF0", "0", at, ok, ["00", ""], [LIST, WITHIN]);
-        f.row(WITHIN, "TermF1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
-        f.row(WITHIN, "BitF", "01", at, ok, ["010", "011"], [WITHIN; 2]);
-        let at = &between("Fact");
-        f.row(FACT_TERM, "TermF", "0", at, ok, ["", ""], [FACT_TERM; 2]);
-        f.row(FACT_TERM, "TermF0", "00", at, ok, ["000", ""], [LIST, FACT_TERM]);
-        f.row(FACT_TERM, "TermF1", "01", at, ok, ["010", ""], [WITHIN, FACT_TERM]);
-        f.row(FACT_TERM, "BitF", "001", at, ok, ["0010", "0011"], [WITHIN; 2]);
-        f.row(FACT_EQN, "Eqn", "1", at, ok, ["", "11"], [FACT_EQN, WITHIN]);
+        f.row(WITHIN, Cmd, "", line, ended, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, Cmd0, "0", line, ended, ["00", "01"], [LIST; 2]);
+        f.row(WITHIN, Cmd1, "1", line, ended, ["10", "11"], [WITHIN; 2]);
+        let (at, ok) = (&between(TermF), &listed);
+        f.row(WITHIN, TermF0, "0", at, ok, ["00", ""], [LIST, WITHIN]);
+        f.row(WITHIN, TermF1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, BitF, "01", at, ok, ["010", "011"], [WITHIN; 2]);
+        let at = &between(Fact);
+        f.row(FACT_TERM, TermF, "0", at, ok, ["", ""], [FACT_TERM; 2]);
+        f.row(FACT_TERM, TermF0, "00", at, ok, ["000", ""], [LIST, FACT_TERM]);
+        f.row(FACT_TERM, TermF1, "01", at, ok, ["010", ""], [WITHIN, FACT_TERM]);
+        f.row(FACT_TERM, BitF, "001", at, ok, ["0010", "0011"], [WITHIN; 2]);
+        f.row(FACT_EQN, Eqn, "1", at, ok, ["", "11"], [FACT_EQN, WITHIN]);
         let at = &lit(&parser.term, &V0);
-        f.row(WITHIN, "TermR", "", at, ok, ["", ""], [WITHIN; 2]);
-        f.row(WITHIN, "TermR0", "0", at, ok, ["00", ""], [LIST, WITHIN]);
-        f.row(WITHIN, "TermR1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
-        f.row(WITHIN, "BitR", "01", at, ok, ["010", "011"], [WITHIN; 2]);
-        f.row(WITHIN, "Eqn", "", &between("Eqn"), ok, ["0", "1"], [WITHIN; 2]);
-        f.row(LAST_EQN, "Eqn", "0", &between("Just"), &last, ["00", "01"], [WITHIN; 2]);
-        f.row(WITHIN, "Case1", "1", &between("Case"), ok, ["10", "11"], [LIST; 2]);
-        let (at, ok) = (&between("PathS"), &in_rewrite);
-        f.row(WITHIN, "PathS0", "0", at, ok, ["", "01"], [WITHIN; 2]);
-        f.row(WITHIN, "PathS1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, TermR, "", at, ok, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, TermR0, "0", at, ok, ["00", ""], [LIST, WITHIN]);
+        f.row(WITHIN, TermR1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, BitR, "01", at, ok, ["010", "011"], [WITHIN; 2]);
+        f.row(WITHIN, Eqn, "", &between(Eqn), ok, ["0", "1"], [WITHIN; 2]);
+        f.row(LAST_EQN, Eqn, "0", &between(Just), &last, ["00", "01"], [WITHIN; 2]);
+        f.row(WITHIN, Case1, "1", &between(Case), ok, ["10", "11"], [LIST; 2]);
+        let (at, ok) = (&between(PathS), &in_rewrite);
+        f.row(WITHIN, PathS0, "0", at, ok, ["", "01"], [WITHIN; 2]);
+        f.row(WITHIN, PathS1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
         let at = &lit(&parser.path, &V0);
-        f.row(WITHIN, "Path", "", at, ok, ["", ""], [WITHIN; 2]);
-        f.row(WITHIN, "Path0", "0", at, ok, ["00", "01"], [note::JUST, WITHIN]);
-        f.row(WITHIN, "Path1", "1", at, ok, ["10", "11"], [WITHIN; 2]);
+        f.row(WITHIN, Path, "", at, ok, ["", ""], [WITHIN; 2]);
+        f.row(WITHIN, Path0, "0", at, ok, ["00", "01"], [note::JUST, WITHIN]);
+        f.row(WITHIN, Path1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
 
         // Within a number, where v0 is the code for the bits read, then the
         // rest of the stack.
@@ -337,13 +351,13 @@ impl Follow {
         let below = one(AFTER, &V0);
         for (note, tag, state, rest, ok, done) in [
             (WITHIN, "", &parser.number, below.clone(), printer.after_number, NUMBER),
-            (FACT_TERM, "011", &parser.function, drop(10, &below), printer.after_call, CALL),
-            (FACT_EQN, "10", &parser.function, drop(5, &below), printer.after_function, CASE),
+            (FACT_TERM, "011", &parser.function, pop(2, &below), printer.after_call, CALL),
+            (FACT_EQN, "10", &parser.function, pop(1, &below), printer.after_function, CASE),
         ] {
             let at = lit(&format!("{state}0"), &rest);
             let ok = one(ok, &below);
             let read = lit(tag, &one(s.px, &numeral));
-            let [m, d] = ["IdxM", "IdxD"].map(|sym| format!("{note}{}", syms(sym)));
+            let [m, d] = [IdxM, IdxD].map(|sym| format!("{note}{}", sym.code()));
             f.states.push((m.clone(), [read.clone(), at.clone(), ok.clone()]));
             f.states.push((d.clone(), [app(&read, &yes()), at, ok]));
             f.moves.push((m, [lit(tag, &one(PAIRS, &numeral)), E], [done, note]));
@@ -356,14 +370,14 @@ impl Follow {
     fn row(
         &mut self,
         note: &str,
-        sym: &str,
+        sym: Sym,
         read: &str,
         parser: &Term,
         ok: &Term,
         out: [&str; 2],
         next: [&'static str; 2],
     ) {
-        let key = format!("{note}{}", syms(sym));
+        let key = format!("{note}{}", sym.code());
         self.states.push((key.clone(), [lit(read, &E), parser.clone(), ok.clone()]));
         self.moves.push((key, out.map(|o| lit(o, &E)), next));
     }
@@ -412,7 +426,7 @@ pub fn parsing_undoes_printing(
 
     // For a program x and a possible state v1: parsing what the printer
     // prints gives what it has read but the parser hasn't output, then x.
-    let stack = drop(4, &V1);
+    let stack = drop(NOTE_BITS, &V1);
     let text = call(printer.text, &V0, &stack);
     let when = |u: &Term| and(&one(possible, &V1), &and(&one(NUL_FREE, &text), &tagged(u)));
     let parsed = when(&parser.parse(&text, &one(state, &V1)));
@@ -426,13 +440,16 @@ pub fn parsing_undoes_printing(
         };
         [subst(&program, &[(0, E)]), go(0), go(1)]
     });
-    let every_state = p.both(f, &V1, &parsed, &program, &[(1, 16)]);
+    // It takes the note, two symbols, and the start of a number's code to tell
+    // the states apart.
+    let splits = (NOTE_BITS + 2 * SYMBOL_BITS + 2) as u32;
+    let every_state = p.both(f, &V1, &parsed, &program, &[(1, splits)]);
 
-    let start = lit(&format!("{WITHIN}{}", syms("Cmd")), &E);
+    let start = lit(&format!("{WITHIN}{}", stack_code(&[Cmd])), &E);
     let t = p.inst(&every_state, &[(1, start)]);
     let undone = p.within(&one(TAIL, &HOLE), &t);
     let undone = p.simplify(&undone);
-    let text = call(printer.text, &V0, &lit(&syms("Cmd"), &E));
+    let text = call(printer.text, &V0, &lit(&stack_code(&[Cmd]), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
-    (undone, text, lit(&format!("{}{}", parser.line, syms("Nl")), &E))
+    (undone, text, lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E))
 }
