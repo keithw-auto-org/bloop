@@ -24,6 +24,14 @@
 //! syntax, including canonical indices and nonempty paths. Proof validity
 //! is a separate question.
 //!
+//! **Joining:** the text of x is followed by that of whatever comes after x,
+//! so a program can be printed one command at a time.
+//!
+//! ```text
+//! and (nul_free (print x)) (print (append x y))
+//!     = and (nul_free (print x)) (append (print x) (print y))
+//! ```
+//!
 //! `read` is a parser made for this proof. It is right about text that the
 //! printer prints without NUL. Only C checks the spelling of arbitrary input.
 //!
@@ -46,7 +54,7 @@ use bloop_prove::*;
 pub use statement::{check, check_text};
 use statement::{NUL_FREE, definitions, injective_statement, inverse_statement};
 
-/// The proof: the printer, the NUL test, and the proofs of all five theorems, each
+/// The proof: the printer, the NUL test, and the proofs of all six theorems, each
 /// ending in a `qed`.
 pub fn prove() -> Vec<Command> {
     let (definitions, accept) = definitions();
@@ -55,7 +63,7 @@ pub fn prove() -> Vec<Command> {
     let s = Strings::new(&mut p);
     let test = call(NUL_FREE, &V0, &V1);
     p.both_rule(NUL_FREE, &V1, &and(&test, &yes()), &test, &[(1, 8)]);
-    let (read, inverse, domain) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
+    let (read, inverse, domain, joining) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
     p.qed(&inverse);
 
     // None of the printer, parser or decimal rules escape prove_printer_laws.
@@ -65,10 +73,11 @@ pub fn prove() -> Vec<Command> {
     p.qed(&t);
     prove_recognizer(&mut p, read, &inverse);
     p.qed(&domain);
+    p.qed(&joining);
     p.finish(count).program
 }
 
-fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm) {
+fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm, Thm) {
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
     let parser = parser::Parser::new(p, n.value);
@@ -81,7 +90,8 @@ fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm
     let [l, r] = inverse_statement(read);
     let inverse = p.prove(&l, &r, &[]);
     let domain = printer::domain(p, accept, text);
-    (read, inverse, domain)
+    let joining = printer::joining(p, s, text);
+    (read, inverse, domain, joining)
 }
 
 fn prove_recognizer(p: &mut Prover, read: u32, inverse: &Thm) {

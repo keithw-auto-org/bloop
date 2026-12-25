@@ -104,8 +104,16 @@ pub(super) fn domain_statement(accept: u32) -> [Term; 2] {
     [call(accept, &V0, &grammar::start()), printed(&V0)[1].clone()]
 }
 
+/// A program's text is followed by that of whatever comes after the program.
+/// So a program can be printed one command at a time.
+pub(super) fn joining_statement() -> [Term; 2] {
+    let ([x, clean], [y, _]) = (printed(&V0), printed(&V1));
+    let joined = one(PRINT, &call(APPEND, &V0, &V1));
+    [and(&clean, &joined), and(&clean, &call(APPEND, &x, &y))]
+}
+
 /// Checks a certificate, as packed bytes. It must be about the printer in the
-/// `bloop_ascii` crate, state all five theorems, and be accepted by the checker.
+/// `bloop_ascii` crate, state all six theorems, and be accepted by the checker.
 pub fn check(certificate: &[u8]) -> Result<()> {
     check_program(bloop::decode(&bloop::unpad(certificate)?)?)
 }
@@ -133,8 +141,8 @@ fn check_statements(program: &[Command]) -> Result<()> {
             _ => None,
         })
         .collect();
-    let [inverse, injective, complete, sound, domain] = &stated[..] else {
-        return Err(format!("it states {} theorems instead of 5", stated.len()));
+    let [inverse, injective, complete, sound, domain, joining] = &stated[..] else {
+        return Err(format!("it states {} theorems instead of 6", stated.len()));
     };
     // `read` can be any function that makes the statement true.
     let read = |l: &Term| match &l.tail {
@@ -171,6 +179,9 @@ fn check_statements(program: &[Command]) -> Result<()> {
     }
     if *domain != domain_statement(accept).each_ref() {
         return Err("wrong printer domain statement".into());
+    }
+    if *joining != joining_statement().each_ref() {
+        return Err("wrong joining statement".into());
     }
     Ok(())
 }

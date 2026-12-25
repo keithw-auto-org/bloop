@@ -37,7 +37,8 @@ fn run(args: &[String]) -> Result<String, String> {
                 canonical::check(&bytes)
             };
             result.map_err(|e| format!("{path}: {e}"))?;
-            Ok(format!("{path}: verified inverse, injectivity, canonical text and binary syntax"))
+            let proved = "inverse, injectivity, canonical text, binary syntax and joining";
+            Ok(format!("{path}: verified {proved}"))
         }
         _ => Err("usage: bloop-proofs (export | check) FILE".into()),
     }

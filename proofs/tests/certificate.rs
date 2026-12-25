@@ -47,17 +47,17 @@ fn an_exported_certificate_stands_alone() {
         assert!(e.contains(why), "{e}");
     };
     rejected(program[1..].to_vec(), "this printer");
-    rejected(program[..program.len() - 1].to_vec(), "4 theorems");
+    rejected(program[..program.len() - 1].to_vec(), "5 theorems");
     let qeds: Vec<_> = program.iter().enumerate()
         .filter_map(|(i, cmd)| matches!(cmd, Command::Qed(..)).then_some(i))
         .collect();
-    assert_eq!(qeds.len(), 5);
+    assert_eq!(qeds.len(), 6);
     let mut swapped = program.clone();
     swapped.swap(qeds[0], qeds[1]);
     rejected(swapped, "first theorem");
-    for (i, why) in ["first theorem", "second theorem", "completeness", "soundness", "domain"]
-        .into_iter().enumerate()
-    {
+    let reasons =
+        ["first theorem", "second theorem", "completeness", "soundness", "domain", "joining"];
+    for (i, why) in reasons.into_iter().enumerate() {
         let mut changed = program.clone();
         let Command::Qed(_, _, r) = &mut changed[qeds[i]] else { unreachable!() };
         *r = Term::e();

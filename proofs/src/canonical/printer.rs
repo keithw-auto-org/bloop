@@ -5,7 +5,7 @@ use super::NUL_FREE;
 use super::numerals::Numerals;
 use super::parser::{Parser, ascii};
 use crate::strings::*;
-use bloop::Term;
+use bloop::{Tail, Term};
 use bloop_ascii::functions::*;
 use bloop_ascii::symbols::{SYMBOL_BITS, Sym, Sym::*, stack_code};
 use bloop_prove::*;
@@ -477,4 +477,64 @@ pub(super) fn domain(p: &mut Prover, accept: u32, text: u32) -> Thm {
     let back = p.sym(&printed);
     assert_eq!(*initial.l, l);
     p.trans(&initial, &back)
+}
+
+/// Proves that a program's text, if it has no NUL, is followed by the text of
+/// whatever comes after the program: `and n (print (x y)) = and n (print x)
+/// (print y)`, where n is whether `print x` has no NUL.
+pub(super) fn joining(p: &mut Prover, s: Strings, text: u32) -> Thm {
+    // `ends x q`: with the stack q, the printer is between commands after x.
+    // That is the same as printing no NUL, by cases on the printer's symbols.
+    let start = lit(&Cmd.code(), &E);
+    let at = |sym: Sym| call(EQUAL, &V1, &lit(&sym.code(), &E));
+    let ends = p.define(|f| {
+        let go = |b| call(f, &V0, &one(AFTER, &step(b, &V1)));
+        [app(&at(Cmd), &at(Nl)), go("0"), go("1")]
+    });
+    let clean = one(NUL_FREE, &call(text, &V0, &V1));
+    let depth = (SYMBOL_BITS + 2) as u32;
+    let ends_clean = p.induct(ends, &V1, &clean, &[(1, depth)]);
+
+    // Between commands, it goes on as it started, but for a line feed. Here
+    // the stack is v0, and v1 is what comes after x.
+    let between = p.simp(&call(ends, &E, &V0)).r;
+    let rest = call(text, &V1, &start);
+    let l = and(&between, &tagged(&call(text, &V1, &V0)));
+    let r = and(&between, &tagged(&app(&call(FINAL, &E, &V0), &rest)));
+    p.prove_rule(&l, &r, &[(0, depth), (1, 1)]);
+
+    // So by induction on x, with the stack and what comes after x as a pair.
+    let [stack, after] = parts(&V1);
+    let when = |t: &Term| and(&call(ends, &V0, &stack), &tagged(t));
+    let l = when(&call(text, &app(&V0, &after), &stack));
+    let r = when(&app(&call(text, &V0, &stack), &call(text, &after, &start)));
+    let base = subst(&r, &[(0, E)]);
+    let f = p.define(|f| {
+        let go = |b| {
+            let [now, next] = parts(&step(b, &stack));
+            call(s.then, &call(f, &V0, &s.pair(&next, &after)), &now)
+        };
+        [base, go("0"), go("1")]
+    });
+    let t = p.both(f, &V1, &l, &r, &[]);
+
+    // From the start, and with the printer itself.
+    let t = p.inst(&t, &[(1, s.pair(&start, &V1))]);
+    let t = p.within(&one(TAIL, &HOLE), &t);
+    let t = p.simplify(&t);
+    let clean = p.inst(&ends_clean, &[(1, start)]);
+    let sides = [&t.l, &t.r].map(|side| match &side.tail {
+        Tail::Call(_, _, text) => {
+            let t = p.within(&and(&HOLE, text), &clean);
+            p.simplify(&t)
+        }
+        _ => panic!("not an implication: {}", show(side)),
+    });
+    let back = p.sym(&sides[0]);
+    let t = p.trans(&back, &t);
+    let t = p.trans(&t, &sides[1]);
+    let [l, r] = super::statement::joining_statement().map(|side| p.simp(&side));
+    let t = p.trans(&l, &t);
+    let r = p.sym(&r);
+    p.trans(&t, &r)
 }
