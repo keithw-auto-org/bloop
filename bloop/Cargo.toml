@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# For the specifications that Verus checks. Nothing of it is left at run time.
-vstd = { version = "=0.0.0-2026-12-20-0236", default-features = false }
+# The macro that leaves out what is only for Verus. It runs when the crate is
+# compiled, and nothing is linked with it. See `spec/README.md`.
+verus_builtin_macros = { version = "=0.0.0-2026-12-20-0236", default-features = false }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)"] }

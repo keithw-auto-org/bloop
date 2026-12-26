@@ -49,13 +49,32 @@ what each Rust value stands for in terms of `language.rs`.
 
 ## Checking it
 
+CI checks the proofs on every push, and fails if Verus rejects any. So does an
+ordinary `cargo test`, if Verus is installed. If it isn't, that says so and goes
+on. To run only this, and insist on it:
+
 ```sh
-verus spec/main.rs
+REQUIRE_VERUS=1 cargo test -p bloop --test verus
+```
+
+or, without Cargo:
+
+```sh
+verus --no-cheating spec/main.rs
 verus --crate-type=lib --crate-name=bloop --edition=2024 bloop/src/lib.rs
 ```
 
 The first checks the definitions and the rules, and the second checks the crate.
-This was done with Verus 0.2026.12.20.7c69201. The proofs have no `assume` or
-`admit`. One function has `external_body`, which makes the text of an error
-message, and nothing is assumed about it. Verus itself, its library `vstd`, and
-the Z3 solver have to be trusted, and so does the Rust compiler.
+
+The proofs are for Verus 0.2026.12.20.7c69201, and another version may reject
+them. To use a newer one, change it in `bloop/tests/verus.rs`, `bloop/Cargo.toml`
+and `.github/workflows/ci.yml`.
+
+## What has to be trusted
+
+Verus itself, its library `vstd`, the Z3 solver, and the Rust compiler. The proofs
+assume nothing: a test makes sure of that. One function isn't checked, which
+makes the text of an error message, and nothing is said about it.
+
+To compile the crate, only a macro of Verus is needed, which leaves out
+the contracts and proofs. The crate isn't linked with anything of it.

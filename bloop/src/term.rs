@@ -6,6 +6,9 @@
 
 #[cfg(verus_only)]
 use crate::proof;
+#[cfg(not(verus_only))]
+use verus_builtin_macros::verus;
+#[cfg(verus_only)]
 use vstd::prelude::*;
 
 verus! {

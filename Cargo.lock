@@ -33,7 +33,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 name = "bloop"
 version = "0.1.0"
 dependencies = [
- "vstd",
+ "verus_builtin_macros",
 ]
 
 [[package]]
@@ -175,12 +175,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "equivalent"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
-
-[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -189,22 +183,6 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "zerocopy",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-
-[[package]]
-name = "indexmap"
-version = "2.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
-dependencies = [
- "equivalent",
- "hashbrown",
 ]
 
 [[package]]
@@ -392,12 +370,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "verus_builtin"
-version = "0.0.0-2026-12-13-1030"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d8caed637b4eab7cfa50bd80efb336a77b867f76ccd2ac733c6597e49c2bc46"
-
-[[package]]
 name = "verus_builtin_macros"
 version = "0.0.0-2026-12-20-0236"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -423,18 +395,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "verus_state_machines_macros"
-version = "0.0.0-2026-12-06-0432"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe4fb0a126d078e7c01dc674bff98d279d1e2215dec851d9c37f485324018449"
-dependencies = [
- "indexmap",
- "proc-macro2",
- "quote",
- "verus_syn",
-]
-
-[[package]]
 name = "verus_syn"
 version = "0.0.0-2026-12-06-0432"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -443,17 +403,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "vstd"
-version = "0.0.0-2026-12-20-0236"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f3f32873a6db26c12bb925984201e467e27c4cb08477681b07f896e50532cd3"
-dependencies = [
- "verus_builtin",
- "verus_builtin_macros",
- "verus_state_machines_macros",
 ]
 
 [[package]]

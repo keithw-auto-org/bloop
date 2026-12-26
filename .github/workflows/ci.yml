@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked
+      # A debug build collects terms much more often, which tests that harder.
+      - run: cargo test --locked
+      - name: Export both certificates and check them
+        run: |
+          for name in canonical meaning; do
+            cargo run --release --locked -p bloop-proofs -- export $name $name.bin
+            cargo run --release --locked -p bloop -- $name.bin
+            cargo run --release --locked -p bloop-proofs -- check $name $name.bin
+          done
+
+  verus:
+    runs-on: ubuntu-latest
+    env:
+      # The same as in bloop/tests/verus.rs. Verus needs exactly this Rust.
+      VERUS_VERSION: 0.2026.12.20.7c69201
+      VERUS_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verus
+        run: |
+          rustup toolchain install $VERUS_TOOLCHAIN --profile minimal --component rustc-dev,llvm-tools
+          release=https://github.com/verus-lang/verus/releases/download/release%2F$VERUS_VERSION
+          curl -fsSL -o verus.zip $release/verus-$VERUS_VERSION-x86-linux.zip
+          unzip -q verus.zip -d "$RUNNER_TEMP"
+          echo "VERUS=$RUNNER_TEMP/verus-x86-linux/verus" >> "$GITHUB_ENV"
+      - run: cargo test --locked -p bloop --test verus
+        env:
+          REQUIRE_VERUS: 1

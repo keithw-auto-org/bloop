@@ -13,8 +13,10 @@ use crate::proof::{self, Part};
 use crate::unambiguous as unique;
 #[cfg(verus_only)]
 use vstd::arithmetic::power2::*;
+#[cfg(not(verus_only))]
+use verus_builtin_macros::verus;
+#[cfg(verus_only)]
 use vstd::prelude::*;
-use vstd::slice::slice_subrange;
 
 verus! {
 
@@ -99,7 +101,7 @@ pub fn split_first(bits: &[bool]) -> (r: Result<(&[bool], &[bool])>)
     proof { assert(r.rest() =~= bits@); }
     let _command = r.command()?;
     proof { r.is_after(encode_command(proof::command(_command)), bits@); }
-    Ok((slice_subrange(bits, 0, r.pos), slice_subrange(bits, r.pos, bits.len())))
+    Ok(bits.split_at(r.pos))
 }
 
 /// Decodes a whole program into its commands.
