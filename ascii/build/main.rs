@@ -1,4 +1,5 @@
-//! Generates the Bloop printer and parser: their definitions in packed form,
+//! Generates the Bloop printer, the parser, and the function that says what a
+//! program means: their definitions in packed form,
 //! the printer's own text, printed by the printer itself, and the numbers of
 //! the functions that have names. None of these are stored in the repository.
 
@@ -7,6 +8,7 @@
 mod decimal;
 mod decimal_library;
 mod define;
+mod meaning;
 mod parser;
 mod printer;
 #[path = "../src/run.rs"]
@@ -27,14 +29,15 @@ fn main() {
     decimal_library::generate(&mut d);
     let printer = printer::generate(&mut d);
     let number = |name: &str| printer.iter().find(|(n, _)| *n == name).unwrap().1;
-    let end = d.0.len();
-    let (parser, states) = parser::generate(&mut d, number);
-    write("printer.bin", &bloop::pack(&bloop::encode(&d.0[..end])));
-    write("definitions.bin", &bloop::pack(&bloop::encode(&d.0)));
+    let end = d.list.len();
+    let (mut parser, states) = parser::generate(&mut d, number);
+    parser.push(("MEANING", meaning::generate(&mut d, number("NEXT"))));
+    write("printer.bin", &bloop::pack(&bloop::encode(&d.list[..end])));
+    write("definitions.bin", &bloop::pack(&bloop::encode(&d.list)));
 
     // The printer prints its own definitions.
-    let mut bloop = run::Runner::new(&d.0[..end]);
-    let text = run::bits_text(&bloop.call(number("PRINT"), bloop::encode(&d.0[..end])));
+    let mut bloop = run::Runner::new(&d.list[..end]);
+    let text = run::bits_text(&bloop.call(number("PRINT"), bloop::encode(&d.list[..end])));
     assert!(!text.contains(&0), "the printer rejects its own definitions");
     write("printer.bloop", &text);
 

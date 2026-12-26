@@ -7,6 +7,9 @@
 //! printed as that text again. The code here only runs the two, in the Bloop
 //! checker. `lib/printer.md` and `lib/parser.md` explain them.
 //!
+//! A third function in Bloop says what a program claims, without its proof.
+//! `lib/meaning.md` explains that, and how a program is checked against claims.
+//!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
 //! other whitespace, no leading zeros, and `e` only on its own.
@@ -16,7 +19,7 @@ mod run;
 pub mod symbols;
 
 use bloop::{Command, Eqn, Fact, Result, Step, Term};
-use functions::{PARSE, READ};
+use functions::{MEANING, PARSE, READ};
 use run::{Runner, bits_text, text_bits};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII. The
@@ -93,6 +96,19 @@ fn hint(bloop: &mut Runner, line: &str) -> String {
 /// Checks a program given in canonical ASCII.
 pub fn check(text: &str) -> Result<()> {
     bloop::check_commands(parse(text)?)
+}
+
+/// What a program defines and claims, without its proof: the same `define`s and
+/// `qed`s, where each `qed` cites t0 instead of the theorem that states it.
+/// This runs the Bloop function that defines what canonical ASCII means.
+pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
+    let mut bloop = Runner::new(&definitions());
+    bloop::decode(&bloop.call(MEANING, bloop::encode(program)))
+}
+
+/// Checks that `program` proves what `source` claims, in canonical ASCII.
+pub fn verify(source: &str, program: Vec<Command>) -> Result<()> {
+    bloop::check_claims(&claims(&parse(source)?)?, program)
 }
 
 /// The canonical ASCII text of a program, given as its bits. Fails if the bits

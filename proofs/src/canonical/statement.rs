@@ -2,7 +2,7 @@
 //! not depend on the proof generator or its simplifier.
 
 use super::grammar;
-use bloop::{Command, Result, Term};
+use bloop::{Command, Eqn, Result, Term};
 use bloop_ascii::functions::{AND, APPEND, EQUAL, NUL_FREE, PARSE, PRINT, TAIL};
 use bloop_ascii::parse;
 
@@ -69,52 +69,28 @@ pub(super) fn joining_statement() -> [Term; 2] {
     [and(&clean, &joined), and(&clean, &call(APPEND, &x, &y))]
 }
 
-/// Checks a certificate, as packed bytes. It must be about the printer in the
-/// `bloop_ascii` crate, state all five theorems, and be accepted by the checker.
+/// What a certificate has to prove: the definitions, and the five theorems.
+pub fn claims() -> Vec<Command> {
+    let (mut claims, accept) = definitions();
+    let theorems = [
+        complete_statement(),
+        sound_statement(),
+        injective_statement(),
+        domain_statement(accept),
+        joining_statement(),
+    ];
+    // Which theorem has each statement is up to the certificate.
+    claims.extend(theorems.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
+    claims
+}
+
+/// Checks a certificate, as packed bytes. It must be about the printer and
+/// parser in the `bloop_ascii` crate, and prove the five theorems.
 pub fn check(certificate: &[u8]) -> Result<()> {
-    check_program(bloop::decode(&bloop::unpad(certificate)?)?)
+    bloop::check_claims(&claims(), bloop::decode(&bloop::unpad(certificate)?)?)
 }
 
 /// Check the same certificate in the ASCII syntax used by `export`.
 pub fn check_text(text: &str) -> Result<()> {
-    check_program(parse(text)?)
-}
-
-/// Check the statements and the proof on the very same commands.
-fn check_program(program: Vec<Command>) -> Result<()> {
-    check_statements(&program)?;
-    bloop::check_commands(program)
-}
-
-fn check_statements(program: &[Command]) -> Result<()> {
-    let (prefix, accept) = definitions();
-    if !program.starts_with(&prefix) {
-        return Err("it doesn't start with this printer, parser and grammar".into());
-    }
-    let stated: Vec<[&Term; 2]> = program
-        .iter()
-        .filter_map(|cmd| match cmd {
-            Command::Qed(_, l, r) => Some([l, r]),
-            _ => None,
-        })
-        .collect();
-    let [complete, sound, injective, domain, joining] = &stated[..] else {
-        return Err(format!("it states {} theorems instead of 5", stated.len()));
-    };
-    if *complete != complete_statement().each_ref() {
-        return Err("wrong statement that the parser is complete".into());
-    }
-    if *sound != sound_statement().each_ref() {
-        return Err("wrong statement that the parser is sound".into());
-    }
-    if *injective != injective_statement().each_ref() {
-        return Err("wrong statement that the printer is injective".into());
-    }
-    if *domain != domain_statement(accept).each_ref() {
-        return Err("wrong printer domain statement".into());
-    }
-    if *joining != joining_statement().each_ref() {
-        return Err("wrong joining statement".into());
-    }
-    Ok(())
+    bloop::check_claims(&claims(), parse(text)?)
 }

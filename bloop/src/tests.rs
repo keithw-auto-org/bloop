@@ -6,7 +6,8 @@ mod encode;
 use crate::eval::{Memo, normalize};
 use crate::hash::{Index, Table};
 use crate::store::{Id, Node, Store, Subst};
-use crate::{Case, Command, Eqn, Fact, Step, Term, check_bits, decode, encode as to_program};
+use crate::{Case, Command, Eqn, Fact, Step, Term};
+use crate::{check_bits, check_claims, decode, encode as to_program};
 
 /// Bits, then `rest`.
 fn bits(bits: &str, rest: Term) -> Term {
@@ -696,4 +697,49 @@ fn a_leap_does_not_repeat_calls_of_other_functions() {
     let [with, without] = steps(&defs, &terms);
     let last = terms.len() - 1;
     assert!(with[last] < 2 * without[last], "{} steps instead of {}", with[last], without[last]);
+}
+
+#[test]
+fn a_program_proves_claims_about_its_first_functions() {
+    // f0 is e for every string, which takes a helper function to say here.
+    let nothing = Command::Define([e(), e(), e()]);
+    let copy = Command::Define([var(1), var(1), var(1)]);
+    let qed = |n, l: Term, r: Term| Command::Qed(Eqn::Thm(n), l, r);
+    let normalize = |t| Command::Rewrite(Fact::Term(t), vec![Step::B], None);
+    let l = || call(0, var(0), var(1));
+    let induct = Command::Induct(0, var(1), e(), [e(), e(), e()].map(Fact::Term));
+    let claims = [nothing.clone(), qed(0, l(), e())];
+
+    // It may have more functions, statements, and theorems.
+    let bare = vec![nothing.clone(), induct.clone(), qed(0, l(), e())];
+    let more = vec![
+        nothing.clone(), copy.clone(), normalize(call(1, e(), e())), qed(0, call(1, e(), e()), e()),
+        induct.clone(), qed(1, l(), e()),
+    ];
+    assert_eq!(check_claims(&claims, bare.clone()), Ok(()));
+    assert_eq!(check_claims(&claims, more), Ok(()));
+    assert_eq!(check_claims(&[], bare.clone()), Ok(()));
+
+    let refused = |claims: &[Command], program: Vec<Command>, why: &str| {
+        let e = check_claims(claims, program).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    };
+    // The same statement about another function, or in another order.
+    let other = Command::Define([var(1), e(), e()]);
+    let about_other = [other.clone(), qed(0, l(), e())];
+    refused(&about_other, bare.clone(), "aren't the ones");
+    refused(&claims, vec![copy.clone(), nothing.clone(), induct.clone(), qed(0, l(), e())],
+        "aren't the ones");
+    refused(&[nothing.clone(), copy.clone(), claims[1].clone()], bare.clone(), "aren't the ones");
+    // Something else is stated, or nothing, or it isn't proved.
+    refused(&[nothing.clone(), qed(0, e(), l())], bare.clone(), "doesn't state claim 0");
+    refused(&claims, bare[..2].to_vec(), "doesn't state claim 0");
+    refused(&claims, vec![nothing.clone(), qed(0, l(), e())], "command 1");
+    refused(&claims, vec![nothing.clone(), normalize(l()), qed(0, l(), e())], "command 2");
+    // A claim about a function that only the program defines says nothing yet.
+    let undefined = [nothing.clone(), qed(0, call(1, e(), e()), e())];
+    refused(&undefined, bare.clone(), "without a definition");
+    let late = [qed(0, l(), e()), nothing.clone()];
+    refused(&late, bare.clone(), "without a definition");
+    refused(&bare, bare.clone(), "claims don't have proofs");
 }

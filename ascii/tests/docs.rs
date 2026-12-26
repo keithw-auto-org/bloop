@@ -135,3 +135,9 @@ fn parser_functions() {
     }
     assert!(rows.next().is_none());
 }
+
+#[test]
+fn meaning_function() {
+    let text = include_str!("../lib/meaning.md");
+    assert!(text.contains(&format!("`f{MEANING} x e` is")));
+}

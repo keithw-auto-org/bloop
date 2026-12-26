@@ -2,7 +2,8 @@
 //! definitions that says what number each one gets.
 
 use crate::decimal::{AND, APPEND, NOT};
-use bloop::{Command, Term};
+use bloop::{Command, Tail, Term};
+use std::collections::HashMap;
 
 pub const E: Term = Term::e();
 pub const V0: Term = Term::var(0);
@@ -50,16 +51,20 @@ pub fn pick<T>(b: bool, zero: T, one: T) -> T {
 
 /// The definitions so far, numbered from 0.
 #[derive(Default)]
-pub struct Defs(pub Vec<Command>);
+pub struct Defs {
+    pub list: Vec<Command>,
+    /// The functions that tables are made of, by what they were made from.
+    tables: HashMap<String, u32>,
+}
 
 impl Defs {
     /// The number the next definition will get.
     pub fn next(&self) -> u32 {
-        self.0.len() as u32
+        self.list.len() as u32
     }
 
     pub fn define(&mut self, base: Term, step0: Term, step1: Term) -> u32 {
-        self.0.push(Command::Define([base, step0, step1]));
+        self.list.push(Command::Define([base, step0, step1]));
         self.next() - 1
     }
 
@@ -78,5 +83,41 @@ impl Defs {
     pub fn define_rec(&mut self, bodies: impl FnOnce(u32) -> [Term; 3]) -> u32 {
         let [base, step0, step1] = bodies(self.next());
         self.define(base, step0, step1)
+    }
+
+    /// A function that looks something up by the first `width` bits of its
+    /// argument: `row` says what it is for each, where `v0` is what follows
+    /// them. For a shorter argument it is `other`.
+    pub fn table(&mut self, width: usize, other: Term, row: impl Fn(&str) -> Term) -> u32 {
+        let whole = self.table_from("", width, &other, &row);
+        let Tail::Call(f, ..) = whole.tail else { panic!("an empty table") };
+        f
+    }
+
+    /// The same for the bits after `prefix`. There is a function for each
+    /// prefix, except where there is only `other` to be found.
+    fn table_from(
+        &mut self,
+        prefix: &str,
+        width: usize,
+        other: &Term,
+        row: &impl Fn(&str) -> Term,
+    ) -> Term {
+        if prefix.len() == width {
+            return row(prefix);
+        }
+        let [zero, one] =
+            ["0", "1"].map(|b| self.table_from(&format!("{prefix}{b}"), width, other, row));
+        if zero == *other && one == *other {
+            return other.clone();
+        }
+        // The same function may do for several prefixes.
+        let same = format!("{other:?} {zero:?} {one:?}");
+        let f = match self.tables.get(&same) {
+            Some(&f) => f,
+            None => self.define(other.clone(), zero, one),
+        };
+        self.tables.insert(same, f);
+        call(f, V0, E)
     }
 }

@@ -10,7 +10,6 @@ use crate::decimal::{DECIMAL, DROP, TAIL};
 use crate::define::*;
 use crate::symbols::{INDEX_BITS, SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 use bloop::Term;
-use std::collections::HashMap;
 
 /// A byte that never appears in canonical ASCII, printed at the end of the text
 /// for a malformed program.
@@ -141,31 +140,6 @@ fn error() -> Rule {
     Rule { text: E, next: lit(&Err.code(), E) }
 }
 
-/// Defines a function that looks something up by the first bits of its
-/// argument, which are `prefix` so far: `row` says what it is for each 6 bits,
-/// the input bit and then the symbol on top of the stack. There is a function
-/// for each prefix, except where there is only `other` to be found.
-fn define_table(
-    d: &mut Defs,
-    known: &mut HashMap<String, u32>,
-    prefix: &str,
-    other: &Term,
-    row: &impl Fn(&str) -> Term,
-) -> Term {
-    if prefix.len() == 1 + SYMBOL_BITS {
-        return row(prefix);
-    }
-    let [zero, one] =
-        ["0", "1"].map(|b| define_table(d, known, &format!("{prefix}{b}"), other, row));
-    if zero == *other && one == *other {
-        return other.clone();
-    }
-    // The same function may do for several prefixes.
-    let same = format!("{other:?} {zero:?} {one:?}");
-    let f = *known.entry(same).or_insert_with(|| d.define(other.clone(), zero, one));
-    call(f, V0, E)
-}
-
 /// Adds the printer's definitions, which use those of `decimal.rs`, and gives
 /// the numbers of the functions that have names.
 pub fn generate(d: &mut Defs) -> Vec<(&'static str, u32)> {
@@ -173,18 +147,12 @@ pub fn generate(d: &mut Defs) -> Vec<(&'static str, u32)> {
 
     // say, next: given the input bit and then the stack, what to print, and the
     // new stack.
-    let known = &mut HashMap::new();
     let rule = |key: &str| {
         let code = usize::from_str_radix(&key[1..], 2).unwrap();
         SYMBOLS.get(code).map_or_else(error, |&sym| h.rule(sym, key.starts_with('1')))
     };
-    let mut table = |other: Term, row: &dyn Fn(&str) -> Term| {
-        let whole = define_table(d, known, "", &other, &row);
-        let bloop::Tail::Call(f, ..) = whole.tail else { panic!("an empty table") };
-        f
-    };
-    let say = table(E, &|key| rule(key).text);
-    let next = table(error().next, &|key| rule(key).next);
+    let say = d.table(1 + SYMBOL_BITS, E, |key| rule(key).text);
+    let next = d.table(1 + SYMBOL_BITS, error().next, |key| rule(key).next);
 
     // final: at the end of a program, a line feed if the stack is just Nl,
     // nothing if it is just Cmd, and the error byte otherwise.

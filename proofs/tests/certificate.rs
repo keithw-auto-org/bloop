@@ -46,30 +46,17 @@ fn an_exported_certificate_stands_alone() {
         let e = check(&pack(&encode(&program))).unwrap_err();
         assert!(e.contains(why), "{e}");
     };
-    rejected(program[1..].to_vec(), "this printer");
-    rejected(program[..program.len() - 1].to_vec(), "4 theorems");
+    rejected(program[1..].to_vec(), "aren't the ones");
     let qeds: Vec<_> = program.iter().enumerate()
         .filter_map(|(i, cmd)| matches!(cmd, Command::Qed(..)).then_some(i))
         .collect();
     assert_eq!(qeds.len(), 5);
-    let mut swapped = program.clone();
-    swapped.swap(qeds[0], qeds[1]);
-    rejected(swapped, "complete");
-    let reasons = ["complete", "sound", "injective", "domain", "joining"];
-    for (i, why) in reasons.into_iter().enumerate() {
+    for (claim, i) in qeds.into_iter().enumerate() {
         let mut changed = program.clone();
-        let Command::Qed(_, _, r) = &mut changed[qeds[i]] else { unreachable!() };
+        let Command::Qed(_, _, r) = &mut changed[i] else { unreachable!() };
         *r = Term::e();
-        rejected(changed, why);
+        rejected(changed, &format!("doesn't state claim {claim}"));
     }
-    // The two about the parser have to be about the same function.
-    let Command::Qed(_, Term { tail: Tail::Call(parse, ..), .. }, _) = &program[qeds[0]] else {
-        panic!("missing parser")
-    };
-    let mut changed = program.clone();
-    let Command::Qed(_, l, r) = &mut changed[qeds[1]] else { unreachable!() };
-    (*l, *r) = (rename(l, *parse, 0), rename(r, *parse, 0));
-    rejected(changed, "sound");
 
     // Nor does one that states the theorems but doesn't prove them.
     let mut unproved = program;
@@ -80,17 +67,6 @@ fn an_exported_certificate_stands_alone() {
     // A damaged file is an error, not a crash.
     fs::write(&path, &certificate[..certificate.len() / 2]).unwrap();
     run("check", &path, 1);
-}
-
-/// `t` with calls of `fTO` instead of `fFROM`.
-fn rename(t: &Term, from: u32, to: u32) -> Term {
-    match &t.tail {
-        Tail::Call(f, a, b) => {
-            let f = if *f == from { to } else { *f };
-            Term::call(f, rename(a, from, to), rename(b, from, to)).after(t.bits.clone())
-        }
-        _ => t.clone(),
-    }
 }
 
 /// What the parser in the proof gives for a text.

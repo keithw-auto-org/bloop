@@ -70,3 +70,21 @@ fn says_what_is_wrong() {
     assert!(run(&[], b"").unwrap_err().contains("usage"));
     assert!(run(&["to-morse"], b"").unwrap_err().contains("usage"));
 }
+
+#[test]
+fn shows_and_verifies_claims() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let [claims, program] = ["claims.bloop", "claims.bin"]
+        .map(|name| directory.join(name).to_str().unwrap().to_string());
+    let example = include_str!("examples/append_associative.txt");
+    fs::write(&claims, run(&["claims"], example.as_bytes()).unwrap()).unwrap();
+    fs::write(&program, run(&["to-binary"], example.as_bytes()).unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(&claims).unwrap().lines().count(), 2);
+    assert_eq!(run(&["verify", &claims, &program], b"").unwrap(), b"");
+
+    fs::write(&claims, "define e e e\n").unwrap();
+    let error = run(&["verify", &claims, &program], b"").unwrap_err();
+    assert!(error.contains("aren't the ones"), "{error}");
+    assert!(run(&["verify", &claims], b"").unwrap_err().contains("usage"));
+    assert!(run(&["verify", &program, &claims], b"").is_err());
+}
