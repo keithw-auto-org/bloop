@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# For the specifications that Verus checks. Nothing of it is left at run time.
+vstd = { version = "=0.0.0-2026-12-20-0236", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)"] }

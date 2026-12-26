@@ -12,6 +12,8 @@ mod encode;
 mod eval;
 mod hash;
 mod leap;
+#[cfg(verus_only)]
+mod proof;
 mod store;
 mod term;
 
@@ -24,9 +26,22 @@ pub use decode::{decode, split_first, unpad};
 pub use encode::{encode, pack};
 pub use term::{Atom, Head, Step, Tail, Term};
 
+use vstd::prelude::*;
+
+// What Verus needs for the proofs in `proof`, by the names that they use.
+#[cfg(verus_only)]
+#[path = "../../spec/language.rs"]
+mod language;
+#[cfg(verus_only)]
+#[path = "../../spec/unambiguous.rs"]
+mod unambiguous;
+
 pub type Result<T> = std::result::Result<T, String>;
 
+verus! {
+
 /// Which case of a definition a function equation states.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Case {
     E,
@@ -35,6 +50,7 @@ pub enum Case {
 }
 
 /// A named equation: `fN@e`, `fN@0`, `fN@1`, or the theorem `tN`.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Eqn {
     Fn(u32, Case),
@@ -42,12 +58,14 @@ pub enum Eqn {
 }
 
 /// What a command takes where it expects a fact: a named equation, or a term `t`, meaning `t = t`.
+#[verifier::external_derive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fact {
     Eqn(Eqn),
     Term(Term),
 }
 
+#[verifier::external_derive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// `define base step0 step1`
@@ -62,6 +80,8 @@ pub enum Command {
     /// `qed EQN lhs rhs`
     Qed(Eqn, Term, Term),
 }
+
+} // verus!
 
 /// Checks a program stored in bytes: its bits, then a `1`, then zeros to the byte
 /// boundary, with each byte's bits read least significant first.

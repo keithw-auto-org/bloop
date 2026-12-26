@@ -9,7 +9,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The first n bits of `a + x`, for a of length n, and what follows them.
-proof fn split(a: Bits, x: Bits)
+pub proof fn split(a: Bits, x: Bits)
     ensures
         (a + x).take(a.len() as int) == a,
         (a + x).skip(a.len() as int) == x,
@@ -19,7 +19,7 @@ proof fn split(a: Bits, x: Bits)
 }
 
 /// Bits of the same length at the start can be taken off.
-proof fn same_start(a: Bits, x: Bits, b: Bits, y: Bits)
+pub proof fn same_start(a: Bits, x: Bits, b: Bits, y: Bits)
     requires a + x == b + y, a.len() == b.len(),
     ensures a == b, x == y,
 {
@@ -27,7 +27,7 @@ proof fn same_start(a: Bits, x: Bits, b: Bits, y: Bits)
     split(b, y);
 }
 
-proof fn index_unique(m: nat, n: nat, x: Bits, y: Bits)
+pub proof fn index_unique(m: nat, n: nat, x: Bits, y: Bits)
     requires index(m) + x == index(n) + y,
     ensures m == n, x == y,
     decreases m,
@@ -48,7 +48,7 @@ proof fn index_unique(m: nat, n: nat, x: Bits, y: Bits)
 
 #[verifier::spinoff_prover]
 #[verifier::rlimit(50)]
-proof fn term_unique(s: Term, t: Term, x: Bits, y: Bits)
+pub proof fn term_unique(s: Term, t: Term, x: Bits, y: Bits)
     requires encode_term(s) + x == encode_term(t) + y,
     ensures s == t, x == y,
     decreases s,
@@ -89,7 +89,7 @@ proof fn term_unique(s: Term, t: Term, x: Bits, y: Bits)
     }
 }
 
-spec fn encode_case(case: Case) -> Bits {
+pub open spec fn encode_case(case: Case) -> Bits {
     match case {
         Case::E => seq![false],
         Case::Zero => seq![true, false],
@@ -97,7 +97,7 @@ spec fn encode_case(case: Case) -> Bits {
     }
 }
 
-proof fn case_unique(c: Case, d: Case, x: Bits, y: Bits)
+pub proof fn case_unique(c: Case, d: Case, x: Bits, y: Bits)
     requires encode_case(c) + x == encode_case(d) + y,
     ensures c == d, x == y,
 {
@@ -109,7 +109,7 @@ proof fn case_unique(c: Case, d: Case, x: Bits, y: Bits)
     same_start(encode_case(c), x, encode_case(d), y);
 }
 
-proof fn eqn_unique(e: Eqn, d: Eqn, x: Bits, y: Bits)
+pub proof fn eqn_unique(e: Eqn, d: Eqn, x: Bits, y: Bits)
     requires encode_eqn(e) + x == encode_eqn(d) + y,
     ensures e == d, x == y,
 {
@@ -136,7 +136,7 @@ proof fn eqn_unique(e: Eqn, d: Eqn, x: Bits, y: Bits)
     }
 }
 
-proof fn fact_unique(e: Fact, d: Fact, x: Bits, y: Bits)
+pub proof fn fact_unique(e: Fact, d: Fact, x: Bits, y: Bits)
     requires encode_fact(e) + x == encode_fact(d) + y,
     ensures e == d, x == y,
 {
@@ -161,7 +161,7 @@ proof fn fact_unique(e: Fact, d: Fact, x: Bits, y: Bits)
     }
 }
 
-spec fn encode_step(step: Step) -> Bits {
+pub open spec fn encode_step(step: Step) -> Bits {
     match step {
         Step::S => seq![false, true],
         Step::A => seq![true, false],
@@ -169,7 +169,7 @@ spec fn encode_step(step: Step) -> Bits {
     }
 }
 
-proof fn path_unique(r: Seq<Step>, s: Seq<Step>, x: Bits, y: Bits)
+pub proof fn path_unique(r: Seq<Step>, s: Seq<Step>, x: Bits, y: Bits)
     requires encode_path(r) + x == encode_path(s) + y,
     ensures r == s, x == y,
     decreases r.len(),
@@ -193,14 +193,14 @@ proof fn path_unique(r: Seq<Step>, s: Seq<Step>, x: Bits, y: Bits)
     }
 }
 
-spec fn encode_how(eqn: Option<Eqn>) -> Bits {
+pub open spec fn encode_how(eqn: Option<Eqn>) -> Bits {
     match eqn {
         Some(eqn) => seq![false] + encode_eqn(eqn),
         None => seq![true],
     }
 }
 
-proof fn how_unique(e: Option<Eqn>, d: Option<Eqn>, x: Bits, y: Bits)
+pub proof fn how_unique(e: Option<Eqn>, d: Option<Eqn>, x: Bits, y: Bits)
     requires encode_how(e) + x == encode_how(d) + y,
     ensures e == d, x == y,
 {
@@ -220,7 +220,7 @@ proof fn how_unique(e: Option<Eqn>, d: Option<Eqn>, x: Bits, y: Bits)
 }
 
 /// Joining parts from the left is the same as joining them from the right.
-proof fn regroup4(a: Bits, b: Bits, c: Bits, d: Bits, x: Bits)
+pub proof fn regroup4(a: Bits, b: Bits, c: Bits, d: Bits, x: Bits)
     ensures a + b + c + d + x == a + (b + (c + (d + x))),
 {
     assert(a + b + c + d + x =~= a + b + c + (d + x));
@@ -229,7 +229,7 @@ proof fn regroup4(a: Bits, b: Bits, c: Bits, d: Bits, x: Bits)
 }
 
 /// The same for seven parts.
-proof fn regroup7(a: Bits, b: Bits, c: Bits, d: Bits, e: Bits, f: Bits, g: Bits, x: Bits)
+pub proof fn regroup7(a: Bits, b: Bits, c: Bits, d: Bits, e: Bits, f: Bits, g: Bits, x: Bits)
     ensures a + b + c + d + e + f + g + x == a + (b + (c + (d + (e + (f + (g + x)))))),
 {
     assert(a + b + c + d + e + f + g + x =~= a + b + c + d + e + f + (g + x));
@@ -240,7 +240,7 @@ proof fn regroup7(a: Bits, b: Bits, c: Bits, d: Bits, e: Bits, f: Bits, g: Bits,
     assert(a + b + (c + (d + (e + (f + (g + x))))) =~= a + (b + (c + (d + (e + (f + (g + x)))))));
 }
 
-proof fn define_unique(
+pub proof fn define_unique(
     a1: Term, a2: Term, a3: Term,
     b1: Term, b2: Term, b3: Term,
     x: Bits, y: Bits,
@@ -263,7 +263,7 @@ proof fn define_unique(
     term_unique(a3, b3, x, y);
 }
 
-proof fn rewrite_unique(
+pub proof fn rewrite_unique(
     a1: Fact, a2: Seq<Step>, a3: Option<Eqn>,
     b1: Fact, b2: Seq<Step>, b3: Option<Eqn>,
     x: Bits, y: Bits,
@@ -286,7 +286,7 @@ proof fn rewrite_unique(
     how_unique(a3, b3, x, y);
 }
 
-proof fn induct_unique(
+pub proof fn induct_unique(
     f: u32, a1: Term, a2: Term, a3: Fact, a4: Fact, a5: Fact,
     g: u32, b1: Term, b2: Term, b3: Fact, b4: Fact, b5: Fact,
     x: Bits, y: Bits,
@@ -316,7 +316,7 @@ proof fn induct_unique(
     fact_unique(a5, b5, x, y);
 }
 
-proof fn qed_unique(
+pub proof fn qed_unique(
     a1: Eqn, a2: Term, a3: Term,
     b1: Eqn, b2: Term, b3: Term,
     x: Bits, y: Bits,
@@ -339,7 +339,7 @@ proof fn qed_unique(
     term_unique(a3, b3, x, y);
 }
 
-proof fn command_unique(c: Command, d: Command, x: Bits, y: Bits)
+pub proof fn command_unique(c: Command, d: Command, x: Bits, y: Bits)
     requires encode_command(c) + x == encode_command(d) + y,
     ensures c == d, x == y,
 {

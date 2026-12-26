@@ -11,7 +11,7 @@
 //! operation here visits a shared call once.
 
 use crate::hash::{HashMap, HashSet, Index};
-use crate::term::{Atom, Head, Step, Tail, Term};
+use crate::term::{Atom, Builder, Head, Step, Tail, Term};
 use std::borrow::Borrow;
 
 /// A term.
@@ -218,8 +218,8 @@ impl Store {
 
     /// A term written out as syntax, undoing `add`.
     pub fn term(&self, t: Id) -> Term {
-        let mut todo = vec![t];
-        let atom = || {
+        let (mut term, mut todo) = (Builder::new(), vec![t]);
+        loop {
             let (bits, tail) = self.split_bits(todo.pop().expect("a missing argument"));
             let head = match self.node(tail) {
                 Node::Var(x) => Head::Var(x),
@@ -229,10 +229,10 @@ impl Store {
                 }
                 Node::E | Node::Bit(..) => Head::E,
             };
-            Ok::<_, std::convert::Infallible>(Atom { bits, head })
-        };
-        let Ok(term) = Term::read(atom);
-        term
+            if let Some(term) = term.add(Atom { bits, head }) {
+                return term;
+            }
+        }
     }
 
     pub fn node(&self, t: Id) -> Node {

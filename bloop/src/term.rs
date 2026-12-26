@@ -4,7 +4,14 @@
 //! A program can nest calls as deeply as it likes, so nothing that the checker
 //! does with a term recurses on its nesting.
 
+#[cfg(verus_only)]
+use crate::proof;
+use vstd::prelude::*;
+
+verus! {
+
 /// A term: its leading bits, first to last, then what follows them.
+#[verifier::external_derive]
 #[derive(Clone, Debug, Eq)]
 pub struct Term {
     pub bits: Vec<bool>,
@@ -12,6 +19,7 @@ pub struct Term {
 }
 
 /// What follows a term's leading bits.
+#[verifier::external_derive]
 #[derive(Clone, Debug, Eq)]
 pub enum Tail {
     /// The empty string.
@@ -23,12 +31,15 @@ pub enum Tail {
 }
 
 /// A path letter: the suffix of a term with leading bits, or a call's first or second argument.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     S,
     A,
     B,
 }
+
+} // verus!
 
 impl Term {
     pub const fn e() -> Term {
@@ -52,39 +63,6 @@ impl Term {
     pub fn after(mut self, bits: impl IntoIterator<Item = bool>) -> Term {
         self.bits = bits.into_iter().chain(std::mem::take(&mut self.bits)).collect();
         self
-    }
-
-    /// Reads a term in Polish notation: its first atom, then, for a call, the
-    /// two arguments. `next` gives each atom in turn.
-    pub fn read<E>(mut next: impl FnMut() -> Result<Atom, E>) -> Result<Term, E> {
-        // Calls whose arguments aren't all read yet, each with its leading
-        // bits, and its first argument once that is.
-        let mut calls: Vec<(Vec<bool>, u32, Option<Box<Term>>)> = Vec::new();
-        loop {
-            let Atom { bits, head } = next()?;
-            let tail = match head {
-                Head::E => Tail::E,
-                Head::Var(x) => Tail::Var(x),
-                Head::Call(f) => {
-                    calls.push((bits, f, None));
-                    continue;
-                }
-            };
-            // This ends a term, and every call that it is the last part of.
-            let mut term = Term { bits, tail };
-            loop {
-                match calls.pop() {
-                    None => return Ok(term),
-                    Some((bits, f, None)) => {
-                        calls.push((bits, f, Some(Box::new(term))));
-                        break;
-                    }
-                    Some((bits, f, Some(a))) => {
-                        term = Term { bits, tail: Tail::Call(f, a, Box::new(term)) };
-                    }
-                }
-            }
-        }
     }
 
     /// The first atom.
@@ -111,7 +89,10 @@ impl Term {
     }
 }
 
+verus! {
+
 /// An atom of a term in Polish notation: leading bits, then a head.
+#[verifier::external_derive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atom {
     pub bits: Vec<bool>,
@@ -119,6 +100,7 @@ pub struct Atom {
 }
 
 /// What follows an atom's leading bits.
+#[verifier::external_derive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Head {
     /// The empty string.
@@ -128,6 +110,103 @@ pub enum Head {
     /// The function `fN`, whose arguments follow.
     Call(u32),
 }
+
+} // verus!
+
+verus! {
+
+/// Puts a term together from its atoms, which come in Polish notation's order.
+pub struct Builder {
+    /// Calls whose arguments aren't all there yet, each with its leading bits,
+    /// and its first argument once that is.
+    calls: Vec<(Vec<bool>, u32, Option<Box<Term>>)>,
+}
+
+impl Builder {
+    /// The bits of the atoms so far.
+    pub closed spec fn so_far(self) -> Seq<bool> {
+        proof::encode_calls(self.calls@)
+    }
+
+    /// If a term, and then some bits, are the atoms so far and then `rest`,
+    /// then `rest` starts with a term too.
+    pub proof fn needs_a_term(
+        self, t: crate::language::Term, after: Seq<bool>, rest: Seq<bool>,
+    ) -> (r: (crate::language::Term, Seq<bool>))
+        requires crate::language::encode_term(t) + after == self.so_far() + rest,
+        ensures rest == crate::language::encode_term(r.0) + r.1,
+    {
+        proof::calls_need_a_term(self.calls@, t, after, rest)
+    }
+
+    pub fn new() -> (builder: Builder)
+        ensures builder.so_far() == Seq::<bool>::empty(),
+    {
+        Builder { calls: Vec::new() }
+    }
+
+    /// Adds the next atom, and gives the term if that was its last.
+    pub fn add(&mut self, atom: Atom) -> (r: Option<Term>)
+        ensures match r {
+            Some(t) => crate::language::encode_term(proof::term(t))
+                == old(self).so_far() + proof::encode_atom(atom.bits@, atom.head),
+            None => final(self).so_far()
+                == old(self).so_far() + proof::encode_atom(atom.bits@, atom.head),
+        },
+    {
+        let ghost before = self.so_far();
+        let ghost added = proof::encode_atom(atom.bits@, atom.head);
+        let bits = atom.bits;
+        let tail = match atom.head {
+            Head::E => Tail::E,
+            Head::Var(x) => Tail::Var(x),
+            Head::Call(f) => {
+                self.calls.push((bits, f, None));
+                proof {
+                    let call = (bits, f, None::<Box<Term>>);
+                    proof::calls_push(old(self).calls@, call);
+                    assert(proof::encode_call(call) =~= added);
+                }
+                return None;
+            }
+        };
+        // This ends a term, and every call that it is the last part of.
+        let mut term = Term { bits, tail };
+        proof { proof::encode_with_bits(bits@, proof::tail(tail)); }
+        loop
+            invariant
+                before == old(self).so_far(),
+                added == proof::encode_atom(atom.bits@, atom.head),
+                before + added == proof::encode_calls(self.calls@)
+                    + crate::language::encode_term(proof::term(term)),
+            decreases self.calls@.len(),
+        {
+            let ghost calls = self.calls@;
+            match self.calls.pop() {
+                None => {
+                    proof { proof::no_calls(calls, proof::term(term)); }
+                    return Some(term);
+                }
+                Some((bits, f, None)) => {
+                    let ghost t = term;
+                    self.calls.push((bits, f, Some(Box::new(term))));
+                    proof {
+                        proof::first_argument(calls, bits, f, t);
+                        assert(self.calls@ =~= calls.drop_last().push((bits, f, Some(Box::new(t)))));
+                    }
+                    return None;
+                }
+                Some((bits, f, Some(a))) => {
+                    let ghost t = term;
+                    term = Term { bits, tail: Tail::Call(f, a, Box::new(term)) };
+                    proof { proof::second_argument(calls, bits, f, *a, t); }
+                }
+            }
+        }
+    }
+}
+
+} // verus!
 
 impl PartialEq for Term {
     /// Two terms are the same if their atoms are, in order.

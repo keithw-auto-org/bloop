@@ -128,6 +128,21 @@ pub open spec fn encode(program: Program) -> Bits
     }
 }
 
+/// The bits in some bytes, the lowest of each byte first.
+pub open spec fn bits_in(bytes: Seq<u8>) -> Bits {
+    Seq::new(8 * bytes.len(), |i: int| (bytes[i / 8] >> ((i % 8) as u8)) & 1 == 1)
+}
+
+pub open spec fn zeros(n: nat) -> Bits {
+    Seq::new(n, |i: int| false)
+}
+
+/// Whether a file with these bytes holds these bits: they come first, then a 1,
+/// and then only as many zeros as it takes to fill the last byte.
+pub open spec fn holds(bytes: Seq<u8>, bits: Bits) -> bool {
+    exists|n: nat| n < 8 && bits_in(bytes) == bits + seq![true] + #[trigger] zeros(n)
+}
+
 // ----------------------------------------------------------------- Meaning
 
 /// What a function gives for each case of its first argument.
