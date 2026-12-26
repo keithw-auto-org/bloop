@@ -1,37 +1,35 @@
 //! Runs Verus on the specification and on the `bloop` crate.
 //!
-//! This needs the version of Verus in `verus-version` (see `README.md`). Without
-//! it, the test is ignored, unless `REQUIRE_VERUS` is set, as it is in CI. `VERUS`
-//! can say where the command is.
+//! This needs the `verus` command, in the version that `verus-version` says (see
+//! `README.md`), and fails without it.
 
-use std::{env, fs, io, path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
 /// The version that the proofs were made with. Another may well reject them.
 const VERSION: &str = include_str!("../verus-version");
 
-fn verus(verus: &str, args: &[&str]) -> io::Result<(bool, String)> {
+/// Runs Verus from the root of the repository. Gives whether it succeeded, and
+/// what it said.
+fn verus(args: &[&str]) -> (bool, String) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    // Cargo's own variables would confuse the toolchain that Verus uses.
-    let cargo = env::vars().map(|(name, _)| name).filter(|name| name.starts_with("CARGO"));
-    let mut command = Command::new(verus);
-    cargo.chain(["RUSTUP_TOOLCHAIN".into(), "RUSTC".into()]).for_each(|name| {
-        command.env_remove(name);
-    });
-    let output = command.args(args).current_dir(root).output()?;
+    let output = Command::new("verus")
+        // Verus picks its own toolchain, not the one that runs this test.
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|e| panic!("this test needs Verus {}: {e}", VERSION.trim()));
     let text = [output.stdout, output.stderr].concat();
-    Ok((output.status.success(), String::from_utf8_lossy(&text).into_owned()))
+    (output.status.success(), String::from_utf8_lossy(&text).into_owned())
 }
 
 #[test]
-#[cfg_attr(no_verus, ignore = "the right version of Verus isn't installed")]
 fn verus_accepts_the_proofs() {
-    let command = env::var("VERUS").unwrap_or("verus".into());
-    let (_, version) = verus(&command, &["--version"])
-        .unwrap_or_else(|e| panic!("can't run {command}: {e}"));
+    let (_, version) = verus(&["--version"]);
     assert!(version.contains(VERSION.trim()), "the proofs are for {VERSION}, not\n{version}");
     let krate = ["--crate-type=lib", "--crate-name=bloop", "--edition=2024", "bloop/src/lib.rs"];
     for args in [&["--no-cheating", "spec/main.rs"][..], &krate] {
-        let (accepted, output) = verus(&command, args).unwrap();
+        let (accepted, output) = verus(args);
         assert!(accepted && output.contains(" 0 errors"), "verus {args:?}:\n{output}");
         // A run that verifies nothing isn't what is wanted either.
         assert!(!output.contains(" 0 verified"), "verus {args:?}:\n{output}");

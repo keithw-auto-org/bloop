@@ -37,7 +37,5 @@ jobs:
           release=https://github.com/verus-lang/verus/releases/download/release%2F$VERUS_VERSION
           curl -fsSL -o verus.zip $release/verus-$VERUS_VERSION-x86-linux.zip
           unzip -q verus.zip -d "$RUNNER_TEMP"
-          echo "VERUS=$RUNNER_TEMP/verus-x86-linux/verus" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/verus-x86-linux" >> "$GITHUB_PATH"
       - run: cargo test --locked -p bloop-spec
-        env:
-          REQUIRE_VERUS: 1

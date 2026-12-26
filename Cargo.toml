@@ -1,5 +1,7 @@
 [workspace]
 members = ["bloop", "ascii", "prove", "proofs", "spec"]
+# `cargo test` leaves out `spec`, which needs Verus. `cargo test --all` has it.
+default-members = ["bloop", "ascii", "prove", "proofs"]
 resolver = "3"
 
 # Generating proofs is slow without any optimization. This keeps debug

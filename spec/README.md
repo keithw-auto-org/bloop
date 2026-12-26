@@ -63,15 +63,16 @@ belong with those.
 
 ## Checking it
 
-CI checks the proofs on every push, and fails if Verus rejects any. So does an
-ordinary `cargo test`, if Verus is installed. If it isn't, the test shows as
-ignored. To run only this, and insist on it:
+With `verus` installed and on the path, either of these checks the proofs, and
+fails without it:
 
 ```sh
-REQUIRE_VERUS=1 cargo test -p bloop-spec
+cargo test -p bloop-spec
+cargo test --all
 ```
 
-or, without Cargo:
+A plain `cargo test` leaves them out. CI checks them on every push. To do it
+without Cargo:
 
 ```sh
 verus --no-cheating spec/main.rs

@@ -6,7 +6,8 @@
 //! their own: for a theorem `l = r` and some strings, they ask the checker to
 //! normalize `equal l r`, which must be `1`.
 //!
-//! For a longer run: `SOUNDNESS_CASES=1000000 cargo test --release --test soundness`.
+//! For a longer run:
+//! `cargo test --release -p bloop-ascii --test soundness -- --ignored`.
 
 mod common;
 
@@ -165,14 +166,23 @@ fn holds(rng: &mut Rng, definitions: &[Command], left: &Term, right: &Term) -> b
     check_bits(&encode(&program)).is_ok()
 }
 
-/// How many random attempts each test makes.
-fn cases() -> u32 {
-    std::env::var("SOUNDNESS_CASES").map_or(5000, |n| n.parse().unwrap())
+/// How many random attempts each test makes, and how many in a longer run.
+const CASES: u32 = 5000;
+const MANY_CASES: u32 = 1_000_000;
+
+#[test]
+#[ignore = "takes minutes"]
+fn many_accepted_commands_are_true() {
+    accepted_inductions(MANY_CASES);
+    accepted_rewrites(MANY_CASES);
 }
 
 #[test]
 fn accepted_inductions_are_true() {
-    let cases = cases();
+    accepted_inductions(CASES);
+}
+
+fn accepted_inductions(cases: u32) {
     let mut rng = Rng(0x50d4_b100);
     let mut accepted = 0;
     for _ in 0..cases {
@@ -235,7 +245,10 @@ fn bury(rng: &mut Rng, part: Term, fns: u32) -> (Term, Vec<Step>) {
 
 #[test]
 fn accepted_rewrites_are_true() {
-    let cases = cases();
+    accepted_rewrites(CASES);
+}
+
+fn accepted_rewrites(cases: u32) {
     let mut rng = Rng(0x50d4_b101);
     let mut accepted = 0;
     let basic = BASIC_DEFINITIONS.clone();
