@@ -26,43 +26,36 @@ Verus only accepts definitions like `call` in `language.rs` if they always end.
 
 ## The checker in Rust
 
-The decoder in the `bloop` crate, `bloop/src/decode.rs`, is proved to be exact:
+The `bloop` crate is proved to follow the rules. `check_bytes` in
+`bloop/src/check.rs` promises this:
 
-- `unpad` gives the bits that a file's bytes hold, as `holds` in `language.rs`
-  says, and fails if they hold none.
-- `decode` gives the program whose encoding some bits are, and fails if there
-  is none, or only one with an empty path, which the rules never accept.
-- `split_first` gives the bits of one command and those after it, and fails if
-  the bits don't start with one.
+> If it accepts a file, the file holds the encoding of a program that follows
+> the rules, and every equation that the program states is true.
 
-This is about the code that runs. The contracts and proofs are part of its
-source, and nothing of them is left when it is compiled. `bloop/src/proof.rs` says
-what each Rust value stands for in terms of `language.rs`.
+It holds only one program, by `unambiguous.rs`. This is about the code that runs.
+The contracts and proofs are part of its source, and nothing of them is left when
+it is compiled. `bloop/src/proof.rs` says what each Rust value stands for in terms
+of `language.rs`.
 
-The store of terms, `bloop/src/store.rs`, is proved too. Each id stands for one
-term, as `at` says, and keeps standing for it as the store grows. Every operation
-that the rules need does what they say: adding a term and writing one out,
-looking at its root, moving leading bits, following a path and filling the hole
-that leaves, matching, and substitution. What a collection keeps still stands for
-the same terms. `bloop/src/words.rs` has the arithmetic of bits packed in words.
+| File in `bloop/src` | What is proved |
+| --- | --- |
+| `decode.rs` | It gives the program that a file holds, and fails only if there is none, or one with an empty path, which the rules never accept |
+| `words.rs` | The arithmetic of bits packed in words |
+| `store.rs` | Each id stands for one term, and keeps doing so. Following paths, matching, substitution and collection do what the rules say |
+| `table.rs` | Remembered results are the ones that were put in |
+| `eval.rs`, `leap.rs` | If it finishes, it gives the normal form that the rules ask for |
+| `check.rs` | Every command that is accepted is one that the rules allow |
 
-The store finds things with hash tables that aren't proved. It checks whatever
-they say, so a mistake there could only make it store or do something twice.
+`unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
-A few functions of the store aren't proved. `count_calls` and `shares_nothing` only
-help to decide what is fast. `all` and `rebuild` are for checking commands, and
-belong with those.
-
-The evaluator, `bloop/src/eval.rs`, is proved to give the normal form that the
-rules ask for, if it finishes. It evaluates arguments only when they are needed,
-remembers results, and leaps over several bits at once with what it worked out
-before (`bloop/src/leap.rs`). `eval.rs` says what term everything in its machine stands
-for, and `unfolding.rs` has the facts about the rules that justify the shortcuts.
-When a leap is worth making isn't proved, since that only affects speed.
+Hash tables aren't proved, but whatever they say is checked. Neither are choices
+that only affect speed and memory, such as when a leap is worth making.
 
 ## What isn't proved yet
 
-- **That the commands follow the rules.** That is the last part of the checker.
+- **That checking always ends.** Soundness doesn't need that.
+- **`check_claims`,** which checks that a program proves some claims, and
+  everything in the other crates.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness

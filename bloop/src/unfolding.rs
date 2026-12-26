@@ -536,4 +536,83 @@ pub proof fn closed_is_good(t: Term)
     }
 }
 
+// --------------------------------------------------- With more functions
+
+/// Whether there are the same functions, and perhaps more after them.
+pub open spec fn has_more(more: Functions, fs: Functions) -> bool {
+    fs.len() <= more.len() && more.take(fs.len() as int) == fs
+}
+
+proof fn unfold_with_more(fs: Functions, more: Functions, t: Term)
+    requires has_more(more, fs),
+    ensures
+        unfold(fs, t) is Some ==> unfold(more, t) == unfold(fs, t),
+        valid_term(t, fs.len()) ==> unfold(more, t) == unfold(fs, t),
+{
+    if let Term::Call(f, _, _) = t {
+        if (f as int) < fs.len() {
+            assert(more.take(fs.len() as int)[f as int] == more[f as int]);
+        }
+    }
+}
+
+proof fn unfolds_with_more(fs: Functions, more: Functions, s: Term, t: Term, n: nat)
+    requires has_more(more, fs), unfolds_in(fs, s, t, n),
+    ensures unfolds_in(more, s, t, n),
+    decreases n,
+{
+    if n > 0 {
+        let u = choose|u: Term| #[trigger] unfolds(fs, s, u) && unfolds_in(fs, u, t, (n - 1) as nat);
+        let path = choose|path: Seq<Step>| {
+            &&& #[trigger] part(s, path) is Some
+            &&& unfold(fs, part(s, path).unwrap()) is Some
+            &&& u == replace(s, path, unfold(fs, part(s, path).unwrap()).unwrap())
+        };
+        unfold_with_more(fs, more, part(s, path).unwrap());
+        assert(part(s, path) is Some);
+        assert(unfolds(more, s, u));
+        unfolds_with_more(fs, more, u, t, (n - 1) as nat);
+    }
+}
+
+pub proof fn reaches_with_more(fs: Functions, more: Functions, s: Term, t: Term)
+    requires has_more(more, fs), reaches(fs, s, t),
+    ensures reaches(more, s, t),
+{
+    let n = choose|n: nat| unfolds_in(fs, s, t, n);
+    unfolds_with_more(fs, more, s, t, n);
+}
+
+/// What only calls functions that there were still has nothing to unfold.
+pub proof fn settled_with_more(fs: Functions, more: Functions, t: Term)
+    requires has_more(more, fs), settled(fs, t), valid_term(t, fs.len()),
+    ensures settled(more, t),
+    decreases t,
+{
+    unfold_with_more(fs, more, t);
+    match t {
+        Term::Bit(_, rest) => settled_with_more(fs, more, *rest),
+        Term::Call(_, a, b) => {
+            settled_with_more(fs, more, *a);
+            settled_with_more(fs, more, *b);
+        }
+        _ => {}
+    }
+}
+
+pub proof fn base_as_step(t: Term, n: nat)
+    requires valid_body(t, n, false),
+    ensures valid_body(t, n, true),
+    decreases t,
+{
+    match t {
+        Term::Bit(_, rest) => base_as_step(*rest, n),
+        Term::Call(_, a, b) => {
+            base_as_step(*a, n);
+            base_as_step(*b, n);
+        }
+        _ => {}
+    }
+}
+
 } // verus!

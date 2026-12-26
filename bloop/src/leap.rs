@@ -206,6 +206,11 @@ const WORTHWHILE: u32 = 32;
 struct CallFinder(Index);
 
 impl CallFinder {
+    #[verifier::external_body]
+    fn new() -> CallFinder {
+        CallFinder::default()
+    }
+
     /// If this is `None`, it expects the call to be added at the end.
     #[verifier::external_body]
     fn find_or_add(&mut self, call: &Call, known: &Vec<Known>) -> Option<u32> {
@@ -235,6 +240,22 @@ pub struct Leaps {
 }
 
 impl Leaps {
+    pub fn new() -> (leaps: Leaps)
+        ensures forall|store: Store, fs: Functions| #[trigger] leaps.ok(store, fs),
+    {
+        Leaps {
+            known: Vec::new(),
+            finder: CallFinder::new(),
+            plans: Vec::new(),
+            #[cfg(test)]
+            off: false,
+            #[cfg(test)]
+            used: 0,
+            #[cfg(test)]
+            steps: 0,
+        }
+    }
+
     /// Whether all leaps are right, and what the plans say about copying.
     pub closed spec fn ok(self, store: Store, fs: Functions) -> bool {
         &&& self.known_ok(store, fs)
@@ -266,9 +287,7 @@ impl Leaps {
 
     /// It's still right when there are more functions after the same ones.
     pub proof fn more_functions_ok(self, store: Store, fs: Functions, more: Functions)
-        requires self.ok(store, fs), fs.len() <= more.len(), more.take(fs.len() as int) == fs,
-            forall|s: Term, t: Term| #[trigger] reaches(fs, s, t) ==> reaches(more, s, t),
-            forall|t: Term| #[trigger] settled(fs, t) && valid_term(t, fs.len()) ==> settled(more, t),
+        requires self.ok(store, fs), has_more(more, fs),
         ensures self.ok(store, more),
     {
         assert forall|i: int| 0 <= i < self.known@.len()
@@ -277,9 +296,12 @@ impl Leaps {
             assert(leap_ok(store, fs, call, leap));
             match leap {
                 Leap::To(to) => {
+                    reaches_with_more(fs, more, call_term(store, call), store.at(to));
                     crate::soundness::more_functions(store.at(to), fs.len(), more.len());
                 }
                 Leap::Again(out, next) => {
+                    reaches_with_more(fs, more, call_term(store, call), store.at(out));
+                    settled_with_more(fs, more, store.at(next));
                     crate::soundness::more_functions(store.at(out), fs.len(), more.len());
                     crate::soundness::more_functions(store.at(next), fs.len(), more.len());
                 }

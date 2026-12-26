@@ -10,7 +10,7 @@
 //! A term can be exponentially larger as a tree than in the table, so every
 //! operation here visits a shared call once.
 
-use crate::hash::{HashMap, HashSet, Index};
+use crate::hash::{HashSet, Index};
 use crate::table::Key;
 use crate::term::{Atom, Builder, Head, Step, Tail, Term};
 use crate::words;
@@ -21,7 +21,9 @@ use crate::proof::{self, with_bits};
 #[cfg(verus_only)]
 use crate::unambiguous as unique;
 #[cfg(verus_only)]
-use crate::rules::{Bindings, matching, part, replace, subst, valid_term};
+use crate::rules::{
+    Bindings, has_v0, hypothesis, matching, part, passes_v1, replace, subst, valid_body, valid_term,
+};
 #[cfg(verus_only)]
 use crate::soundness::more_functions;
 #[cfg(verus_only)]
@@ -689,6 +691,19 @@ proof fn still_filled(store: Store, more: Store, parents: Seq<Parent>, t: langua
 }
 
 impl Context {
+    /// It means the same in a store that has grown.
+    pub proof fn still(self, store: Store, more: Store)
+        requires self.ok(store), more.grew(store),
+        ensures
+            self.ok(more),
+            forall|t: language::Term| #[trigger] self.around(more, t) == self.around(store, t),
+    {
+        assert forall|t: language::Term| #[trigger] self.around(more, t) == self.around(store, t) by {
+            still_filled(store, more, self.0@, t);
+        }
+        still_filled(store, more, self.0@, language::Term::E);
+    }
+
     pub closed spec fn ok(self, store: Store) -> bool {
         forall|i: int| 0 <= i < self.0@.len() ==> parent_ok(store, #[trigger] self.0@[i])
     }
@@ -1350,6 +1365,11 @@ spec fn kept(before: Store, now: Store, i: int, moved: Option<u32>) -> bool {
 }
 
 impl Finder {
+    #[verifier::external_body]
+    fn new() -> Finder {
+        Finder::default()
+    }
+
     /// Forgets all entries.
     #[verifier::external_body]
     fn clear(&mut self) {
@@ -1525,6 +1545,26 @@ impl Subst {
         s
     }
 
+    /// One binding.
+    pub fn one(x: u32, t: Id) -> (s: Subst)
+        ensures forall|store: Store| #[trigger] store.has(t) ==> s.ok(store)
+            && s.bindings(store) == map![x => store.at(t)],
+    {
+        let mut s = Subst::new();
+        let ghost before = s;
+        proof { assert(s.ok(arbitrary::<Store>())); }
+        s.bind(x, t);
+        proof {
+            assert forall|store: Store| #[trigger] store.has(t) implies s.ok(store)
+                && s.bindings(store) == map![x => store.at(t)] by {
+                assert(before.ok(store));
+                assert(before.bindings(store).dom() =~= Set::<u32>::empty());
+                assert(s.bindings(store) =~= map![x => store.at(t)]);
+            }
+        }
+        s
+    }
+
     fn get(&self, x: u32) -> (t: Option<Id>)
         requires btree_map_wf(&self.map),
         ensures match t {
@@ -1555,6 +1595,19 @@ impl Subst {
             more.still(store, self.map@[x]);
         }
         assert(self.bindings(more) =~= self.bindings(store));
+    }
+}
+
+impl Store {
+    /// How many entries the table has.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn new() -> (store: Store)
+        ensures store.ok(),
+    {
+        Store { entries: Vec::new(), finder: Finder::new() }
     }
 }
 
@@ -1870,15 +1923,47 @@ impl Store {
 
     /// Applies `s` to `t`, replacing all bound variables simultaneously.
     /// Variables it doesn't bind map to themselves.
-    #[verifier::spinoff_prover]
-    #[verifier::rlimit(100)]
     pub fn subst(&mut self, t: Id, s: &Subst) -> (r: Id)
         requires old(self).ok(), old(self).has(t), s.ok(*old(self)),
         ensures
             final(self).ok(), final(self).grew(*old(self)), final(self).has(r),
             final(self).at(r) == subst(old(self).at(t), s.bindings(*old(self))),
+        decreases 1nat, 0nat,
     {
-        let ghost (first, bindings) = (*self, s.bindings(*self));
+        self.rebuild(t, &How::Subst(s))
+    }
+
+    /// The induction hypothesis for a body of `fN`: with `p` in place of v1, and
+    /// each recursive call replaced by `t`. If p is v1, that is with v1 replaced
+    /// by the call's second argument, which has already been changed.
+    pub fn hypothesis(&mut self, f: u32, p: Id, t: Id, body: Id) -> (r: Id)
+        requires
+            old(self).ok(), old(self).has(p), old(self).has(t), old(self).has(body),
+            valid_body(old(self).at(body), f as nat, true),
+        ensures
+            final(self).ok(), final(self).grew(*old(self)), final(self).has(r),
+            final(self).at(r)
+                == hypothesis(f, old(self).at(p), old(self).at(t), old(self).at(body)),
+        decreases 3nat, 0nat,
+    {
+        let p_is_v1 = if let Node::Var(1) = self.node(p) { true } else { false };
+        self.rebuild(body, &How::Hypothesis { f, p, t, p_is_v1 })
+    }
+
+    /// Rebuilds a term from the inside out. Each distinct call is rebuilt once,
+    /// and a part without variables stays as it is.
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(150)]
+    fn rebuild(&mut self, t: Id, how: &How) -> (r: Id)
+        requires
+            old(self).ok(), old(self).has(t), how.ok(*old(self)),
+            how.may_change(old(self).at(t)),
+        ensures
+            final(self).ok(), final(self).grew(*old(self)), final(self).has(r),
+            final(self).at(r) == how.changed(*old(self), old(self).at(t)),
+        decreases how.rank(), 1nat,
+    {
+        let ghost first = *self;
         // What each call so far, without leading bits, became.
         let mut done = Links::new();
         let mut calls: Vec<Rebuilding> = Vec::new();
@@ -1886,10 +1971,10 @@ impl Store {
         proof { self.grew_nothing(); }
         loop
             invariant
-                self.ok(), self.grew(first), first == *old(self), self.has(next),
-                s.ok(*self), s.bindings(*self) == bindings, bindings == s.bindings(first),
-                done.ok(), done_ok(*self, done, bindings),
-                all_rebuilding_ok(*self, calls@, bindings),
+                self.ok(), self.grew(first), first == *old(self), self.has(next), how.ok(first),
+                how.may_change(self.at(next)),
+                done.ok(), done_ok(*self, done, *how, first),
+                all_rebuilding_ok(*self, calls@, *how, first),
                 waiting(*self, calls@, self.at(next), first.at(t)),
             decreases left_to_rebuild(*self, calls@) + proof::size(self.at(next)),
         {
@@ -1897,28 +1982,28 @@ impl Store {
             let head = self.skip_bits(next);
             let ghost bits = lead(here, self.at(head));
             proof {
-                proof::subst_with_bits(bits, self.at(head), bindings);
+                how.changed_bits(first, bits, self.at(head));
                 proof::size_with_bits(bits, self.at(head));
             }
             // What `next` becomes, unless it's a call that isn't done yet.
             let mut new = next;
             if self.is_closed(next) {
-                proof { proof::subst_closed(here, bindings); self.grew_nothing(); }
+                proof { how.changed_closed(first, here); self.grew_nothing(); }
             } else {
                 let new_head = match self.node(head) {
-                    Node::Var(x) => match s.get(x) {
-                        Some(u) => {
-                            proof { assert(bindings[x] == self.at(u)); }
-                            u
+                    Node::Var(x) => {
+                        proof { how.still_ok(first, *self); }
+                        match self.changed_var(how, x) {
+                            Some(u) => u,
+                            None => head,
                         }
-                        None => head,
-                    },
+                    }
                     Node::Call(_, a, b) => match done.get(head, head) {
                         Some(new) => new,
                         None => {
                             let ghost was = calls@;
                             calls.push(Rebuilding::First(next, head, b));
-                            proof { pushed(*self, was, calls@, bindings); }
+                            proof { pushed(*self, was, calls@, *how, first); }
                             next = a;
                             continue;
                         }
@@ -1932,21 +2017,20 @@ impl Store {
             let ghost mut part = here;
             proof {
                 self.grew_twice(before, first);
-                s.still(before, *self);
-                still_done(before, *self, done, bindings);
-                still_rebuilding(before, *self, calls@, bindings, here);
+                still_done(before, *self, done, *how, first);
+                still_rebuilding(before, *self, calls@, *how, first, here);
             }
             let ghost left = left_to_rebuild(*self, calls@);
             let mut more = false;
             while !more
                 invariant
-                    self.ok(), self.grew(first), self.has(new), first == *old(self),
-                    s.ok(*self), s.bindings(*self) == bindings, bindings == s.bindings(first),
-                    done.ok(), done_ok(*self, done, bindings),
-                    all_rebuilding_ok(*self, calls@, bindings),
-                    !more ==> self.at(new) == subst(part, bindings)
+                    self.ok(), self.grew(first), self.has(new), first == *old(self), how.ok(first),
+                    done.ok(), done_ok(*self, done, *how, first),
+                    all_rebuilding_ok(*self, calls@, *how, first),
+                    !more ==> self.at(new) == how.changed(first, part)
                         && waiting(*self, calls@, part, first.at(t)),
-                    more ==> self.has(next) && waiting(*self, calls@, self.at(next), first.at(t)),
+                    more ==> self.has(next) && how.may_change(self.at(next))
+                        && waiting(*self, calls@, self.at(next), first.at(t)),
                     left_to_rebuild(*self, calls@)
                         + (if more { proof::size(self.at(next)) } else { 0 }) <= left,
                 decreases calls@.len(), !more as int,
@@ -1955,21 +2039,21 @@ impl Store {
                 match calls.pop() {
                     None => return new,
                     Some(call) => {
-                        proof { popped(*self, was, calls@, bindings); }
+                        proof { popped(*self, was, calls@, *how, first); }
                         match call {
                             Rebuilding::First(whole, head, b) => {
                                 let ghost rest = calls@;
                                 calls.push(Rebuilding::Second(whole, head, new));
-                                proof { pushed(*self, rest, calls@, bindings); }
+                                proof { pushed(*self, rest, calls@, *how, first); }
                                 next = b;
                                 more = true;
                             }
                             Rebuilding::Second(whole, head, a) => {
-                                let f = match self.node(head) { Node::Call(f, ..) => f, _ => 0 };
-                                let new_head = self.call(f, a, new);
+                                proof { how.still_ok(first, *self); }
+                                let new_head = self.changed_call(how, head, a, new);
                                 let ghost middle = *self;
                                 proof {
-                                    still_done(before, middle, done, bindings);
+                                    still_done(before, middle, done, *how, first);
                                     middle.still(before, whole);
                                     middle.still(before, head);
                                 }
@@ -1978,19 +2062,266 @@ impl Store {
                                 proof {
                                     let bits = lead(middle.at(whole), middle.at(head));
                                     same_bits(middle, *self, whole, head, new, new_head, bits);
-                                    proof::subst_with_bits(bits, middle.at(head), bindings);
+                                    how.changed_bits(first, bits, middle.at(head));
                                     part = middle.at(whole);
                                     self.grew_twice(middle, before);
                                     self.grew_twice(before, first);
-                                    s.still(before, *self);
-                                    still_done(middle, *self, done, bindings);
-                                    still_rebuilding(before, *self, calls@, bindings, part);
+                                    still_done(middle, *self, done, *how, first);
+                                    still_rebuilding(before, *self, calls@, *how, first, part);
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// What a variable changes to, if it does.
+    fn changed_var(&self, how: &How, x: u32) -> (r: Option<Id>)
+        requires how.ok(*self),
+        ensures match r {
+            Some(u) => self.has(u) && self.at(u) == how.changed(*self, language::Term::Var(x)),
+            None => how.changed(*self, language::Term::Var(x)) == language::Term::Var(x),
+        },
+    {
+        match how {
+            How::Subst(s) => match s.get(x) {
+                Some(u) => {
+                    proof { assert(s.bindings(*self)[x] == self.at(u)); }
+                    Some(u)
+                }
+                None => None,
+            },
+            How::Hypothesis { p, .. } => if x == 1 { Some(*p) } else { None },
+        }
+    }
+
+    /// What a call changes to, given what its arguments did.
+    fn changed_call(&mut self, how: &How, call: Id, a: Id, b: Id) -> (r: Id)
+        requires
+            old(self).ok(), old(self).has(call), old(self).has(a), old(self).has(b),
+            how.ok(*old(self)),
+            old(self).at(call) matches language::Term::Call(_, x, y)
+                && old(self).at(a) == how.changed(*old(self), *x)
+                && old(self).at(b) == how.changed(*old(self), *y),
+        ensures
+            final(self).ok(), final(self).grew(*old(self)), final(self).has(r),
+            final(self).at(r) == how.changed(*old(self), old(self).at(call)),
+        decreases how.rank(), 0nat,
+    {
+        proof { self.grew_nothing(); }
+        let g = match self.node(call) { Node::Call(g, ..) => g, _ => 0 };
+        if let How::Hypothesis { f, t, p_is_v1, .. } = how {
+            if g == *f {
+                if !*p_is_v1 {
+                    return *t;
+                }
+                let s = Subst::one(1, b);
+                return self.subst(*t, &s);
+            }
+        }
+        self.call(g, a, b)
+    }
+}
+
+/// Something to check of every part of a term.
+#[derive(Clone, Copy)]
+#[verifier::external_derive]
+pub enum Check {
+    /// It can be the base of `fN`: `valid_body`.
+    Base(u32),
+    /// It can be a step of `fN`: `valid_body` too.
+    Step(u32),
+    /// It has no v0.
+    NoV0,
+    /// Its calls of `fN` have v1 as their second argument: `passes_v1`.
+    PassesV1(u32),
+}
+
+impl Check {
+    pub open spec fn holds(self, t: language::Term) -> bool {
+        match self {
+            Check::Base(n) => valid_body(t, n as nat, false),
+            Check::Step(n) => valid_body(t, n as nat, true),
+            Check::NoV0 => !has_v0(t),
+            Check::PassesV1(f) => passes_v1(t, f),
+        }
+    }
+}
+
+impl Store {
+    /// Whether a term passes a check. This looks at every part, however often it
+    /// is there, so it's for terms that were written out.
+    pub fn passes(&self, t: Id, check: Check) -> (r: bool)
+        requires self.ok(), self.has(t),
+        ensures r ==> check.holds(self.at(t)),
+    {
+        let mut todo: Vec<Id> = Vec::new();
+        todo.push(t);
+        proof { assert(todo@[0] == t); }
+        while todo.len() > 0
+            invariant
+                self.ok(), self.has(t),
+                forall|i: int| 0 <= i < todo@.len() ==> self.has(#[trigger] todo@[i]),
+                (forall|i: int| 0 <= i < todo@.len() ==> check.holds(self.at(#[trigger] todo@[i])))
+                    ==> check.holds(self.at(t)),
+            decreases sizes(*self, todo@),
+        {
+            let ghost was = todo@;
+            let next = todo.pop().unwrap();
+            let ghost rest = todo@;
+            proof {
+                assert(rest =~= was.drop_last() && next == was.last());
+                assert forall|i: int| 0 <= i < rest.len() implies self.has(#[trigger] rest[i]) by {
+                    assert(rest[i] == was[i]);
+                }
+            }
+            match self.node(next) {
+                Node::E => {}
+                Node::Var(x) => {
+                    let ok = match check {
+                        Check::Base(_) => x == 1,
+                        Check::Step(_) => x <= 1,
+                        Check::NoV0 => x != 0,
+                        Check::PassesV1(_) => true,
+                    };
+                    if !ok {
+                        return false;
+                    }
+                }
+                Node::Bit(_, u) => {
+                    todo.push(u);
+                    proof {
+                        assert(todo@.drop_last() =~= rest);
+                        assert(sizes(*self, todo@) == sizes(*self, rest) + proof::size(self.at(u)));
+                    }
+                }
+                Node::Call(g, a, b) => {
+                    let ok = match check {
+                        Check::Base(n) => g < n,
+                        // Guarded calls: a recursive call's first argument is
+                        // exactly v0.
+                        Check::Step(n) => g < n
+                            || g == n && match self.node(a) { Node::Var(0) => true, _ => false },
+                        Check::NoV0 => true,
+                        Check::PassesV1(f) => g != f
+                            || match self.node(b) { Node::Var(1) => true, _ => false },
+                    };
+                    if !ok {
+                        return false;
+                    }
+                    todo.push(a);
+                    let ghost one = todo@;
+                    todo.push(b);
+                    proof {
+                        assert(one.drop_last() =~= rest);
+                        assert(todo@.drop_last() =~= one);
+                        assert(sizes(*self, one) == sizes(*self, rest) + proof::size(self.at(a)));
+                        assert(sizes(*self, todo@) == sizes(*self, one) + proof::size(self.at(b)));
+                    }
+                }
+            }
+            proof {
+                // If what is left passes, so did all of what was left before.
+                let n = rest.len() as int;
+                if forall|i: int| 0 <= i < todo@.len() ==> check.holds(self.at(#[trigger] todo@[i])) {
+                    assert forall|i: int| 0 <= i < was.len() implies
+                        check.holds(self.at(#[trigger] was[i])) by {
+                        if i < n {
+                            assert(todo@[i] == rest[i]);
+                        } else {
+                            if todo@.len() > n { assert(check.holds(self.at(todo@[n]))); }
+                            if todo@.len() > n + 1 { assert(check.holds(self.at(todo@[n + 1]))); }
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+spec fn sizes(store: Store, todo: Seq<Id>) -> nat
+    decreases todo.len(),
+{
+    if todo.len() == 0 { 0 } else { sizes(store, todo.drop_last()) + proof::size(store.at(todo.last())) }
+}
+
+/// What `rebuild` is for.
+enum How<'a> {
+    /// Applying a substitution.
+    Subst(&'a Subst),
+    /// The induction hypothesis for `fN`, with this parameter and term.
+    Hypothesis { f: u32, p: Id, t: Id, p_is_v1: bool },
+}
+
+impl<'a> How<'a> {
+    spec fn ok(self, store: Store) -> bool {
+        match self {
+            How::Subst(s) => s.ok(store),
+            How::Hypothesis { p, t, p_is_v1, .. } => store.has(p) && store.has(t)
+                && p_is_v1 == (store.at(p) == language::Term::Var(1)),
+        }
+    }
+
+    /// What a term changes to.
+    spec fn changed(self, store: Store, t: language::Term) -> language::Term {
+        match self {
+            How::Subst(s) => subst(t, s.bindings(store)),
+            How::Hypothesis { f, p, t: u, .. } => hypothesis(f, store.at(p), store.at(u), t),
+        }
+    }
+
+    /// Whether this is for such a term. A hypothesis is only for bodies.
+    spec fn may_change(self, t: language::Term) -> bool {
+        self matches How::Hypothesis { f, .. } ==> valid_body(t, f as nat, true)
+    }
+
+    /// A hypothesis uses a substitution.
+    spec fn rank(self) -> nat {
+        match self {
+            How::Subst(_) => 0,
+            How::Hypothesis { .. } => 2,
+        }
+    }
+
+    proof fn still_ok(self, store: Store, more: Store)
+        requires self.ok(store), more.grew(store),
+        ensures self.ok(more), forall|t: language::Term| self.changed(more, t) == self.changed(store, t),
+    {
+        match self {
+            How::Subst(s) => s.still(store, more),
+            How::Hypothesis { p, t, .. } => {
+                more.still(store, p);
+                more.still(store, t);
+            }
+        }
+    }
+
+    proof fn changed_bits(self, store: Store, bits: Bits, end: language::Term)
+        ensures
+            self.changed(store, with_bits(bits, end)) == with_bits(bits, self.changed(store, end)),
+            self.may_change(with_bits(bits, end)) == self.may_change(end),
+        decreases bits.len(),
+    {
+        if bits.len() > 0 { self.changed_bits(store, bits.drop_first(), end); }
+    }
+
+    proof fn changed_closed(self, store: Store, t: language::Term)
+        requires no_variables(t), self.may_change(t),
+        ensures self.changed(store, t) == t,
+        decreases t,
+    {
+        match t {
+            language::Term::Bit(_, rest) => self.changed_closed(store, *rest),
+            language::Term::Call(_, a, b) => {
+                // So this isn't a recursive call, which would be for v0.
+                assert(!no_variables(language::Term::Var(0)));
+                self.changed_closed(store, *a);
+                self.changed_closed(store, *b);
+            }
+            _ => {}
         }
     }
 }
@@ -2004,38 +2335,39 @@ enum Rebuilding {
     Second(Id, Id, Id),
 }
 
-spec fn rebuilding_ok(store: Store, call: Rebuilding, bindings: Bindings) -> bool {
+spec fn rebuilding_ok(store: Store, call: Rebuilding, how: How, first: Store) -> bool {
     match call {
         Rebuilding::First(whole, head, b) => store.has(whole) && store.has(b)
             && store.is_head(whole, head)
+            && how.may_change(store.at(b))
             && (store.at(head) matches language::Term::Call(_, _, c) && *c == store.at(b)),
         Rebuilding::Second(whole, head, a) => store.has(whole) && store.has(a)
             && store.is_head(whole, head)
             && (store.at(head) matches language::Term::Call(_, c, _)
-                && store.at(a) == subst(*c, bindings)),
+                && store.at(a) == how.changed(first, *c)),
     }
 }
 
-spec fn all_rebuilding_ok(store: Store, calls: Seq<Rebuilding>, bindings: Bindings) -> bool {
-    forall|i: int| 0 <= i < calls.len() ==> rebuilding_ok(store, #[trigger] calls[i], bindings)
+spec fn all_rebuilding_ok(store: Store, calls: Seq<Rebuilding>, how: How, first: Store) -> bool {
+    forall|i: int| 0 <= i < calls.len() ==> rebuilding_ok(store, #[trigger] calls[i], how, first)
 }
 
-proof fn pushed(store: Store, was: Seq<Rebuilding>, now: Seq<Rebuilding>, bindings: Bindings)
+proof fn pushed(store: Store, was: Seq<Rebuilding>, now: Seq<Rebuilding>, how: How, first: Store)
     requires
-        all_rebuilding_ok(store, was, bindings),
+        all_rebuilding_ok(store, was, how, first),
         now.len() == was.len() + 1, now == was.push(now.last()),
-        rebuilding_ok(store, now.last(), bindings),
-    ensures all_rebuilding_ok(store, now, bindings), now.drop_last() == was,
+        rebuilding_ok(store, now.last(), how, first),
+    ensures all_rebuilding_ok(store, now, how, first), now.drop_last() == was,
 {
     assert(now.drop_last() =~= was);
 }
 
-proof fn popped(store: Store, was: Seq<Rebuilding>, now: Seq<Rebuilding>, bindings: Bindings)
-    requires all_rebuilding_ok(store, was, bindings), was.len() > 0, now == was.drop_last(),
-    ensures all_rebuilding_ok(store, now, bindings), rebuilding_ok(store, was.last(), bindings),
+proof fn popped(store: Store, was: Seq<Rebuilding>, now: Seq<Rebuilding>, how: How, first: Store)
+    requires all_rebuilding_ok(store, was, how, first), was.len() > 0, now == was.drop_last(),
+    ensures all_rebuilding_ok(store, now, how, first), rebuilding_ok(store, was.last(), how, first),
 {
     assert forall|i: int| 0 <= i < now.len()
-        implies rebuilding_ok(store, #[trigger] now[i], bindings) by {
+        implies rebuilding_ok(store, #[trigger] now[i], how, first) by {
         assert(now[i] == was[i]);
     }
 }
@@ -2087,28 +2419,28 @@ proof fn same_bits(before: Store, now: Store, t: Id, head: Id, r: Id, end: Id, b
     proof::same_lead(bits, b, before.at(head), h);
 }
 
-spec fn done_ok(store: Store, done: Links, bindings: Bindings) -> bool {
+spec fn done_ok(store: Store, done: Links, how: How, first: Store) -> bool {
     forall|a: Id, b: Id, new: Id| #[trigger] done.has(a, b, new)
-        ==> store.has(a) && store.has(new) && store.at(new) == subst(store.at(a), bindings)
+        ==> store.has(a) && store.has(new) && store.at(new) == how.changed(first, store.at(a))
 }
 
-proof fn still_done(store: Store, more: Store, done: Links, bindings: Bindings)
-    requires more.grew(store), done_ok(store, done, bindings),
-    ensures done_ok(more, done, bindings),
+proof fn still_done(store: Store, more: Store, done: Links, how: How, first: Store)
+    requires more.grew(store), done_ok(store, done, how, first),
+    ensures done_ok(more, done, how, first),
 {
     assert forall|a: Id, b: Id, new: Id| #[trigger] done.has(a, b, new) implies more.has(a)
-        && more.has(new) && more.at(new) == subst(more.at(a), bindings) by {
+        && more.has(new) && more.at(new) == how.changed(first, more.at(a)) by {
         more.still(store, a);
         more.still(store, new);
     }
 }
 
 proof fn still_rebuilding(
-    store: Store, more: Store, calls: Seq<Rebuilding>, bindings: Bindings, part: language::Term,
+    store: Store, more: Store, calls: Seq<Rebuilding>, how: How, first: Store, part: language::Term,
 )
-    requires more.grew(store), all_rebuilding_ok(store, calls, bindings),
+    requires more.grew(store), all_rebuilding_ok(store, calls, how, first),
     ensures
-        all_rebuilding_ok(more, calls, bindings),
+        all_rebuilding_ok(more, calls, how, first),
         forall|whole: language::Term| waiting(store, calls, part, whole)
             ==> #[trigger] waiting(more, calls, part, whole),
         left_to_rebuild(more, calls) == left_to_rebuild(store, calls),
@@ -2116,17 +2448,17 @@ proof fn still_rebuilding(
 {
     if calls.len() > 0 {
         let (rest, last) = (calls.drop_last(), calls.last());
-        popped(store, calls, rest, bindings);
+        popped(store, calls, rest, how, first);
         match last {
             Rebuilding::First(whole, head, u) | Rebuilding::Second(whole, head, u) => {
                 more.still(store, whole);
                 more.still(store, head);
                 more.still(store, u);
-                still_rebuilding(store, more, rest, bindings, store.at(whole));
+                still_rebuilding(store, more, rest, how, first, store.at(whole));
             }
         }
         assert(calls =~= rest.push(last));
-        pushed(more, rest, calls, bindings);
+        pushed(more, rest, calls, how, first);
         assert forall|whole: language::Term| waiting(store, calls, part, whole)
             implies #[trigger] waiting(more, calls, part, whole) by {
             match last {
@@ -2216,31 +2548,6 @@ impl Borrow<Shape> for Entry {
 
 
 impl Store {
-    /// How many entries the table has.
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether `ok` holds of every node in `t`.
-    pub fn all(&self, t: Id, ok: impl Fn(Node) -> bool) -> bool {
-        let (mut todo, mut seen) = (vec![t], HashSet::default());
-        while let Some(t) = todo.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            let node = self.node(t);
-            if !ok(node) {
-                return false;
-            }
-            match node {
-                Node::E | Node::Var(_) => {}
-                Node::Bit(_, t) => todo.push(t),
-                Node::Call(_, a, b) => todo.extend([a, b]),
-            }
-        }
-        true
-    }
-
     /// How many calls of `fN` there are in `t`, written out in full.
     pub fn count_calls(&self, t: Id, n: u32) -> usize {
         let (mut count, mut todo) = (0, vec![t]);
@@ -2267,61 +2574,5 @@ impl Store {
             }
         }
         true
-    }
-
-    /// Rebuilds `t` from the inside out. `var` gives what replaces a variable,
-    /// if anything does, and `call` what replaces a call, given its rebuilt
-    /// arguments. Each distinct call is rebuilt once. A part without
-    /// variables stays as it is.
-    pub fn rebuild(
-        &mut self,
-        t: Id,
-        var: impl Fn(u32) -> Option<Id>,
-        mut call: impl FnMut(&mut Store, u32, Id, Id) -> Id,
-    ) -> Id {
-        // What each call so far, without leading bits, became.
-        let mut done = HashMap::default();
-        let mut todo = Vec::new();
-        let mut next = t;
-        loop {
-            // Rebuild a call once both arguments are, starting with those.
-            let head = self.skip_bits(next);
-            if let (Node::Call(f, a, b), false) = (self.node(head), self.is_closed(head)) {
-                if !done.contains_key(&head) {
-                    let new = [a, b].map(|t| self.rebuilt(t, &var, &done));
-                    if let [Some(a), Some(b)] = new {
-                        let new = call(self, f, a, b);
-                        done.insert(head, new);
-                    } else {
-                        todo.push(next);
-                        next = if new[0].is_none() { a } else { b };
-                        continue;
-                    }
-                }
-            }
-            match todo.pop() {
-                Some(outer) => next = outer,
-                None => break,
-            }
-        }
-        self.rebuilt(t, &var, &done).expect("the whole term is done last")
-    }
-
-    /// What `t` becomes in `rebuild`, unless it has a call that isn't done yet.
-    fn rebuilt(
-        &mut self,
-        t: Id,
-        var: &impl Fn(u32) -> Option<Id>,
-        done: &HashMap<Id, Id>,
-    ) -> Option<Id> {
-        if self.is_closed(t) {
-            return Some(t);
-        }
-        let head = self.skip_bits(t);
-        let new = match self.node(head) {
-            Node::Var(x) => var(x).unwrap_or(head),
-            _ => *done.get(&head)?,
-        };
-        Some(self.copy_bits(t, new))
     }
 }

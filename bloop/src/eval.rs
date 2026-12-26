@@ -46,6 +46,12 @@ pub struct Memo {
 }
 
 impl Memo {
+    pub fn new() -> (memo: Memo)
+        ensures forall|store: Store, fs: Functions| #[trigger] memo.ok(store, fs),
+    {
+        Memo { calls: Table::new(), terms: Table::new(), leaps: Leaps::new() }
+    }
+
     pub closed spec fn tables_ok(self) -> bool {
         self.calls.ok() && self.terms.ok()
     }
@@ -61,7 +67,7 @@ impl Memo {
     }
 
     /// It stays right when the store grows.
-    proof fn still(self, store: Store, more: Store, fs: Functions)
+    pub proof fn still(self, store: Store, more: Store, fs: Functions)
         requires self.ok(store, fs), more.grew(store),
         ensures self.ok(more, fs),
     {
@@ -76,6 +82,35 @@ impl Memo {
             implies term_known(more, fs, t, v) by {
             more.still(store, t);
             more.still(store, v);
+        }
+    }
+
+    pub proof fn ok_tables(self, store: Store, fs: Functions)
+        requires self.ok(store, fs),
+        ensures self.tables_ok(),
+    {
+    }
+
+    /// It stays right when there are more functions, since nothing in it calls one
+    /// that wasn't there.
+    pub proof fn with_more(self, store: Store, fs: Functions, more: Functions)
+        requires self.ok(store, fs), has_more(more, fs),
+        ensures self.ok(store, more),
+    {
+        self.leaps.more_functions_ok(store, fs, more);
+        assert forall|call: Call, v: Id| #[trigger] self.calls.has(call, v)
+            implies call_known(store, more, call, v) by {
+            assert(call_known(store, fs, call, v));
+            reaches_with_more(fs, more, call_term(store, call), store.at(v));
+            settled_with_more(fs, more, store.at(v));
+            crate::soundness::more_functions(store.at(v), fs.len(), more.len());
+        }
+        assert forall|t: Id, v: Id| #[trigger] self.terms.has(t, v)
+            implies term_known(store, more, t, v) by {
+            assert(term_known(store, fs, t, v));
+            reaches_with_more(fs, more, store.at(t), store.at(v));
+            settled_with_more(fs, more, store.at(v));
+            crate::soundness::more_functions(store.at(v), fs.len(), more.len());
         }
     }
 
@@ -150,12 +185,12 @@ impl Memo {
 
 spec fn call_known(store: Store, fs: Functions, call: Call, v: Id) -> bool {
     let (a, b) = (store.at(call.a), store.at(call.b));
-    store.has(call.a) && store.has(call.b)
+    store.has(call.a) && store.has(call.b) && valid_term(store.at(v), fs.len())
         && value_of(store, fs, Term::Call(call.f, Box::new(a), Box::new(b)), v)
 }
 
 spec fn term_known(store: Store, fs: Functions, t: Id, v: Id) -> bool {
-    store.has(t) && value_of(store, fs, store.at(t), v)
+    store.has(t) && valid_term(store.at(v), fs.len()) && value_of(store, fs, store.at(t), v)
 }
 
 /// The variables of the body being evaluated, as an index into the
@@ -1428,12 +1463,17 @@ impl<'a> Machine<'a> {
                 self.drop_to(bindings, thunks);
                 if let Some(call) = call {
                     let ghost there = *self;
-                    proof {
-                        reaches_further(self.fs(), call_term(self.at_store(), call), w, self.at_store().at(v));
-                        assert(call_known(self.at_store(), self.fs(), call, v));
+                    let fns = self.store.fns(v);
+                    if fns <= self.defs.len() as u64 {
+                        proof {
+                            let t = self.at_store().at(v);
+                            crate::soundness::more_functions(t, fns as nat, self.fs().len());
+                            reaches_further(self.fs(), call_term(self.at_store(), call), w, t);
+                            assert(call_known(self.at_store(), self.fs(), call, v));
+                        }
+                        self.memo.calls.insert(call, v);
+                        proof { self.memo_changed(there); }
                     }
-                    self.memo.calls.insert(call, v);
-                    proof { self.memo_changed(there); }
                 }
                 Return(v)
             }
@@ -1459,10 +1499,17 @@ impl<'a> Machine<'a> {
             Frame::RememberTerm(t) => {
                 proof {
                     reaches_further(self.fs(), self.wanted(), w, self.at_store().at(v));
-                    assert(term_known(self.at_store(), self.fs(), t, v));
                 }
-                self.memo.terms.insert(t, v);
-                proof { self.memo_changed(there); }
+                let fns = self.store.fns(v);
+                if fns <= self.defs.len() as u64 {
+                    proof {
+                        let u = self.at_store().at(v);
+                        crate::soundness::more_functions(u, fns as nat, self.fs().len());
+                        assert(term_known(self.at_store(), self.fs(), t, v));
+                    }
+                    self.memo.terms.insert(t, v);
+                    proof { self.memo_changed(there); }
+                }
                 Return(v)
             }
         }

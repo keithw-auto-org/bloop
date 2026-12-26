@@ -154,7 +154,7 @@ struct Reader<'a> {
 }
 
 #[verifier::external_body]
-fn error(why: &str) -> String {
+pub(crate) fn error(why: &str) -> String {
     why.into()
 }
 

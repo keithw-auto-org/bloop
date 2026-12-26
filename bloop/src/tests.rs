@@ -145,7 +145,6 @@ fn shared_subterms_are_visited_once() {
     let (p, t) = (doubled(&mut s, v0, 200), doubled(&mut s, v1, 200));
     assert_eq!(s.subst(p, &Subst::from_iter([(0, v1)])), t);
     assert_eq!(s.pattern_match(p, t), Some(Subst::from_iter([(0, v1)])));
-    assert!(s.all(t, |_| true));
     // Stuck on `v1` throughout, so already normal.
     assert_eq!(normalize(&mut s, &[[v1, v0, v0]], &mut Memo::default(), t), t);
 }
