@@ -41,6 +41,16 @@ are the functions that they are about, and equations:
 So to believe a claim, it's enough to read the claims and `language.rs`. Nothing
 about the program has to be read, or the rules.
 
+`verify_source` in `bloop/src/layer.rs` does this for claims written in canonical
+ASCII, or in any other layer. It runs the layer's Bloop functions, and gets their
+values. If it accepts a program, every claim is true, and the claims are what the
+layer's `meaning` gives for the program that its `parse` gives for the source.
+
+That last part has a condition, `joins`, because the source is read a line at a
+time: reading it by lines has to give the same as reading it whole. For canonical
+ASCII that is proved in Bloop, in the certificates of the `proofs` crate, and Verus
+takes it from there.
+
 A file holds only one program, by `unambiguous.rs`. This is about the code that runs.
 The contracts and proofs are part of its source, and nothing of them is left when
 it is compiled. `bloop/src/proof.rs` says what each Rust value stands for in terms
@@ -55,6 +65,7 @@ of `language.rs`.
 | `eval.rs`, `leap.rs` | If it finishes, it gives the normal form that the rules ask for |
 | `check.rs` | Every command that is accepted is one that the rules allow |
 | `claims.rs` | A program that is accepted proves the claims |
+| `layer.rs` | Bloop functions are run right, and a source's claims are found by them |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
@@ -64,8 +75,9 @@ that only affect speed and memory, such as when a leap is worth making.
 ## What isn't proved yet
 
 - **That checking always ends.** Soundness doesn't need that.
-- **Anything in the other crates,** such as the code that runs the printer and
-  parser of canonical ASCII.
+- **Anything in the other crates.** For `bloop-ascii verify`, that is reading the
+  files, and the constants that say which Bloop functions to run. Other commands
+  of `bloop-ascii` only convert between formats.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness

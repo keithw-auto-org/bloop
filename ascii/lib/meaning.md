@@ -27,7 +27,7 @@ cargo run --release -p bloop-ascii -- claims program.bloop
 cargo run --release -p bloop-ascii -- verify claims.bloop program.bin
 ```
 
-parses `claims.bloop`, applies `MEANING`, and has `bloop::check_claims` check
+parses `claims.bloop`, applies `MEANING`, and checks
 that `program.bin` proves the result. It has to be accepted by the checker, its
 functions have to start with the same ones, and each statement has to be among
 its `qed`s. It may define more functions and state more, as proofs often do.

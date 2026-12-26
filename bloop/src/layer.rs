@@ -1,0 +1,373 @@
+//! Running functions written in Bloop, and what a layer made of them says.
+//!
+//! A layer has a function that parses its source, and one that says what a
+//! program in it claims. This applies them to a source, and checks that another
+//! program proves the claims.
+
+use crate::check::Checker;
+use crate::claims::check_claims;
+use crate::decode::{bits_of, decode, error};
+use crate::{Command, Result, Tail, Term};
+#[cfg(verus_only)]
+use crate::{
+    check::runs_further,
+    language::{self, Bits, Functions, Program, all_true, bits_in, call, encode, functions_of, value},
+    proof::{self, has_paths, with_bits},
+    rules::{self, State},
+    soundness,
+};
+#[cfg(not(verus_only))]
+use verus_builtin_macros::verus;
+#[cfg(verus_only)]
+use vstd::prelude::*;
+
+verus! {
+
+/// Some definitions, whose functions are run by having a checker normalize
+/// calls of them.
+pub struct Runner(Checker);
+
+impl Runner {
+    /// The functions that this can run.
+    pub closed spec fn functions(self) -> Functions {
+        self.0.state().functions
+    }
+
+    pub closed spec fn ok(self) -> bool {
+        self.0.ok()
+    }
+
+    pub fn new(definitions: &[Command]) -> (r: Result<Runner>)
+        ensures r matches Ok(runner) ==> runner.ok()
+            && runner.functions() == functions_of(proof::program(definitions@)),
+    {
+        let mut checker = Checker::new();
+        let ghost (start, all) = (checker.state(), proof::program(definitions@));
+        let count = definitions.len();
+        let mut i = 0;
+        proof { assert(all.take(0) =~= seq![]); }
+        while i < count
+            invariant
+                i <= count, count == definitions@.len(), all == proof::program(definitions@),
+                checker.ok(), start == (State { functions: seq![], theorems: seq![] }),
+                rules::runs(start, all.take(i as int), checker.state()),
+            decreases count - i,
+        {
+            let ghost before = checker.state();
+            checker.run(&definitions[i])?;
+            proof {
+                runs_further(start, all.take(i as int), before, all[i as int], checker.state());
+                assert(all.take(i as int).push(all[i as int]) =~= all.take(i + 1));
+            }
+            i += 1;
+        }
+        proof {
+            assert(all.take(i as int) =~= all);
+            soundness::all_is_true(all, checker.state());
+        }
+        Ok(Runner(checker))
+    }
+
+    /// The value of `f x e`.
+    pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Vec<bool>>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), final(self).functions() == old(self).functions(),
+            r matches Ok(v) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
+    {
+        let ghost (fs, bits) = (self.functions(), x@);
+        let a = Term { bits: x, tail: Tail::E };
+        let b = Term { bits: Vec::new(), tail: Tail::E };
+        let t = Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) };
+        let mut v = self.0.normalize(&t)?;
+        let literal = match v.tail { Tail::E => true, _ => false };
+        if !literal {
+            return Err(error("a call without variables gives a literal"));
+        }
+        proof {
+            let vars: language::Values = |n: u32| seq![];
+            self.0.has_valid_functions();
+            let (s, u) = (proof::term(t), proof::term(v));
+            let n = choose|n: nat| rules::unfolds_in(fs, s, u, n);
+            soundness::unfolds_value(fs, s, u, n, vars);
+            value_after_bits(fs, v.bits@, language::Term::E, vars);
+            value_after_bits(fs, bits, language::Term::E, vars);
+            assert(proof::term(a) == with_bits(bits, language::Term::E));
+            assert(proof::term(b) == language::Term::E);
+            assert(s == language::Term::Call(f, Box::new(proof::term(a)), Box::new(proof::term(b))));
+            assert(bits + seq![] =~= bits);
+            assert(v.bits@ + seq![] =~= v.bits@);
+        }
+        let mut bits: Vec<bool> = Vec::new();
+        std::mem::swap(&mut bits, &mut v.bits);
+        Ok(bits)
+    }
+}
+
+proof fn value_after_bits(fs: Functions, bits: Bits, t: language::Term, vars: language::Values)
+    ensures value(fs, with_bits(bits, t), vars) == bits + value(fs, t, vars),
+    decreases bits.len(),
+{
+    if bits.len() == 0 {
+        assert(bits + value(fs, t, vars) =~= value(fs, t, vars));
+    } else {
+        value_after_bits(fs, bits.drop_first(), t, vars);
+        assert(value(fs, with_bits(bits, t), vars) =~= bits + value(fs, t, vars));
+    }
+}
+
+/// Whether a function `parse` reads this source as a program: it gives a 1, and
+/// then the program's bits.
+pub open spec fn parses(fs: Functions, parse: u32, source: Bits, program: Program) -> bool {
+    call(fs, parse as nat, source, seq![]) == seq![true] + encode(program)
+}
+
+/// Whether a function `meaning` says that a program claims this.
+pub open spec fn means(fs: Functions, meaning: u32, program: Program, claims: Program) -> bool {
+    call(fs, meaning as nat, encode(program), seq![]) == encode(claims)
+}
+
+/// If two sources are parsed, then so are both of them together.
+pub open spec fn parses_both(
+    fs: Functions, parse: u32, a: Bits, b: Bits, p: Program, q: Program,
+) -> bool {
+    parses(fs, parse, a, p) && parses(fs, parse, b, q) ==> parses(fs, parse, a + b, p + q)
+}
+
+/// What two programs claim is what both of them together do.
+pub open spec fn means_both(
+    fs: Functions, meaning: u32, p: Program, q: Program, c: Program, d: Program,
+) -> bool {
+    has_paths(p) && means(fs, meaning, p, c) && means(fs, meaning, q, d)
+        ==> means(fs, meaning, p + q, c + d)
+}
+
+/// Whether a source and what follows it can be parsed one after the other, and
+/// what their programs claim be found in the same way.
+///
+/// For canonical ASCII, this follows from what the two certificates of the
+/// `proofs` crate prove in Bloop, and from two whole texts without a zero byte
+/// having none together. That it follows isn't checked by Verus, but by a test.
+pub open spec fn joins(fs: Functions, parse: u32, meaning: u32) -> bool {
+    &&& parses(fs, parse, seq![], seq![])
+    &&& means(fs, meaning, seq![], seq![])
+    &&& forall|a: Bits, b: Bits, p: Program, q: Program| #[trigger] parses_both(fs, parse, a, b, p, q)
+    &&& forall|p: Program, q: Program, c: Program, d: Program|
+        #[trigger] means_both(fs, meaning, p, q, c, d)
+}
+
+/// Whether some claims are what a source says: what `meaning` gives for the
+/// program that `parse` gives for it.
+pub open spec fn says(fs: Functions, parse: u32, meaning: u32, source: Seq<u8>, claims: Program) -> bool {
+    exists|program: Program| #[trigger] parses(fs, parse, bits_in(source), program)
+        && means(fs, meaning, program, claims)
+}
+
+/// With no lines, there is nothing.
+proof fn no_lines(fs: Functions, parse: u32, meaning: u32)
+    requires joins(fs, parse, meaning),
+    ensures parses(fs, parse, seq![], seq![]), means(fs, meaning, seq![], seq![]),
+{
+}
+
+/// One more line can be added to those before it.
+proof fn one_more_line(
+    fs: Functions, parse: u32, meaning: u32,
+    before: Bits, p: Program, c: Program, line: Bits, q: Program, d: Program,
+)
+    requires
+        joins(fs, parse, meaning), has_paths(p),
+        parses(fs, parse, before, p), means(fs, meaning, p, c),
+        call(fs, parse as nat, line, seq![]) == seq![true] + encode(q),
+        call(fs, meaning as nat, encode(q), seq![]) == encode(d),
+    ensures parses(fs, parse, before + line, p + q), means(fs, meaning, p + q, c + d),
+{
+    assert(parses_both(fs, parse, before, line, p, q));
+    assert(means_both(fs, meaning, p, q, c, d));
+}
+
+proof fn paths_in_two(p: Program, q: Program)
+    requires has_paths(p), has_paths(q),
+    ensures has_paths(p + q),
+{
+    assert forall|i: int| 0 <= i < (p + q).len() implies proof::has_path(#[trigger] (p + q)[i]) by {
+        if i < p.len() { assert((p + q)[i] == p[i]); } else { assert((p + q)[i] == q[i - p.len()]); }
+    }
+}
+
+/// What went wrong with a source.
+pub enum Wrong {
+    /// The parser doesn't accept this line. The first is 0.
+    Line(usize),
+    Other(String),
+}
+
+/// The program that a source stands for, and what it claims. This goes a line at
+/// a time, since working out all of it at once takes memory for every bit.
+pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source: &[u8])
+    -> (r: std::result::Result<Vec<Command>, Wrong>)
+    requires old(runner).ok(),
+    ensures
+        final(runner).ok(), final(runner).functions() == old(runner).functions(),
+        r matches Ok(read) ==> match meaning {
+            Some(meaning) => joins(old(runner).functions(), parse, meaning)
+                ==> says(old(runner).functions(), parse, meaning, source@, proof::program(read@)),
+            None => true,
+        },
+{
+    // These are only used by way of the facts about them.
+    hide(joins);
+    hide(parses);
+    hide(means);
+    hide(encode);
+    hide(bits_in);
+    hide(has_paths);
+    let ghost fs = runner.functions();
+    let ghost mut program: Program = seq![];
+    let mut read: Vec<Command> = Vec::new();
+    let (mut start, mut line) = (0, 0usize);
+    let count = source.len();
+    proof {
+        reveal(bits_in);
+        reveal(has_paths);
+        assert(bits_in(source@.take(0)) =~= seq![]);
+        assert(proof::program(read@) =~= seq![]);
+        if let Some(meaning) = meaning {
+            if joins(fs, parse, meaning) { no_lines(fs, parse, meaning); }
+        }
+    }
+    while start < count
+        invariant
+            start <= count, count == source@.len(), line <= start,
+            runner.ok(), runner.functions() == fs, fs == old(runner).functions(),
+            has_paths(program),
+            match meaning {
+                Some(meaning) => joins(fs, parse, meaning)
+                    ==> parses(fs, parse, bits_in(source@.take(start as int)), program)
+                        && means(fs, meaning, program, proof::program(read@)),
+                None => true,
+            },
+        decreases count - start,
+    {
+        // The line, with its line feed.
+        let mut end = start;
+        while end < count && source[end] != 10
+            invariant start <= end <= count, count == source@.len(),
+            decreases count - end,
+        {
+            end += 1;
+        }
+        if end < count {
+            end += 1;
+        }
+        let bits = bits_of(source, start, end);
+        let parsed = match runner.call(parse, bits) {
+            Ok(parsed) => parsed,
+            Err(why) => return Err(Wrong::Other(why)),
+        };
+        // The parser gives a 1 and then the program, or nothing.
+        if parsed.len() == 0 || !parsed[0] {
+            return Err(Wrong::Line(line));
+        }
+        let own = parsed.as_slice().split_at(1).1;
+        let commands = match decode(own) {
+            Ok(commands) => commands,
+            Err(why) => return Err(Wrong::Other(why)),
+        };
+        let ghost here = proof::program(commands@);
+        proof { assert(parsed@ =~= seq![true] + own@); }
+        let mut new = commands;
+        if let Some(meaning) = meaning {
+            let claimed = match runner.call(meaning, to_vec(own)) {
+                Ok(claimed) => claimed,
+                Err(why) => return Err(Wrong::Other(why)),
+            };
+            new = match decode(claimed.as_slice()) {
+                Ok(new) => new,
+                Err(why) => return Err(Wrong::Other(why)),
+            };
+        }
+        let ghost was = proof::program(read@);
+        let ghost added = proof::program(new@);
+        proof {
+            let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
+            assert(source@.take(end as int) =~= a + b);
+            proof::bits_in_two(a, b);
+        }
+        append(&mut read, new);
+        proof {
+            assert(proof::program(read@) =~= was + added);
+            paths_in_two(program, here);
+            if let Some(meaning) = meaning {
+                if joins(fs, parse, meaning) {
+                    let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
+                    one_more_line(fs, parse, meaning, bits_in(a), program, was, bits_in(b), here, added);
+                }
+            }
+            program = program + here;
+        }
+        start = end;
+        line += 1;
+    }
+    proof { assert(source@.take(start as int) =~= source@); }
+    Ok(read)
+}
+
+/// Checks that a program proves what a source says, in the layer that these
+/// definitions make with their functions `parse` and `meaning`. Gives the claims.
+///
+/// If this accepts it, then every claim is true. And if parsing a source and
+/// finding what it claims can be done a line at a time, as `joins` says, then the
+/// claims are what the whole source says.
+pub fn verify_source(
+    definitions: &[Command], parse: u32, meaning: u32, source: &[u8], program: Vec<Command>,
+) -> (r: std::result::Result<Vec<Command>, Wrong>)
+    ensures r matches Ok(claims) ==> {
+        let fs = functions_of(proof::program(definitions@));
+        &&& all_true(proof::program(claims@))
+        &&& joins(fs, parse, meaning)
+            ==> says(fs, parse, meaning, source@, proof::program(claims@))
+    },
+{
+    // These are only passed on.
+    hide(joins);
+    hide(says);
+    hide(all_true);
+    hide(functions_of);
+    let mut runner = match Runner::new(definitions) {
+        Ok(runner) => runner,
+        Err(why) => return Err(Wrong::Other(why)),
+    };
+    let claims = read_source(&mut runner, parse, Some(meaning), source)?;
+    match check_claims(claims.as_slice(), program) {
+        Ok(()) => Ok(claims),
+        Err(why) => Err(Wrong::Other(why)),
+    }
+}
+
+fn append(all: &mut Vec<Command>, more: Vec<Command>)
+    ensures final(all)@ == old(all)@ + more@,
+{
+    let mut more = more;
+    all.append(&mut more);
+}
+
+fn to_vec(bits: &[bool]) -> (v: Vec<bool>)
+    ensures v@ == bits@,
+{
+    let mut v: Vec<bool> = Vec::with_capacity(bits.len());
+    let mut i = 0;
+    let count = bits.len();
+    while i < count
+        invariant i <= count, count == bits@.len(), v@ == bits@.take(i as int),
+        decreases count - i,
+    {
+        v.push(bits[i]);
+        i += 1;
+        proof { assert(v@ =~= bits@.take(i as int)); }
+    }
+    proof { assert(v@ =~= bits@); }
+    v
+}
+
+} // verus!

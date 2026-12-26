@@ -11,6 +11,7 @@ mod decode;
 mod encode;
 mod eval;
 mod hash;
+mod layer;
 mod leap;
 #[cfg(verus_only)]
 mod proof;
@@ -28,6 +29,7 @@ pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, split_first, unpad};
 pub use encode::{encode, pack};
+pub use layer::{Runner, Wrong, read_source, verify_source};
 pub use term::{Atom, Head, Step, Tail, Term};
 
 #[cfg(not(verus_only))]

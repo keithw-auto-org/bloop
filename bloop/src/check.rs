@@ -101,6 +101,12 @@ impl Checker {
             ==> states(self.store, self.defs@.len(), sides, self.known@.theorems[n])
     }
 
+    pub proof fn has_valid_functions(self)
+        requires self.ok(),
+        ensures soundness::valid_functions(self.state().functions),
+    {
+    }
+
     pub fn new() -> (c: Checker)
         ensures
             c.ok(),
@@ -798,7 +804,7 @@ pub open spec fn follows_rules(program: language::Program) -> bool {
     exists|end: State| #[trigger] rules::accepted(program, end)
 }
 
-proof fn runs_further(
+pub proof fn runs_further(
     s: State, program: language::Program, t: State, command: language::Command, u: State,
 )
     requires rules::runs(s, program, t), rules::allowed(t, command, u),

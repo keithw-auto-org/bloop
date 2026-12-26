@@ -38,8 +38,8 @@ fn main() {
     write("meaning.bin", &bloop::pack(&bloop::encode(&d.list)));
 
     // The printer prints its own definitions.
-    let mut bloop = run::Runner::new(&d.list[..end]);
-    let text = run::bits_text(&bloop.call(number("PRINT"), bloop::encode(&d.list[..end])));
+    let mut bloop = bloop::Runner::new(&d.list[..end]).unwrap();
+    let text = run::bits_text(&bloop.call(number("PRINT"), bloop::encode(&d.list[..end])).unwrap());
     assert!(!text.contains(&0), "the printer rejects its own definitions");
     write("printer.bloop", &text);
 

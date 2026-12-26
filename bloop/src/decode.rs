@@ -20,6 +20,44 @@ use vstd::prelude::*;
 
 verus! {
 
+/// The bits in the bytes from one position to another, the lowest of each first.
+pub fn bits_of(bytes: &[u8], from: usize, to: usize) -> (bits: Vec<bool>)
+    requires from <= to <= bytes@.len(),
+    ensures bits@ == bits_in(bytes@.subrange(from as int, to as int)),
+{
+    let mut bits: Vec<bool> = Vec::new();
+    let mut i = from;
+    proof { assert(bits@ =~= bits_in(bytes@.subrange(from as int, i as int))); }
+    while i < to
+        invariant
+            from <= i <= to <= bytes@.len(),
+            bits@ == bits_in(bytes@.subrange(from as int, i as int)),
+        decreases to - i,
+    {
+        let byte = bytes[i];
+        let ghost before = bits@;
+        let mut j: u8 = 0;
+        while j < 8
+            invariant
+                from <= i < bytes@.len(),
+                byte == bytes@[i as int],
+                j <= 8,
+                before == bits_in(bytes@.subrange(from as int, i as int)),
+                bits@ == before + Seq::new(j as nat, |k: int| (byte >> (k as u8)) & 1 == 1),
+            decreases 8 - j,
+        {
+            bits.push(byte >> j & 1 == 1);
+            j += 1;
+            proof {
+                assert(bits@ =~= before + Seq::new(j as nat, |k: int| (byte >> (k as u8)) & 1 == 1));
+            }
+        }
+        i += 1;
+        proof { assert(bits@ =~= bits_in(bytes@.subrange(from as int, i as int))); }
+    }
+    bits
+}
+
 /// Strips the storage padding (a `1`, then zeros to the byte boundary) and
 /// returns the program's bits.
 ///
@@ -32,34 +70,8 @@ pub fn unpad(bytes: &[u8]) -> (r: Result<Vec<bool>>)
         Err(_) => forall|bits: Bits| !holds(bytes@, bits),
     },
 {
-    let mut bits: Vec<bool> = Vec::new();
-    let mut i = 0;
-    while i < bytes.len()
-        invariant i <= bytes.len(), bits@ == bits_in(bytes@.take(i as int)),
-        decreases bytes.len() - i,
-    {
-        let byte = bytes[i];
-        let ghost before = bits@;
-        let mut j: u8 = 0;
-        while j < 8
-            invariant
-                i < bytes.len(),
-                byte == bytes@[i as int],
-                j <= 8,
-                before == bits_in(bytes@.take(i as int)),
-                bits@ == before + Seq::new(j as nat, |k: int| (byte >> (k as u8)) & 1 == 1),
-            decreases 8 - j,
-        {
-            bits.push(byte >> j & 1 == 1);
-            j += 1;
-            proof {
-                assert(bits@ =~= before + Seq::new(j as nat, |k: int| (byte >> (k as u8)) & 1 == 1));
-            }
-        }
-        i += 1;
-        proof { assert(bits@ =~= bits_in(bytes@.take(i as int))); }
-    }
-    proof { assert(bytes@.take(i as int) =~= bytes@); }
+    let mut bits = bits_of(bytes, 0, bytes.len());
+    proof { assert(bytes@.subrange(0, bytes@.len() as int) =~= bytes@); }
     // The end marker is the last 1.
     let ghost all = bits@;
     let mut end = bits.len();

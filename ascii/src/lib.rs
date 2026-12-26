@@ -18,9 +18,9 @@ mod decimal;
 mod run;
 pub mod symbols;
 
-use bloop::{Command, Eqn, Fact, Result, Step, Term};
+use bloop::{Command, Eqn, Fact, Result, Runner, Step, Term, Wrong};
 use functions::{MEANING, PARSE, READ};
-use run::{Runner, bits_text, text_bits};
+use run::{bits_text, text_bits};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII. The
 /// build script generates it, and has it print itself.
@@ -70,25 +70,41 @@ pub use functions::PRINT;
 ///
 /// This parses one line at a time. If each has the text of a program, all have
 /// that of those programs together: that is proved too (see
-/// `joining_statement` in the `proofs` crate).
+/// `joining_statement` in the `proofs` crate, and `joins` in `bloop/src/layer.rs`).
 pub fn parse(text: &str) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&parser_definitions());
-    let mut commands = Vec::new();
-    for (i, line) in text.split_inclusive('\n').enumerate() {
-        // The reader is careless, and would work out a number of any length, only
-        // for it to be rejected. That can take very long.
-        if has_long_atom(line) {
-            return Err(format!("line {}: not canonical ASCII: an atom is too long", i + 1));
+    let mut bloop = Runner::new(&parser_definitions())?;
+    let (start, end) = before_long_atom(text);
+    let read = bloop::read_source(&mut bloop, PARSE, None, start.as_bytes());
+    let commands = read.map_err(|wrong| explain(&mut bloop, text, wrong))?;
+    end.map_or(Ok(commands), Err)
+}
+
+/// What is wrong with a source, for people.
+fn explain(bloop: &mut Runner, text: &str, wrong: Wrong) -> String {
+    match wrong {
+        Wrong::Line(i) => {
+            let line = text.split_inclusive('\n').nth(i).unwrap_or_default();
+            format!("line {}: not canonical ASCII{}", i + 1, hint(bloop, line))
         }
-        // The parser gives a 1 and then the program, or nothing.
-        let parsed = bloop.call(PARSE, text_bits(line.as_bytes()));
-        let Some((_, program)) = parsed.split_first() else {
-            let hint = hint(&mut bloop, line);
-            return Err(format!("line {}: not canonical ASCII{hint}", i + 1));
-        };
-        commands.extend(bloop::decode(program)?);
+        Wrong::Other(why) => why,
     }
-    Ok(commands)
+}
+
+/// The lines before the first with an atom that is too long, and an error for
+/// that one, if there is any.
+///
+/// The reader is careless, and would work out a number of any length, only for
+/// it to be rejected. That can take very long.
+fn before_long_atom(text: &str) -> (&str, Option<String>) {
+    let mut start = 0;
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        if has_long_atom(line) {
+            let why = format!("line {}: not canonical ASCII: an atom is too long", i + 1);
+            return (&text[..start], Some(why));
+        }
+        start += line.len();
+    }
+    (text, None)
 }
 
 /// Whether a line has an atom that is longer than any in canonical ASCII can
@@ -107,8 +123,8 @@ fn hint(bloop: &mut Runner, line: &str) -> String {
     if !line.ends_with('\n') {
         return ", which needs a line feed at its end".into();
     }
-    let guess = bloop.call(READ, text_bits(line.as_bytes()));
-    let text = bits_text(&bloop.call(PRINT, guess));
+    let guess = bloop.call(READ, text_bits(line.as_bytes())).unwrap_or_default();
+    let text = bits_text(&bloop.call(PRINT, guess).unwrap_or_default());
     match String::from_utf8(text) {
         Ok(text) if !text.contains('\0') && !text.is_empty() => {
             format!(", but read as {:?}", text.trim_end())
@@ -128,10 +144,10 @@ pub fn check(text: &str) -> Result<()> {
 /// command at a time. It's proved that this gives the same (see the `meaning`
 /// module in the `proofs` crate).
 pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&meaning_definitions());
+    let mut bloop = Runner::new(&meaning_definitions())?;
     let mut claims = Vec::new();
     for command in program {
-        let claim = bloop.call(MEANING, bloop::encode(std::slice::from_ref(command)));
+        let claim = bloop.call(MEANING, bloop::encode(std::slice::from_ref(command)))?;
         claims.extend(bloop::decode(&claim)?);
     }
     Ok(claims)
@@ -139,9 +155,19 @@ pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
 
 /// Checks that `program` proves what `source` claims, in canonical ASCII, and
 /// gives the number of statements that it claims.
+///
+/// `bloop::verify_source` does all of it, and is proved to be right: if it
+/// accepts the program, every claim is true, and the claims are what `MEANING`
+/// gives for the program that `PARSE` gives for the source.
 pub fn verify(source: &str, program: Vec<Command>) -> Result<usize> {
-    let claims = claims(&parse(source)?)?;
-    bloop::check_claims(&claims, program)?;
+    let definitions = meaning_definitions();
+    if let (_, Some(why)) = before_long_atom(source) {
+        return Err(why);
+    }
+    let claims = bloop::verify_source(&definitions, PARSE, MEANING, source.as_bytes(), program);
+    let claims = claims.or_else(|wrong| {
+        Err(explain(&mut Runner::new(&definitions)?, source, wrong))
+    })?;
     Ok(claims.iter().filter(|cmd| matches!(cmd, Command::Qed(..))).count())
 }
 
@@ -151,12 +177,12 @@ pub fn verify(source: &str, program: Vec<Command>) -> Result<usize> {
 /// This prints one command at a time, as `parse` reads them. Printing all of
 /// them at once takes memory for every bit.
 pub fn spell(program: &[bool]) -> Result<String> {
-    let mut bloop = Runner::new(&printer_definitions());
+    let mut bloop = Runner::new(&printer_definitions())?;
     let malformed = |why: &str| format!("not a well-formed program: {why}");
     let (mut text, mut rest) = (Vec::new(), program);
     while !rest.is_empty() {
         let (command, after) = bloop::split_first(rest).map_err(|e| malformed(&e))?;
-        text.extend(bits_text(&bloop.call(PRINT, command.to_vec())));
+        text.extend(bits_text(&bloop.call(PRINT, command.to_vec())?));
         rest = after;
     }
     if text.contains(&0) {

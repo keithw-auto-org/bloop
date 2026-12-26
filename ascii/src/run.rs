@@ -1,29 +1,5 @@
-//! Runs functions written in Bloop, on bits or on text. The build script
-//! includes this too, to have the printer print its own definitions.
-
-use bloop::{Checker, Command, Tail, Term};
-
-/// Some definitions, whose functions are run by having a checker normalize
-/// calls of them.
-pub struct Runner(Checker);
-
-impl Runner {
-    pub fn new(definitions: &[Command]) -> Runner {
-        let mut checker = Checker::default();
-        for cmd in definitions {
-            checker.run(cmd).expect("the definitions are valid");
-        }
-        Runner(checker)
-    }
-
-    /// The value of `f x e`.
-    pub fn call(&mut self, f: u32, x: Vec<bool>) -> Vec<bool> {
-        let call = Term::call(f, Term::literal(x), Term::e());
-        let mut value = self.0.normalize(&call).expect("the function is defined");
-        assert_eq!(value.tail, Tail::E, "a call without variables gives a literal");
-        std::mem::take(&mut value.bits)
-    }
-}
+//! Text as bits, and back. The build script includes this too, to have the
+//! printer print its own definitions.
 
 /// Text as bits: each byte, least significant bit first.
 #[allow(dead_code)]

@@ -1078,4 +1078,14 @@ pub proof fn matches_again(p: language::Term, t: language::Term, some: Bindings)
     }
 }
 
+/// The bits in some bytes, and then those in more.
+pub proof fn bits_in_two(a: Seq<u8>, b: Seq<u8>)
+    ensures language::bits_in(a + b) == language::bits_in(a) + language::bits_in(b),
+{
+    let n = 8 * a.len();
+    assert forall|i: int| n <= i < n + 8 * b.len() implies
+        (a + b)[i / 8] == #[trigger] b[(i - n) / 8] && i % 8 == (i - n) % 8 by {}
+    assert(language::bits_in(a + b) =~= language::bits_in(a) + language::bits_in(b));
+}
+
 } // verus!
