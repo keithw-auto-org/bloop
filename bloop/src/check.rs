@@ -52,11 +52,25 @@ impl Checker {
         Some((self.store.term(lhs), self.store.term(rhs)))
     }
 
-    /// Forgets theorem `tN`, which no later command may cite, and drops the
-    /// terms no longer in use once they may be half of the store, and
-    /// remembered normal forms once there are many.
-    pub fn forget(&mut self, n: u32) {
+    /// Forgets theorem `tN`, which no later command may cite.
+    pub(crate) fn forget(&mut self, n: u32) {
         self.theorems[n as usize] = None;
+        self.tidy();
+    }
+
+    /// The normal form of a term, which may use the functions defined so far.
+    /// This proves nothing, and is for running functions.
+    pub fn normalize(&mut self, t: &Term) -> Result<Term> {
+        let t = self.term(t)?;
+        let v = normalize(&mut self.store, &self.defs, &mut self.memo, t);
+        let v = self.store.term(v);
+        self.tidy();
+        Ok(v)
+    }
+
+    /// Drops the terms no longer in use once they may be half of the store,
+    /// and remembered normal forms once there are many.
+    fn tidy(&mut self) {
         self.memo.limit();
         if self.store.len() < MIN_COLLECTION.max(2 * self.kept) {
             return;

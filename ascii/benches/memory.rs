@@ -46,5 +46,5 @@ fn report(workloads: Vec<Workload>, run: impl Fn(&[bool])) {
 fn main() {
     println!("{:<22} {:>12} {:>12}", "workload", "program", "peak heap");
     report(workloads::checks(), |program| bloop::check_bits(program).unwrap());
-    report(workloads::prints(), |program| drop(bloop_ascii::spell(program).unwrap()));
+    report(workloads::prints(), |program| drop(bloop_ascii::spell(program)));
 }

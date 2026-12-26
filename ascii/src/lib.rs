@@ -59,11 +59,15 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
     }
     let commands = parse(text)?;
     let mut printer = Printer::new(printer_definitions(), PRINT);
-    let lines = text.split_inclusive('\n');
-    for (i, (cmd, line)) in commands.iter().zip(lines).enumerate() {
-        if printer.print(&bloop::encode(std::slice::from_ref(cmd))) != line.as_bytes() {
-            return Err(format!("line {}: the parser misread it", i + 1));
-        }
+    // By the joining theorem, each command's text comes next.
+    let mut rest = text.as_bytes();
+    for (i, cmd) in commands.iter().enumerate() {
+        let printed = printer.print(&bloop::encode(std::slice::from_ref(cmd)));
+        let after = rest.strip_prefix(&printed[..]);
+        rest = after.ok_or_else(|| format!("line {}: the parser misread it", i + 1))?;
+    }
+    if !rest.is_empty() {
+        return Err("the parser missed the end".into());
     }
     Ok(commands)
 }
@@ -71,20 +75,26 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
 /// Checks a program given in canonical ASCII: certifies the parse, then
 /// checks the program.
 pub fn check(text: &str) -> Result<()> {
-    bloop::check_bits(&bloop::encode(&certify(text)?))
+    bloop::check_commands(certify(text)?)
 }
 
 /// The canonical ASCII text of a program, given as its bits, from the Bloop
 /// printer. Fails if the bits aren't a well-formed program.
 pub fn spell(program: &[bool]) -> Result<String> {
     let mut printer = Printer::new(printer_definitions(), PRINT);
-    // If it can't be split, it may still be well-formed, with a number that is
-    // too large for the checker.
-    let commands = bloop::split(program);
-    let parts = commands.as_deref().unwrap_or(std::slice::from_ref(&program));
-    let text: Vec<u8> = parts.iter().flat_map(|part| printer.print(part)).collect();
+    let (mut text, mut rest, mut error) = (Vec::new(), program, None);
+    while !rest.is_empty() {
+        // If what is left can't be decoded, print it all. It may still be
+        // well-formed, with a number that is too large for the checker.
+        let (command, after) = bloop::split_first(rest).unwrap_or_else(|e| {
+            error = Some(e);
+            (rest, &[])
+        });
+        text.extend(printer.print(command));
+        rest = after;
+    }
     if text.contains(&0) {
-        let why = commands.err().unwrap_or("the printer rejects it".into());
+        let why = error.unwrap_or("the printer rejects it".into());
         return Err(format!("not a well-formed program: {why}"));
     }
     String::from_utf8(text).map_err(|_| "the printer printed something other than ASCII".into())

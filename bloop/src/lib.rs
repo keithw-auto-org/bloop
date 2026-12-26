@@ -18,7 +18,7 @@ mod term;
 mod tests;
 
 pub use check::Checker;
-pub use decode::{decode, split, unpad};
+pub use decode::{decode, split_first, unpad};
 pub use encode::{encode, pack};
 pub use term::{Atom, Head, Step, Tail, Term};
 

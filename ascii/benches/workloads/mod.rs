@@ -26,18 +26,56 @@ pub fn checks() -> Vec<Workload> {
         // term, and deep inside it, as when stepping a machine's large state.
         ("long_chain", chain(1000, 0)),
         ("deep_chain", chain(1000, 500)),
+        // Work that takes exponential time if it isn't avoided: evaluating an
+        // argument that isn't needed, and a shared one once for each use.
+        ("unused_argument", encode(UNUSED_ARGUMENT)),
+        ("shared_call", encode(SHARED_CALL)),
     ]
     .map(|(name, program)| Workload { name, program })
     .into()
 }
 
 /// Programs to print in canonical ASCII. The second is about four times the
-/// size of the first, to show how the cost of printing grows.
+/// size of the first, to show how the cost of printing grows. The third is the
+/// same with a stray bit at the end, for which printing fails.
 pub fn prints() -> Vec<Workload> {
-    [("print_500_rewrites", rewrites(500, 500)), ("print_2000_rewrites", rewrites(2000, 2000))]
-        .map(|(name, program)| Workload { name, program })
-        .into()
+    let malformed = [rewrites(2000, 2000), vec![true]].concat();
+    [
+        ("print_500_rewrites", rewrites(500, 500)),
+        ("print_2000_rewrites", rewrites(2000, 2000)),
+        ("print_malformed_end", malformed),
+    ]
+    .map(|(name, program)| Workload { name, program })
+    .into()
 }
+
+/// `f1 0 p` is e, but `f1 1 p` needs p, so that a careless evaluator could
+/// evaluate p for both. `f2 x p` takes 2^n steps for n bits.
+const UNUSED_ARGUMENT: &str = "\
+define 1 e e
+define e e f0 v1 f1 v0 v1
+define v1 f2 v0 f2 v0 v1 f2 v0 f2 v0 v1
+rewrite f1 11111111 1 B
+rewrite f1 11111111 0 B
+rewrite f1 1111111111111111 1 B
+rewrite f1 1111111111111111 0 B
+rewrite f1 0 f2 0000000000000000000000000000000000000000 e B
+qed t4 f1 0 f2 0000000000000000000000000000000000000000 e e
+";
+
+/// Over eight bits, f2 uses the value of one recursive call twice.
+const SHARED_CALL: &str = "\
+define v1 v1 v1
+define f0 v1 v1 e e
+define e f2 v0 f0 v0 e f1 e f2 v0 f0 v0 e
+rewrite f2 00000001 1 B
+rewrite f2 00000001 0 B
+rewrite f2 00000001 11 B
+rewrite f2 0000000100000001000000010000000100000001000000010000000100000001\
+0000000100000001000000010000000100000001000000010000000100000001\
+0000000100000001000000010000000100000001000000010000000100000001\
+0000000100000001000000010000000100000001000000010000000100000001 e B
+";
 
 fn encode(text: &str) -> Vec<bool> {
     bloop::encode(&parse(text).unwrap())
