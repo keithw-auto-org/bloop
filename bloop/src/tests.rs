@@ -4,7 +4,8 @@
 mod encode;
 
 use crate::eval::{Memo, normalize};
-use crate::hash::{Index, Table};
+use crate::hash::Index;
+use crate::table::{Key, Table};
 use crate::store::{Id, Node, Store, Subst};
 use crate::{Case, Command, Eqn, Fact, Step, Term};
 use crate::{check_bits, check_claims, decode, encode as to_program};
@@ -390,6 +391,12 @@ fn the_index_finds_what_a_map_does() {
     }
 }
 
+impl Key for u64 {
+    fn same(&self, other: &u64) -> bool {
+        self == other
+    }
+}
+
 #[test]
 fn a_table_does_what_a_map_does() {
     let mut seed = 0x2545_f491_4f6c_dd1d;
@@ -405,7 +412,10 @@ fn a_table_does_what_a_map_does() {
         if round % 9000 == 8999 {
             // Drop some entries, and change the keys and values of the rest.
             let change = |k: u64, v: u64| (k % 3 > 0).then_some((k * 7 % 3001, v + 1));
-            table.change(change);
+            let (keys, values) = table.take();
+            for (k, v) in keys.into_iter().zip(values).filter_map(|(k, v)| change(k, v)) {
+                table.insert(k, v);
+            }
             map = map.into_iter().filter_map(|(k, v)| change(k, v)).collect();
         }
         if round == 30_000 {

@@ -7,7 +7,7 @@
 //! of a call that has variables for the parts it didn't need.
 
 use crate::hash::Index;
-use crate::store::{Id, Moved, Node, Store};
+use crate::store::{Call, Id, Moved, Node, Store};
 use std::borrow::Borrow;
 
 /// The lengths of leaps, in bits. A long one is made from short ones.
@@ -37,15 +37,6 @@ impl Part {
     }
 }
 
-/// The call `fN a b`, where a is bits and then v0. And b is v1, or bits and
-/// then v1, or a term without variables.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Call {
-    pub f: u32,
-    pub a: Id,
-    pub b: Id,
-}
-
 #[derive(Clone, Copy)]
 pub enum Leap {
     /// It was wanted this many times. After enough, it is worth making.
@@ -62,6 +53,8 @@ pub enum Leap {
 
 #[derive(Clone)]
 struct Known {
+    /// Here a is bits and then v0. And b is v1, or bits and then v1, or a term
+    /// without variables.
     call: Call,
     leap: Leap,
 }

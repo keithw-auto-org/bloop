@@ -322,4 +322,41 @@ pub proof fn settled_after_bits(fs: Functions, bits: Bits, t: Term)
     if bits.len() > 0 { settled_after_bits(fs, bits.drop_first(), t); }
 }
 
+/// Without calls, there is nothing to unfold.
+pub proof fn literal_is_settled(fs: Functions, t: Term)
+    requires valid_term(t, 0),
+    ensures settled(fs, t),
+    decreases t,
+{
+    if let Term::Bit(_, rest) = t { literal_is_settled(fs, *rest); }
+}
+
+/// The bits in front of a term.
+pub open spec fn leading_bits(t: Term) -> Bits
+    decreases t,
+{
+    match t {
+        Term::Bit(b, rest) => seq![b] + leading_bits(*rest),
+        _ => seq![],
+    }
+}
+
+pub proof fn leading_bits_are(bits: Bits, t: Term)
+    requires !(t is Bit),
+    ensures leading_bits(with_bits(bits, t)) == bits,
+    decreases bits.len(),
+{
+    if bits.len() > 0 { leading_bits_are(bits.drop_first(), t); }
+    assert(leading_bits(with_bits(bits, t)) =~= bits);
+}
+
+/// What follows a term's leading bits can be evaluated if the term can.
+pub proof fn valid_after_bits(bits: Bits, t: Term, count: nat)
+    requires valid_term(with_bits(bits, t), count),
+    ensures valid_term(t, count), only_v0_v1(with_bits(bits, t)) ==> only_v0_v1(t),
+    decreases bits.len(),
+{
+    if bits.len() > 0 { valid_after_bits(bits.drop_first(), t, count); }
+}
+
 } // verus!

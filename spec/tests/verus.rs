@@ -61,18 +61,26 @@ fn the_proofs_assume_nothing() {
     }
     unchecked.sort();
     assert_eq!(unchecked, [
-        // Hash tables, whose answers the store checks: `LinkFinder` and `Finder`.
+        // Hash tables, whose answers are checked: a `Finder` in `store.rs` and one
+        // in `table.rs`, and a `LinkFinder`.
         "fn add(&mut self, key: &(Id, Id), keys: &Vec<(Id, Id)>)",
+        "fn clear(&mut self)",
         "fn clear(&mut self)",
         // The text of an error message.
         "fn error(why: &str) -> String",
         "fn find(&self, key: &(Id, Id), keys: &Vec<(Id, Id)>) -> Option<u32>",
+        "fn find<K: Key>(&self, key: &K, keys: &Vec<K>) -> Option<u32>",
         "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
+        "fn find_or_add<K: Key>(&mut self, key: &K, keys: &Vec<K>) -> Option<u32>",
+        // Leaps. Nothing is proved with them yet.
+        "fn limit_leaps(leaps: &mut Leaps)",
+        "fn new() -> Finder",
         "fn new() -> LinkFinder",
         // This stops the program.
         "fn too_many_terms() -> !",
-        // Remembered results. Nothing is proved with them yet.
-        "pub struct Memo",
+        "fn update_leaps(leaps: &mut Leaps, moved: &Moved)",
+        "pub struct ExLeaps(Leaps)",
+        "struct Finder(Index)",
         "struct Finder(Index)",
         "struct LinkFinder(Index)",
     ]);

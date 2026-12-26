@@ -11,6 +11,7 @@
 //! operation here visits a shared call once.
 
 use crate::hash::{HashMap, HashSet, Index};
+use crate::table::Key;
 use crate::term::{Atom, Builder, Head, Step, Tail, Term};
 use crate::words;
 #[cfg(verus_only)]
@@ -180,7 +181,7 @@ proof fn bits_facts(bits: Bits, end: language::Term, count: nat)
 }
 
 /// Bits in front of bits.
-proof fn bits_twice(a: Bits, b: Bits, end: language::Term)
+pub proof fn bits_twice(a: Bits, b: Bits, end: language::Term)
     ensures with_bits(a + b, end) == with_bits(a, with_bits(b, end)),
     decreases a.len(),
 {
@@ -532,8 +533,9 @@ impl Store {
     }
 
     /// Whether `t` has no variables or calls: just bits, then `e`.
-    pub fn is_literal(&self, t: Id) -> bool
+    pub fn is_literal(&self, t: Id) -> (literal: bool)
         requires self.ok(), self.has(t),
+        ensures literal ==> no_variables(self.at(t)) && valid_term(self.at(t), 0),
     {
         self.is_closed(t) && self.fns(t) == 0
     }
@@ -1582,6 +1584,27 @@ impl LinkFinder {
     #[verifier::external_body]
     fn add(&mut self, key: &(Id, Id), keys: &Vec<(Id, Id)>) {
         self.0.find_or_add(key, keys);
+    }
+}
+
+impl Key for Id {
+    fn same(&self, other: &Id) -> bool {
+        self.bits == other.bits && self.entry == other.entry
+    }
+}
+
+/// The call `fN a b`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[verifier::external_derive]
+pub struct Call {
+    pub f: u32,
+    pub a: Id,
+    pub b: Id,
+}
+
+impl Key for Call {
+    fn same(&self, other: &Call) -> bool {
+        self.f == other.f && self.a.same(&other.a) && self.b.same(&other.b)
     }
 }
 

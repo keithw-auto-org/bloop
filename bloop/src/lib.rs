@@ -15,6 +15,7 @@ mod leap;
 #[cfg(verus_only)]
 mod proof;
 mod store;
+mod table;
 mod term;
 #[cfg(verus_only)]
 mod unfolding;

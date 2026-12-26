@@ -15,15 +15,17 @@
 //! - The bindings and thunks made while evaluating a body are dropped when
 //!   it returns, since a result is a term and never refers to them.
 
-use crate::hash::{HashMap, Table};
-use crate::leap::{Call, LENGTHS, Leap, Leaps, Part};
-use crate::store::{Id, Moved, Node, Store};
+use crate::leap::{LENGTHS, Leap, Leaps, Part};
+use crate::store::{Call, Id, Moved, Node, Store};
+use crate::table::Table;
 #[cfg(verus_only)]
 use crate::{language::*, proof::with_bits, rules::*, soundness::valid_functions, unfolding::*};
 #[cfg(not(verus_only))]
 use verus_builtin_macros::verus;
 #[cfg(verus_only)]
 use vstd::prelude::*;
+
+use Control::{Eval, Return};
 
 verus! {
 
@@ -32,46 +34,143 @@ pub type Def = [Id; 3];
 
 /// Normal forms already found. Definitions never change, so an entry stays
 /// right for the whole check.
-#[verifier::external_body]
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Memo {
     /// For calls `fN a b` of normal terms.
-    calls: Table<(u32, Id, Id), Id>,
+    calls: Table<Call, Id>,
     /// For calls outside any body, so that a shared subterm of the term
     /// being normalized is evaluated once.
-    terms: HashMap<Id, Id>,
+    terms: Table<Id, Id>,
     pub leaps: Leaps,
 }
 
-} // verus!
-
 impl Memo {
+    pub closed spec fn tables_ok(self) -> bool {
+        self.calls.ok() && self.terms.ok()
+    }
+
+    /// Whether every normal form in this is right.
+    pub closed spec fn ok(self, store: Store, fs: Functions) -> bool {
+        &&& self.calls.ok()
+        &&& self.terms.ok()
+        &&& forall|call: Call, v: Id| #[trigger] self.calls.has(call, v)
+            ==> call_known(store, fs, call, v)
+        &&& forall|t: Id, v: Id| #[trigger] self.terms.has(t, v) ==> term_known(store, fs, t, v)
+    }
+
+    /// It stays right when the store grows.
+    proof fn still(self, store: Store, more: Store, fs: Functions)
+        requires self.ok(store, fs), more.grew(store),
+        ensures self.ok(more, fs),
+    {
+        assert forall|call: Call, v: Id| #[trigger] self.calls.has(call, v)
+            implies call_known(more, fs, call, v) by {
+            more.still(store, call.a);
+            more.still(store, call.b);
+            more.still(store, v);
+        }
+        assert forall|t: Id, v: Id| #[trigger] self.terms.has(t, v)
+            implies term_known(more, fs, t, v) by {
+            more.still(store, t);
+            more.still(store, v);
+        }
+    }
+
     /// Forgets the normal forms of calls if there are many. Those of short
     /// strings would otherwise pile up forever, since a collection keeps them.
     /// This is only for between normalizations: one may rely on remembering
     /// its own calls to finish in reasonable time.
-    pub fn limit(&mut self) {
+    pub fn limit(&mut self)
+        ensures forall|store: Store, fs: Functions| old(self).ok(store, fs)
+            ==> #[trigger] final(self).ok(store, fs),
+    {
         if self.calls.len() > 1 << 16 {
             self.calls.clear();
         }
-        self.leaps.limit();
+        limit_leaps(&mut self.leaps);
     }
 
     /// Updates the memo after a collection that `moved` each term, dropping
     /// what it knew about terms that are gone.
-    pub fn update(&mut self, moved: &Moved) {
-        let to = |t| moved.get(t);
-        let terms = std::mem::take(&mut self.terms).into_iter();
-        self.calls.change(|(f, a, b), v| Some(((f, to(a)?, to(b)?), to(v)?)));
-        self.terms = terms.filter_map(|(t, v)| Some((to(t)?, to(v)?))).collect();
-        self.leaps.update(moved);
+    pub fn update(&mut self, moved: &Moved)
+        requires old(self).tables_ok(),
+        ensures forall|before: Store, now: Store, fs: Functions|
+            #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
+                ==> final(self).ok(now, fs),
+    {
+        let (keys, values) = self.calls.take();
+        let mut i = 0;
+        while i < keys.len()
+            invariant
+                self.calls.ok(), self.terms == old(self).terms, i <= keys@.len(),
+                keys@.len() == values@.len(),
+                forall|k: int| 0 <= k < keys@.len()
+                    ==> old(self).calls.has(#[trigger] keys@[k], values@[k]),
+                forall|before: Store, now: Store, fs: Functions, call: Call, v: Id|
+                    #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
+                        && #[trigger] self.calls.has(call, v) ==> call_known(now, fs, call, v),
+            decreases keys@.len() - i,
+        {
+            let (call, v) = (keys[i], values[i]);
+            proof { assert(old(self).calls.has(keys@[i as int], values@[i as int])); }
+            if let (Some(a), Some(b), Some(v)) = (moved.get(call.a), moved.get(call.b), moved.get(v)) {
+                self.calls.insert(Call { f: call.f, a, b }, v);
+            }
+            i += 1;
+        }
+        let (keys, values) = self.terms.take();
+        let mut i = 0;
+        while i < keys.len()
+            invariant
+                self.calls.ok(), self.terms.ok(), i <= keys@.len(),
+                keys@.len() == values@.len(),
+                forall|k: int| 0 <= k < keys@.len()
+                    ==> old(self).terms.has(#[trigger] keys@[k], values@[k]),
+                forall|before: Store, now: Store, fs: Functions, call: Call, v: Id|
+                    #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
+                        && #[trigger] self.calls.has(call, v) ==> call_known(now, fs, call, v),
+                forall|before: Store, now: Store, fs: Functions, t: Id, v: Id|
+                    #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
+                        && #[trigger] self.terms.has(t, v) ==> term_known(now, fs, t, v),
+            decreases keys@.len() - i,
+        {
+            proof { assert(old(self).terms.has(keys@[i as int], values@[i as int])); }
+            if let (Some(t), Some(v)) = (moved.get(keys[i]), moved.get(values[i])) {
+                self.terms.insert(t, v);
+            }
+            i += 1;
+        }
+        update_leaps(&mut self.leaps, moved);
     }
 }
 
-use Control::{Eval, Return};
+spec fn call_known(store: Store, fs: Functions, call: Call, v: Id) -> bool {
+    let (a, b) = (store.at(call.a), store.at(call.b));
+    store.has(call.a) && store.has(call.b)
+        && value_of(store, fs, Term::Call(call.f, Box::new(a), Box::new(b)), v)
+}
 
-verus! {
+spec fn term_known(store: Store, fs: Functions, t: Id, v: Id) -> bool {
+    store.has(t) && value_of(store, fs, store.at(t), v)
+}
+
+// Leaps aren't checked yet, and nothing is said about them.
+
+#[cfg(verus_only)]
+#[verifier::external_type_specification]
+#[verifier::external_body]
+pub struct ExLeaps(Leaps);
+
+#[verifier::external_body]
+fn limit_leaps(leaps: &mut Leaps) {
+    leaps.limit();
+}
+
+#[verifier::external_body]
+fn update_leaps(leaps: &mut Leaps, moved: &Moved) {
+    leaps.update(moved);
+}
 
 /// The variables of the body being evaluated, as an index into the
 /// bindings, or `None` outside any body, where they stand for themselves.
@@ -100,6 +199,8 @@ enum Thunk {
 }
 
 /// What to do with the next result.
+#[derive(Clone, Copy)]
+#[verifier::external_derive]
 enum Frame {
     /// Put the leading bits of this many terms in front of it, the last ones
     /// in `Machine::copies`.
@@ -114,7 +215,7 @@ enum Frame {
     /// with bits in front. Drop the bindings and thunks made for it,
     /// leaving this many of each, and if the call's arguments were both
     /// normal, remember its normal form.
-    Leave { bindings: usize, thunks: usize, call: Option<(u32, Id, Id)> },
+    Leave { bindings: usize, thunks: usize, call: Option<Call> },
     /// It is the normal form of this term outside any body, to remember.
     RememberTerm(Id),
     /// It is the second argument of `fN a`, whose next step needs it. There
@@ -159,6 +260,8 @@ struct Known {
     thunks: Seq<Term>,
     waiting: Seq<Term>,
     goal: Term,
+    /// What the next call of `copy` leaves wanted.
+    then: Term,
 }
 
 /// The functions that some ids define.
@@ -228,6 +331,16 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Whether some code can be evaluated: it calls functions that there are, and
+    /// has no variables but those of a body, if it's from one.
+    spec fn code_ok(self, code: Id, env: Env) -> bool {
+        let t = self.at_store().at(code);
+        &&& self.at_store().has(code)
+        &&& valid_term(t, self.defs@.len())
+        &&& env_in(env, self.bindings@.len() as int)
+        &&& env is Some ==> only_v0_v1(t)
+    }
+
     /// Whether an argument is a normal form, or one of the first n thunks.
     spec fn argument_ok(self, arg: Arg, n: int) -> bool {
         match arg {
@@ -239,8 +352,7 @@ impl<'a> Machine<'a> {
     spec fn thunk_ok(self, i: int) -> bool {
         let t = self.known@.thunks[i];
         match self.thunks@[i] {
-            Thunk::Pending(code, env) => self.store.has(code)
-                && env_in(env, self.bindings@.len() as int) && self.meaning(code, env) == t,
+            Thunk::Pending(code, env) => self.code_ok(code, env) && self.meaning(code, env) == t,
             Thunk::Done(v) => value_of(*self.store, self.fs(), t, v),
         }
     }
@@ -267,13 +379,16 @@ impl<'a> Machine<'a> {
     spec fn data_ok(self) -> bool {
         &&& self.store.ok()
         &&& defs_ok(*self.store, self.defs@)
+        &&& self.memo.ok(*self.store, self.fs())
         &&& self.known@.thunks.len() == self.thunks@.len()
         &&& forall|e: int| 0 <= e < self.bindings@.len() ==> #[trigger] self.bindings_ok(e)
         &&& forall|i: int| 0 <= i < self.thunks@.len() ==> #[trigger] self.thunk_ok(i)
     }
 
     fn new(store: &'a mut Store, defs: &'a [Def], memo: &'a mut Memo, vars: [Id; 2]) -> (m: Machine<'a>)
-        requires old(store).ok(), defs_ok(*old(store), defs@),
+        requires
+            old(store).ok(), defs_ok(*old(store), defs@),
+            old(memo).ok(*old(store), functions(*old(store), defs@)),
         ensures m.data_ok(), m.at_store() == *old(store), m.defs@ == defs@, m.stack@.len() == 0,
     {
         Machine {
@@ -289,13 +404,14 @@ impl<'a> Machine<'a> {
             depth: 0,
             vars,
             #[cfg(verus_only)]
-            known: Ghost(Known { thunks: seq![], waiting: seq![], goal: Term::E }),
+            known: Ghost(Known { thunks: seq![], waiting: seq![], goal: Term::E, then: Term::E }),
         }
     }
 
     /// Whether this is the same, but for more thunks and more in the store.
     spec fn extends(self, before: Machine<'a>) -> bool {
         &&& self.store.grew(*before.store)
+        &&& self.memo == before.memo
         &&& self.defs@ == before.defs@
         &&& self.bindings@ == before.bindings@
         &&& self.stack@ == before.stack@
@@ -311,9 +427,8 @@ impl<'a> Machine<'a> {
     /// Then what there was stands for the same terms.
     proof fn same_meaning(self, before: Machine<'a>, code: Id, env: Env)
         requires
-            before.data_ok(), self.extends(before),
-            before.store.has(code), env_in(env, before.bindings@.len() as int),
-        ensures self.at_store().has(code), self.meaning(code, env) == before.meaning(code, env),
+            before.data_ok(), self.extends(before), before.code_ok(code, env),
+        ensures self.code_ok(code, env), self.meaning(code, env) == before.meaning(code, env),
     {
         self.store.still(*before.store, code);
         if let Some(e) = env {
@@ -339,6 +454,7 @@ impl<'a> Machine<'a> {
         ensures self.data_ok(), self.fs() == before.fs(),
     {
         same_functions(*before.store, *self.store, self.defs@);
+        self.memo.still(*before.store, *self.store, self.fs());
         assert forall|e: int| 0 <= e < self.bindings@.len() implies #[trigger] self.bindings_ok(e) by {
             assert(before.bindings_ok(e));
             let b = self.bindings@[e];
@@ -362,8 +478,7 @@ impl<'a> Machine<'a> {
     /// Leaves code for later.
     fn delay(&mut self, code: Id, env: Env) -> (arg: Arg)
         requires
-            old(self).data_ok(), old(self).store.has(code),
-            env_in(env, old(self).bindings@.len() as int),
+            old(self).data_ok(), old(self).code_ok(code, env),
         ensures
             final(self).data_ok(), final(self).extends(*old(self)),
             final(self).argument_ok(arg, final(self).thunks@.len() as int),
@@ -453,7 +568,7 @@ impl<'a> Machine<'a> {
         let s = self.at_store();
         match self.stack@[k] {
             Frame::Copy(_) | Frame::Leave { .. } => true,
-            Frame::Apply(f, b, _) => f < self.defs@.len() && s.has(b),
+            Frame::Apply(f, b, env) => f < self.defs@.len() && self.code_ok(b, env),
             Frame::Stuck(f, a) => s.has(a) && settled(self.fs(), s.at(a))
                 && !(s.at(a) is E) && !(s.at(a) is Bit),
             Frame::Needed(f, a, _) => f < self.defs@.len() && s.has(a) && settled(self.fs(), s.at(a)),
@@ -484,44 +599,97 @@ impl<'a> Machine<'a> {
     /// Whether going on with this gives a normal form of what is wanted.
     spec fn goes_on(self, control: Control) -> bool {
         match control {
-            Eval(code, env) => self.at_store().has(code) && env_in(env, self.bindings@.len() as int)
+            Eval(code, env) => self.code_ok(code, env)
                 && reaches(self.fs(), self.wanted(), self.meaning(code, env)),
             Return(v) => value_of(self.at_store(), self.fs(), self.wanted(), v),
         }
     }
 
-    /// If one frame was added, the others mean the same.
-    proof fn pushed(self, before: Machine<'a>, k: int)
-        requires
-            before.ok(), 0 <= k < before.stack@.len(),
-            self.at_store() == before.at_store(), self.defs@ == before.defs@,
-            self.bindings@ == before.bindings@, self.thunks@ == before.thunks@,
-            self.copies@ == before.copies@, self.known@.thunks == before.known@.thunks,
-            self.known@.goal == before.known@.goal,
-            self.stack@.len() > 0, self.stack@.drop_last() == before.stack@,
-            self.known@.waiting.len() > 0, self.known@.waiting.drop_last() == before.known@.waiting,
-        ensures self.frame_ok(k), self.copies_from(k + 1) == before.copies_from(k + 1),
+    /// Whether only the stack, and what it copies, may have changed at the end.
+    spec fn same_data(self, before: Machine<'a>) -> bool {
+        &&& self.at_store() == before.at_store()
+        &&& self.defs@ == before.defs@
+        &&& self.memo == before.memo
+        &&& self.bindings@ == before.bindings@
+        &&& self.thunks@ == before.thunks@
+        &&& self.known@.thunks == before.known@.thunks
+        &&& self.known@.goal == before.known@.goal
+        &&& before.copies@.len() <= self.copies@.len()
+        &&& self.copies@.take(before.copies@.len() as int) == before.copies@
+    }
+
+    proof fn copies_from_grows(self, j: int, k: int)
+        requires 0 <= j <= k,
+        ensures 0 <= self.copies_from(j) <= self.copies_from(k),
         decreases k,
     {
-        assert(before.frame_ok(k));
-        assert(self.stack@[k] == before.stack@[k]);
-        assert(self.known@.waiting[k] == before.known@.waiting[k]);
+        if j < k { self.copies_from_grows(j, k - 1); }
+        if j == k && j > 0 { self.copies_from_grows(j - 1, k - 1); }
+    }
+
+    /// Then the first k frames mean the same, if they are.
+    proof fn same_frames(self, before: Machine<'a>, k: int)
+        requires
+            before.stack_ok(), self.same_data(before),
+            0 <= k <= before.stack@.len(), k <= self.stack@.len(), k <= self.known@.waiting.len(),
+            forall|j: int| 0 <= j < k ==> #[trigger] self.stack@[j] == before.stack@[j],
+            forall|j: int| 0 <= j < k ==> #[trigger] self.known@.waiting[j] == before.known@.waiting[j],
+        ensures
+            self.copies_from(k) == before.copies_from(k),
+            self.wanted_by(k) == before.wanted_by(k),
+            forall|j: int| 0 <= j < k ==> #[trigger] self.frame_ok(j),
+        decreases k,
+    {
         if k > 0 {
-            self.pushed(before, k - 1);
-            assert(self.known@.waiting[k - 1] == before.known@.waiting[k - 1]);
+            let j = k - 1;
+            self.same_frames(before, j);
+            assert(before.frame_ok(j));
+            assert(self.stack@[j] == before.stack@[j]);
+            assert(self.known@.waiting[j] == before.known@.waiting[j]);
+            if let Frame::Copy(n) = self.stack@[j] {
+                before.copies_from_grows(k, before.stack@.len() as int);
+                before.copies_from_grows(0, j);
+                self.same_copied(before, j, n as int);
+            }
         }
-        assert forall|j: int| 0 <= j < k implies #[trigger] self.stack@[j] == before.stack@[j] by {}
-        if let Frame::Copy(n) = self.stack@[k] { self.same_copied(before, k, n as int); }
     }
 
     proof fn same_copied(self, before: Machine<'a>, k: int, n: int)
         requires
-            self.at_store() == before.at_store(), self.copies@ == before.copies@,
-            self.copies_from(k) == before.copies_from(k),
+            self.same_data(before), self.copies_from(k) == before.copies_from(k),
+            0 <= before.copies_from(k), before.copies_from(k) + n <= before.copies@.len(),
         ensures self.copied(k, n) == before.copied(k, n),
         decreases n,
     {
-        if n > 0 { self.same_copied(before, k, n - 1); }
+        if n > 0 {
+            self.same_copied(before, k, n - 1);
+            let i = before.copies_from(k) + n - 1;
+            assert(self.copies@.take(before.copies@.len() as int)[i] == self.copies@[i]);
+        }
+    }
+
+    proof fn same_data_ok(self, before: Machine<'a>)
+        requires before.data_ok(), self.same_data(before),
+        ensures self.data_ok(), self.fs() == before.fs(),
+    {
+        assert forall|e: int| 0 <= e < self.bindings@.len() implies #[trigger] self.bindings_ok(e) by {
+            assert(before.bindings_ok(e));
+        }
+        assert forall|j: int| 0 <= j < self.thunks@.len() implies #[trigger] self.thunk_ok(j) by {
+            assert(before.thunk_ok(j));
+        }
+    }
+
+    /// If nothing changed but what `then` says, all is still right.
+    proof fn same_ok(self, before: Machine<'a>)
+        requires
+            before.ok(), self.same_data(before), self.copies@ == before.copies@,
+            self.stack@ == before.stack@, self.known@.waiting == before.known@.waiting,
+        ensures
+            self.ok(), self.fs() == before.fs(), self.wanted() == before.wanted(),
+    {
+        self.same_data_ok(before);
+        self.same_frames(before, before.stack@.len() as int);
     }
 
     /// A frame can be added if it's right itself, and what it gives is what was
@@ -530,10 +698,7 @@ impl<'a> Machine<'a> {
     proof fn push_ok(self, before: Machine<'a>, frame: Frame, w: Term)
         requires
             before.ok(), !(frame is Copy),
-            self.at_store() == before.at_store(), self.defs@ == before.defs@,
-            self.bindings@ == before.bindings@, self.thunks@ == before.thunks@,
-            self.copies@ == before.copies@, self.known@.thunks == before.known@.thunks,
-            self.known@.goal == before.known@.goal,
+            self.same_data(before), self.copies@ == before.copies@,
             self.stack@ == before.stack@.push(frame),
             self.known@.waiting == before.known@.waiting.push(w),
             self.frame_has(before.stack@.len() as int),
@@ -545,23 +710,11 @@ impl<'a> Machine<'a> {
         ensures self.ok(), self.wanted() == w, self.fs() == before.fs(),
     {
         let last = before.stack@.len() as int;
-        assert(self.stack@.drop_last() =~= before.stack@);
-        assert(self.known@.waiting.drop_last() =~= before.known@.waiting);
-        assert forall|k: int| 0 <= k < self.stack@.len() implies #[trigger] self.frame_ok(k) by {
-            if k < last {
-                self.pushed(before, k);
-            } else {
-                assert forall|j: int| 0 <= j < k implies #[trigger] self.stack@[j] == before.stack@[j] by {}
-            }
-        }
-        if last > 0 { self.pushed(before, last - 1); }
-        assert(self.copies_from(last + 1) == self.copies_from(last));
-        assert forall|e: int| 0 <= e < self.bindings@.len() implies #[trigger] self.bindings_ok(e) by {
-            assert(before.bindings_ok(e));
-        }
-        assert forall|j: int| 0 <= j < self.thunks@.len() implies #[trigger] self.thunk_ok(j) by {
-            assert(before.thunk_ok(j));
-        }
+        self.same_frames(before, last);
+        self.same_data_ok(before);
+        assert(self.stack@[last] == frame && self.known@.waiting[last] == w);
+        assert forall|j: int| 0 <= j < last implies #[trigger] self.stack@[j] == before.stack@[j] by {}
+        assert(self.frame_ok(last));
     }
 
     /// Returns an argument's normal form, evaluating it first if need be.
@@ -589,6 +742,7 @@ impl<'a> Machine<'a> {
                             let before = *old(self);
                             let t = before.known@.thunks[i as int];
                             self.known@.waiting = self.known@.waiting.push(t);
+                            assert(self.copies@.take(before.copies@.len() as int) =~= before.copies@);
                             self.push_ok(before, Frame::Fill(i), t);
                             reaches_itself(self.fs(), t);
                         }
@@ -600,13 +754,145 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The bits in front of a term.
-spec fn leading_bits(t: Term) -> Bits
-    decreases t,
-{
-    match t {
-        Term::Bit(b, rest) => seq![b] + leading_bits(*rest),
-        _ => seq![],
+impl<'a> Machine<'a> {
+    /// Puts the leading bits of `t` in front of the next result.
+    fn copy(&mut self, t: Id)
+        requires
+            old(self).ok(), old(self).at_store().has(t),
+            reaches(old(self).fs(), old(self).wanted(),
+                with_bits(leading_bits(old(self).at_store().at(t)), old(self).known@.then)),
+        ensures
+            final(self).ok(), final(self).wanted() == old(self).known@.then,
+            final(self).same_data(*old(self)),
+    {
+        let ghost (before, w) = (*self, self.known@.then);
+        self.copies.push(t);
+        let count = self.stack.len();
+        let mut n = 0;
+        if count > 0 {
+            if let Frame::Copy(m) = self.stack[count - 1] {
+                n = m;
+            }
+        }
+        if n > 0 && n < usize::MAX {
+            self.stack[count - 1] = Frame::Copy(n + 1);
+            proof { self.known@.waiting = self.known@.waiting.drop_last().push(w); }
+        } else {
+            self.stack.push(Frame::Copy(1));
+            proof { self.known@.waiting = self.known@.waiting.push(w); }
+        }
+        proof {
+            let last = self.stack@.len() - 1;
+            let (lead, n) = (leading_bits(self.at_store().at(t)), n as int);
+            assert(self.copies@.take(before.copies@.len() as int) =~= before.copies@);
+            self.same_frames(before, last);
+            self.same_data_ok(before);
+            if n > 0 && n < usize::MAX {
+                assert(before.frame_ok(last));
+                before.copies_from_grows(0, last);
+                self.same_copied(before, last, n);
+                let bits = before.copied(last, n);
+                assert(self.copied(last, n + 1) == bits + lead);
+                crate::store::bits_twice(bits, lead, w);
+                reaches_after_bits(self.fs(), bits, before.known@.waiting[last], with_bits(lead, w));
+                reaches_further(self.fs(), self.wanted_by(last),
+                    with_bits(bits, before.known@.waiting[last]), with_bits(bits + lead, w));
+            } else {
+                assert(self.copied(last, 0) + lead =~= lead);
+                assert(self.copied(last, 1) == lead);
+            }
+            assert(self.frame_ok(last));
+            assert(self.copies_from(last + 1) == self.copies@.len());
+        }
+    }
+
+    /// What code with leading bits stands for.
+    proof fn bits_then(self, t: Id, head: Id, env: Env)
+        requires self.code_ok(t, env), self.at_store().is_head(t, head),
+        ensures
+            self.code_ok(head, env),
+            self.meaning(t, env)
+                == with_bits(leading_bits(self.at_store().at(t)), self.meaning(head, env)),
+    {
+        let s = self.at_store();
+        let bits = choose|bits: Bits| s.at(t) == #[trigger] with_bits(bits, s.at(head));
+        leading_bits_are(bits, s.at(head));
+        valid_after_bits(bits, s.at(head), self.defs@.len());
+        if let Some(e) = env {
+            let b = self.bindings@[e as int];
+            crate::proof::subst_with_bits(bits, s.at(head),
+                map![0u32 => s.at(b.v0), 1u32 => self.argument(b.v1)]);
+        }
+    }
+
+    fn eval(&mut self, t: Id, env: Env) -> (control: Control)
+        requires old(self).ok(), old(self).goes_on(Eval(t, env)),
+        ensures final(self).ok(), final(self).goes_on(control),
+    {
+        let ghost (before, here, whole) = (*self, self.at_store().at(t), self.meaning(t, env));
+        if self.store.is_literal(t) {
+            proof {
+                literal_is_settled(self.fs(), here);
+                if let Some(e) = env {
+                    let b = self.bindings@[e as int];
+                    crate::proof::subst_closed(here,
+                        map![0u32 => self.at_store().at(b.v0), 1u32 => self.argument(b.v1)]);
+                }
+            }
+            return Return(t);
+        }
+        proof {
+            if let Some(e) = env { assert(self.bindings_ok(e as int)); }
+        }
+        match (self.store.node(t), env) {
+            (Node::Bit(..), _) => {
+                let head = self.store.skip_bits(t);
+                proof {
+                    assert(self.copies@.take(before.copies@.len() as int) =~= before.copies@);
+                    self.bits_then(t, head, env);
+                    self.known@.then = self.meaning(head, env);
+                    self.same_ok(before);
+                }
+                self.copy(t);
+                proof { reaches_itself(self.fs(), self.wanted()); }
+                Eval(head, env)
+            }
+            (Node::Call(f, a, b), _) => {
+                if env.is_none() {
+                    if let Some(v) = self.memo.terms.get(&t) {
+                        proof {
+                            assert(term_known(self.at_store(), self.fs(), t, v));
+                            reaches_further(self.fs(), self.wanted(), here, self.at_store().at(v));
+                        }
+                        return Return(v);
+                    }
+                    self.stack.push(Frame::RememberTerm(t));
+                    proof {
+                        self.known@.waiting = self.known@.waiting.push(here);
+                        assert(self.copies@.take(before.copies@.len() as int) =~= before.copies@);
+                        self.push_ok(before, Frame::RememberTerm(t), here);
+                        reaches_itself(self.fs(), here);
+                    }
+                }
+                let ghost middle = *self;
+                self.stack.push(Frame::Apply(f, b, env));
+                proof {
+                    let w = self.meaning(a, env);
+                    self.known@.waiting = self.known@.waiting.push(w);
+                    assert(self.copies@.take(middle.copies@.len() as int) =~= middle.copies@);
+                    assert(self.given(middle.stack@.len() as int, w) == whole);
+                    self.push_ok(middle, Frame::Apply(f, b, env), w);
+                    reaches_itself(self.fs(), w);
+                }
+                Eval(a, env)
+            }
+            (Node::Var(x), Some(env)) => if x == 0 {
+                Return(self.bindings[env].v0)
+            } else {
+                self.force(self.bindings[env].v1)
+            },
+            (Node::Var(_), None) | (Node::E, _) => Return(t),
+        }
     }
 }
 
@@ -668,31 +954,6 @@ impl<'a> Machine<'a> {
             },
         };
         None
-    }
-
-    fn eval(&mut self, t: Id, env: Env) -> Control {
-        if self.store.is_literal(t) {
-            return Return(t);
-        }
-        match (self.store.node(t), env) {
-            (Node::Bit(..), _) => {
-                self.copy(t);
-                Eval(self.store.skip_bits(t), env)
-            }
-            (Node::Call(f, a, b), _) => {
-                if env.is_none() {
-                    if let Some(&v) = self.memo.terms.get(&t) {
-                        return Return(v);
-                    }
-                    self.stack.push(Frame::RememberTerm(t));
-                }
-                self.stack.push(Frame::Apply(f, b, env));
-                Eval(a, env)
-            }
-            (Node::Var(0), Some(env)) => Return(self.bindings[env].v0),
-            (Node::Var(_), Some(env)) => self.force(self.bindings[env].v1),
-            (Node::Var(_), None) | (Node::E, _) => Return(t),
-        }
     }
 
     fn resume(&mut self, frame: Frame, v: Id) -> Control {
@@ -758,7 +1019,7 @@ impl<'a> Machine<'a> {
                 }
             };
             let call = match b {
-                Arg::Value(b) if first => Some((f, a, b)),
+                Arg::Value(b) if first => Some(Call { f, a, b }),
                 _ => None,
             };
             if let Some(v) = call.and_then(|call| self.memo.calls.get(&call)) {
@@ -787,17 +1048,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Puts the leading bits of `t` in front of the next result.
-    fn copy(&mut self, t: Id) {
-        self.copies.push(t);
-        match self.stack.last_mut() {
-            Some(Frame::Copy(n)) => *n += 1,
-            _ => self.stack.push(Frame::Copy(1)),
-        }
-    }
-
     /// Like `leave`, and remembers the value as that of `call`, if there is one.
-    fn remember(&mut self, call: Option<(u32, Id, Id)>, thunks: usize) {
+    fn remember(&mut self, call: Option<Call>, thunks: usize) {
         if call.is_some() {
             let bindings = self.bindings.len();
             self.stack.push(Frame::Leave { bindings, thunks, call });
