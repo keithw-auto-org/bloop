@@ -54,7 +54,8 @@ pub enum Node {
 pub struct Context(Vec<Parent>);
 
 enum Parent {
-    Bit(bool),
+    /// This many leading bits, in a word, the first lowest.
+    Bits(u64, u32),
     First(u32, Id),  // fN _ b
     Second(u32, Id), // fN a _
 }
@@ -62,7 +63,7 @@ enum Parent {
 impl Context {
     pub fn fill(self, store: &mut Store, part: Id) -> Id {
         self.0.into_iter().rev().fold(part, |t, parent| match parent {
-            Parent::Bit(b) => store.bit(b, t),
+            Parent::Bits(word, n) => store.word(word, n, t),
             Parent::First(f, b) => store.call(f, t, b),
             Parent::Second(f, a) => store.call(f, a, t),
         })
@@ -390,9 +391,9 @@ impl Store {
         true
     }
 
-    /// Splits off the first `n` leading bits of `t`, if it has that many, for
-    /// n up to 32: gives them followed by the variable `x`, and the rest.
-    pub fn split_at(&self, t: Id, n: u32, x: Id) -> Option<(Id, Id)> {
+    /// Takes the first `n` leading bits off `t`, if it has that many, for n up
+    /// to 32: gives them in a word, the first lowest, and the rest.
+    fn take_bits(&self, t: Id, n: u32) -> Option<(u64, Id)> {
         let inline = t.inline();
         let (head, rest) = if n <= inline {
             (t.bits, Id { bits: t.bits >> n, ..t })
@@ -404,18 +405,32 @@ impl Store {
             let more = n - inline;
             (head, Id { bits: block >> more | 1 << (64 - more), entry })
         };
-        Some((Id { bits: head & ((1 << n) - 1) | 1 << n, ..x }, rest))
+        Some((head & ((1 << n) - 1), rest))
+    }
+
+    /// The same, with the bits as a term, followed by the variable `x`.
+    pub fn split_at(&self, t: Id, n: u32, x: Id) -> Option<(Id, Id)> {
+        let (word, rest) = self.take_bits(t, n)?;
+        Some((Id { bits: word | 1 << n, ..x }, rest))
     }
 
     /// Follow the path once, keeping the parents needed to rebuild the term.
     pub fn focus(&self, mut t: Id, path: &[Step]) -> Option<(Id, Context)> {
         let mut parents = Vec::with_capacity(path.len());
-        for step in path {
-            let (part, parent) = match (step, self.node(t)) {
-                (Step::S, Node::Bit(b, rest)) => (rest, Parent::Bit(b)),
-                (Step::A, Node::Call(f, a, b)) => (a, Parent::First(f, b)),
-                (Step::B, Node::Call(f, a, b)) => (b, Parent::Second(f, a)),
-                _ => return None,
+        // Each run of S goes past bits, which can be taken many at a time.
+        for run in path.chunk_by(|a, b| (a, b) == (&Step::S, &Step::S)) {
+            if run[0] == Step::S {
+                for some in run.chunks(32) {
+                    let (word, rest) = self.take_bits(t, some.len() as u32)?;
+                    parents.push(Parent::Bits(word, some.len() as u32));
+                    t = rest;
+                }
+                continue;
+            }
+            let Node::Call(f, a, b) = self.node(t) else { return None };
+            let (part, parent) = match run[0] {
+                Step::A => (a, Parent::First(f, b)),
+                _ => (b, Parent::Second(f, a)),
             };
             parents.push(parent);
             t = part;
@@ -445,7 +460,7 @@ impl Store {
         let mut next = t;
         loop {
             // Rebuild a call once both arguments are, starting with those.
-            let (_, head) = self.split_bits(next);
+            let head = self.skip_bits(next);
             if let (Node::Call(f, a, b), false) = (self.node(head), self.is_closed(head)) {
                 if !done.contains_key(&head) {
                     let new = [a, b].map(|t| self.rebuilt(t, &var, &done));
@@ -477,12 +492,12 @@ impl Store {
         if self.is_closed(t) {
             return Some(t);
         }
-        let (bits, head) = self.split_bits(t);
+        let head = self.skip_bits(t);
         let new = match self.node(head) {
             Node::Var(x) => var(x).unwrap_or(head),
             _ => *done.get(&head)?,
         };
-        Some(self.bits(&bits, new))
+        Some(self.copy_bits(t, new))
     }
 
     /// Matches pattern `p` against `t`, returning the bindings under which

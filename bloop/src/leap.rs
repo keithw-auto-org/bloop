@@ -84,9 +84,9 @@ pub struct Plan {
     /// Each bit of its first argument is in front of its value: `append` is
     /// like this. So all leading bits can be copied at once.
     pub copies: bool,
-    /// Whether the base, the step for 0 and the step for 1 are certain to need
-    /// the second argument. Only then may it be evaluated early.
-    pub strict: [bool; 3],
+    /// Whether the steps for 0 and 1 are certain to need the second argument.
+    /// Only then may it be evaluated early.
+    pub strict: [bool; 2],
 }
 
 /// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
@@ -94,6 +94,21 @@ fn copies(store: &Store, n: u32, step: Id, bit: bool) -> bool {
     let Node::Bit(b, rest) = store.node(step) else { return false };
     let Node::Call(f, x, y) = store.node(rest) else { return false };
     b == bit && f == n && store.node(x) == Node::Var(0) && store.node(y) == Node::Var(1)
+}
+
+/// `Plan::strict` for `fN`. This may miss some steps, but is right about others.
+fn strict(store: &Store, n: u32, [base, step0, step1]: [Id; 3]) -> [bool; 2] {
+    // The first thing that a term evaluates is what its bits and then its
+    // calls' first arguments lead to. A recursive call may be supposed to need
+    // its second argument, by induction, if that makes every body need it.
+    let leads_to_v1 = |mut t: Id, suppose: bool| loop {
+        match store.node(store.skip_bits(t)) {
+            Node::Call(f, a, b) => t = if suppose && f == n { b } else { a },
+            node => return node == Node::Var(1),
+        }
+    };
+    let all = [base, step0, step1].into_iter().all(|body| leads_to_v1(body, true));
+    [step0, step1].map(|step| leads_to_v1(step, all))
 }
 
 impl Plan {
@@ -145,42 +160,8 @@ impl Leaps {
             let (shortest, copies) =
                 if self.off { (LENGTHS.len(), false) } else { (shortest, copies) };
             let part = [Part::Nothing; LENGTHS.len()];
-            let strict = self.strict(store, n as u32, &defs[n]);
+            let strict = strict(store, n as u32, defs[n]);
             self.plans.push(Plan { shortest, part, short: (0, 0), copies, strict });
-        }
-    }
-
-    /// `Plan::strict` for `fN`, given the plans for the functions before it.
-    fn strict(&self, store: &Store, n: u32, bodies: &[Id; 3]) -> [bool; 3] {
-        // By induction on the first argument, a recursive call needs its second
-        // argument if every body does. So suppose that, and see if it holds.
-        let suppose = |own: bool| {
-            bodies.map(|body| {
-                // Everything in `todo` is certain to be evaluated.
-                let mut todo = vec![body];
-                while let Some(t) = todo.pop() {
-                    match store.node(store.skip_bits(t)) {
-                        Node::Var(x) if x == 1 => return true,
-                        Node::Call(f, a, b) => {
-                            let strict =
-                                if f == n { [own; 3] } else { self.plans[f as usize].strict };
-                            let needs_b = match store.node(a) {
-                                Node::E => strict[0],
-                                Node::Bit(bit, _) => strict[1 + usize::from(bit)],
-                                Node::Var(_) | Node::Call(..) => strict == [true; 3],
-                            };
-                            todo.push(a);
-                            todo.extend(needs_b.then_some(b));
-                        }
-                        _ => {}
-                    }
-                }
-                false
-            })
-        };
-        match suppose(true) {
-            [true, true, true] => [true; 3],
-            _ => suppose(false),
         }
     }
 

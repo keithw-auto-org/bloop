@@ -24,38 +24,41 @@ pub fn unpad(bytes: &[u8]) -> Result<Vec<bool>> {
 
 /// Splits off the bits of a program's first command.
 pub fn split_first(bits: &[bool]) -> Result<(&[bool], &[bool])> {
-    let mut r = Reader { bits, pos: 0 };
+    let mut r = Reader { bits };
     r.command()?;
-    Ok(bits.split_at(r.pos))
+    Ok(bits.split_at(bits.len() - r.bits.len()))
 }
 
 /// Decodes a whole program into its commands.
 pub fn decode(bits: &[bool]) -> Result<Vec<Command>> {
-    let mut r = Reader { bits, pos: 0 };
+    let mut r = Reader { bits };
     let mut commands = Vec::new();
-    while r.pos < bits.len() {
+    while !r.bits.is_empty() {
         commands.push(r.command()?);
     }
     Ok(commands)
 }
 
+/// The bits that are left to read.
 struct Reader<'a> {
     bits: &'a [bool],
-    pos: usize,
+}
+
+fn truncated() -> String {
+    "program ends partway through a command".into()
 }
 
 impl Reader<'_> {
     fn bit(&mut self) -> Result<bool> {
-        let b = *self
-            .bits
-            .get(self.pos)
-            .ok_or("program ends partway through a command")?;
-        self.pos += 1;
-        Ok(b)
+        let [b, rest @ ..] = self.bits else { return Err(truncated()) };
+        self.bits = rest;
+        Ok(*b)
     }
 
     fn tag(&mut self) -> Result<(bool, bool)> {
-        Ok((self.bit()?, self.bit()?))
+        let [a, b, rest @ ..] = self.bits else { return Err(truncated()) };
+        self.bits = rest;
+        Ok((*a, *b))
     }
 
     /// `(1 b)* 0`: a binary numeral, least significant bit first, with no trailing zero.
@@ -98,18 +101,17 @@ impl Reader<'_> {
     /// a function.
     fn atom(&mut self) -> Result<Atom> {
         let mut bits = Vec::new();
-        loop {
-            let head = match self.tag()? {
-                (false, true) => {
-                    bits.push(self.bit()?);
-                    continue;
-                }
-                (false, false) => Head::E,
-                (true, false) => Head::Var(self.index()?),
-                (true, true) => Head::Call(self.index()?),
-            };
-            return Ok(Atom { bits, head });
+        while let [false, true, b, rest @ ..] = self.bits {
+            bits.push(*b);
+            self.bits = rest;
         }
+        let head = match self.tag()? {
+            (false, false) => Head::E,
+            (false, true) => return Err(truncated()), // without its bit
+            (true, false) => Head::Var(self.index()?),
+            (true, true) => Head::Call(self.index()?),
+        };
+        Ok(Atom { bits, head })
     }
 
     fn fact(&mut self) -> Result<Fact> {
@@ -166,12 +168,9 @@ mod tests {
 
     fn index(s: &str) -> Result<u32> {
         let bits = bits(s);
-        let mut r = Reader {
-            bits: &bits,
-            pos: 0,
-        };
+        let mut r = Reader { bits: &bits };
         let n = r.index()?;
-        assert_eq!(r.pos, bits.len(), "index must use every bit");
+        assert!(r.bits.is_empty(), "index must use every bit");
         Ok(n)
     }
 
@@ -225,5 +224,10 @@ mod tests {
     fn truncated_program_is_rejected() {
         assert!(decode(&bits("00 00 00")).is_err());
         assert!(decode(&bits("0")).is_err());
+        // Truncate a literal at either half of its tag, or before its bit.
+        for tail in ["", "0", "01", "01 1", "01 1 01"] {
+            let input = bits(&format!("00 00 00 {tail}"));
+            assert_eq!(decode(&input), Err(truncated()));
+        }
     }
 }

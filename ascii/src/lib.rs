@@ -58,9 +58,15 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
         return Err("canonical ASCII contains no NUL".into());
     }
     let commands = parse(text)?;
+    check_proposal(&commands, text.as_bytes())?;
+    Ok(commands)
+}
+
+/// Checks that the printer prints these commands as exactly `text`.
+fn check_proposal(commands: &[Command], text: &[u8]) -> Result<()> {
     let mut printer = Printer::new(printer_definitions(), PRINT);
     // By the joining theorem, each command's text comes next.
-    let mut rest = text.as_bytes();
+    let mut rest = text;
     for (i, cmd) in commands.iter().enumerate() {
         let printed = printer.print(&bloop::encode(std::slice::from_ref(cmd)));
         let after = rest.strip_prefix(&printed[..]);
@@ -69,7 +75,7 @@ pub fn certify(text: &str) -> Result<Vec<Command>> {
     if !rest.is_empty() {
         return Err("the parser missed the end".into());
     }
-    Ok(commands)
+    Ok(())
 }
 
 /// Checks a program given in canonical ASCII: certifies the parse, then
@@ -121,4 +127,20 @@ pub fn certificate(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
 /// Text as bits: each byte, least significant bit first.
 fn text_bits(text: &[u8]) -> impl Iterator<Item = bool> + '_ {
     text.iter().flat_map(|&byte| (0..8).map(move |i| byte >> i & 1 == 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proposal_has_to_account_for_all_of_the_text() {
+        let line = "define e e e\n";
+        let text = line.repeat(2);
+        let commands = parse(&text).unwrap();
+        assert!(check_proposal(&commands, text.as_bytes()).is_ok());
+        assert!(check_proposal(&commands[..1], text.as_bytes()).is_err());
+        assert!(check_proposal(&commands, line.as_bytes()).is_err());
+        assert!(check_proposal(&[], line.as_bytes()).is_err());
+    }
 }

@@ -107,3 +107,21 @@ fn exact_output_can_contain_nul_but_canonical_text_cannot() {
     check_printed(&[false], b"\0").unwrap();
     assert_eq!(certify("\0").unwrap_err(), "canonical ASCII contains no NUL");
 }
+
+#[test]
+fn joining_also_works_when_the_decoder_stops() {
+    let line = "define e e e\n";
+    let prefix = encode(&parse(line).unwrap());
+    let mut program = prefix.repeat(4);
+    // An index too large to decode, followed by another command.
+    let wide = format!("0010{}1100000", "10".repeat(32));
+    program.extend(wide.bytes().map(|b| b == b'1'));
+    program.extend_from_slice(&prefix);
+    assert!(decode(&program).is_err());
+    let expected = format!("{}define v4294967296 e e\n{line}", line.repeat(4));
+    assert_eq!(spell(&program).unwrap(), expected);
+    check_printed(&program, expected.as_bytes()).unwrap();
+
+    program.push(false);
+    assert!(spell(&program).is_err());
+}

@@ -83,8 +83,6 @@ enum Thunk {
 
 /// What to do with the next result.
 enum Frame {
-    /// Put this many bits in front of it, the last ones in `Machine::bits`.
-    Bits(usize),
     /// Put the leading bits of this many terms in front of it, the last ones
     /// in `Machine::copies`.
     Copy(usize),
@@ -122,7 +120,7 @@ enum Step {
     /// The value has the leading bits of the first term, and then that of the
     /// same function of these.
     Again(Id, (Id, Arg)),
-    /// First find out the second argument.
+    /// There may be a leap, given the second argument's value.
     Need,
 }
 
@@ -137,9 +135,8 @@ struct Machine<'a> {
     bindings: Vec<Bindings>,
     thunks: Vec<Thunk>,
     stack: Vec<Frame>,
-    /// The bits that the frames on the stack put in front of results.
-    bits: Vec<bool>,
-    /// The terms whose leading bits they put in front of results.
+    /// The terms whose leading bits the frames on the stack put in front of
+    /// results.
     copies: Vec<Id>,
     /// The leap being made, if one is: its function and which length it has.
     /// Then `more` says that it got stuck on v1.
@@ -178,7 +175,6 @@ impl<'a> Machine<'a> {
             bindings: Vec::new(),
             thunks: Vec::new(),
             stack: Vec::new(),
-            bits: Vec::new(),
             copies: Vec::new(),
             making: None,
             more: false,
@@ -209,13 +205,9 @@ impl<'a> Machine<'a> {
             return Return(t);
         }
         match (self.store.node(t), env) {
-            (Node::Bit(b, rest), _) => {
-                self.bits.push(b);
-                match self.stack.last_mut() {
-                    Some(Frame::Bits(n)) => *n += 1,
-                    _ => self.stack.push(Frame::Bits(1)),
-                }
-                Eval(rest, env)
+            (Node::Bit(..), _) => {
+                self.copy(t);
+                Eval(self.store.skip_bits(t), env)
             }
             (Node::Call(f, a, b), _) => {
                 if env.is_none() {
@@ -235,12 +227,6 @@ impl<'a> Machine<'a> {
 
     fn resume(&mut self, frame: Frame, v: Id) -> Control {
         match frame {
-            Frame::Bits(n) => {
-                let start = self.bits.len() - n;
-                let v = self.store.bits(&self.bits[start..], v);
-                self.bits.truncate(start);
-                Return(v)
-            }
             Frame::Copy(n) => {
                 let start = self.copies.len() - n;
                 let copies = self.copies[start..].iter().rev();
@@ -277,17 +263,18 @@ impl<'a> Machine<'a> {
     /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is
     /// known. There were `thunks` thunks before `b` was made.
     fn apply(&mut self, f: u32, mut a: Id, mut b: Arg, thunks: usize) -> Control {
-        if self.memo.leaps.plan_for(f).copies {
+        let plan = *self.memo.leaps.plan_for(f);
+        if plan.copies {
             if let Node::Bit(..) = self.store.node(a) {
                 self.copy(a);
                 a = self.store.skip_bits(a);
             }
         }
         let [base, step0, step1] = self.defs[f as usize];
-        let (body, v0) = match self.store.node(a) {
-            Node::E => (base, a),
-            Node::Bit(false, rest) => (step0, rest),
-            Node::Bit(true, rest) => (step1, rest),
+        let (body, v0, needs_b) = match self.store.node(a) {
+            Node::E => (base, a, false),
+            Node::Bit(false, rest) => (step0, rest, plan.strict[0]),
+            Node::Bit(true, rest) => (step1, rest, plan.strict[1]),
             // The call is stuck, once its second argument is normal.
             Node::Var(_) | Node::Call(..) => {
                 self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
@@ -303,7 +290,13 @@ impl<'a> Machine<'a> {
             return Return(v);
         }
         let (code, v0, v1) = match self.leap(f, a, b) {
-            Step::Unfold => (body, v0, b),
+            // To leap, it takes the value of b. Get that only if the body is
+            // certain to need it as well.
+            Step::Need if needs_b => {
+                self.stack.push(Frame::Needed(f, a, thunks));
+                return self.force(b);
+            }
+            Step::Unfold | Step::Need => (body, v0, b),
             Step::Leap(code, v0, v1) => (code, v0, v1),
             Step::Again(mut out, mut next) => {
                 // Take one leap after another, as long as they lead to more.
@@ -317,10 +310,6 @@ impl<'a> Machine<'a> {
                         _ => return self.apply(f, a, b, self.thunks.len()),
                     }
                 }
-            }
-            Step::Need => {
-                self.stack.push(Frame::Needed(f, a, thunks));
-                return self.force(b);
             }
         };
         self.remember(call, thunks);
@@ -356,7 +345,7 @@ impl<'a> Machine<'a> {
         let leaving = matches!(
             &self.stack[..],
             [.., Frame::Leave { .. }]
-                | [.., Frame::Leave { .. }, Frame::Bits(_) | Frame::Copy(_)]
+                | [.., Frame::Leave { .. }, Frame::Copy(_)]
         );
         if !leaving {
             let bindings = self.bindings.len();
@@ -392,16 +381,10 @@ impl<'a> Machine<'a> {
             },
             b => b,
         };
-        let plan = *self.memo.leaps.plan_for(f);
-        for part in plan.part[length].or_more() {
+        for part in self.memo.leaps.plan_for(f).part[length].or_more() {
             let (top, below) = match (part, b) {
                 (Part::Nothing, _) => (v1, b),
-                (_, Arg::Lazy(_)) => {
-                    // Evaluate it now only if the call is certain to.
-                    let Node::Bit(bit, _) = self.store.node(bits) else { return Step::Unfold };
-                    let needed = plan.strict[1 + usize::from(bit)];
-                    return if needed { Step::Need } else { Step::Unfold };
-                }
+                (_, Arg::Lazy(_)) => return Step::Need,
                 (Part::Front, Arg::Value(b)) => match self.store.split_at(b, 8, v1) {
                     Some((top, below)) => (top, Arg::Value(below)),
                     None => continue,
@@ -499,10 +482,10 @@ impl<'a> Machine<'a> {
             },
             (Node::Var(_), None) => Arg::Value(code),
             (Node::Bit(..), Some(_)) => {
-                let (bits, head) = self.store.split_bits(code);
+                let head = self.store.skip_bits(code);
                 if let Node::Var(_) = self.store.node(head) {
                     if let Arg::Value(v) = self.suspend(head, env) {
-                        return Arg::Value(self.store.bits(&bits, v));
+                        return Arg::Value(self.store.copy_bits(code, v));
                     }
                 }
                 self.delay(code, env)

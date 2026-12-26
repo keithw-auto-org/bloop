@@ -601,25 +601,21 @@ fn a_leap_does_not_evaluate_an_unused_argument() {
 }
 
 #[test]
-fn which_bodies_need_the_second_argument() {
-    let one = |t| bits("1", t);
+fn which_steps_need_the_second_argument() {
     let zero = |t| bits("0", t);
+    let one = |t| bits("1", t);
     let functions = [
-        // Append: always, since its base does.
-        ([var(1), zero(call(0, var(0), var(1))), one(call(0, var(0), var(1)))], [true; 3]),
-        ([e(), var(1), var(1)], [false, true, true]),
-        ([var(1), e(), var(1)], [true, false, true]),
-        // Calls of that, whose first argument says which body it will be, or not.
-        ([call(2, e(), var(1)), call(2, zero(var(0)), var(1)), call(2, one(var(0)), var(1))],
-            [true, false, true]),
-        ([call(1, var(1), e()), call(2, var(0), var(1)), call(0, var(0), var(1))],
-            [true, false, true]),
-        // Recursive calls need it if every body does.
-        ([var(1), call(5, var(0), var(1)), call(5, var(0), one(var(1)))], [true; 3]),
-        ([var(1), call(6, var(0), var(1)), e()], [true, false, false]),
-        ([var(1), call(7, var(0), e()), call(7, var(0), var(1))], [true, false, false]),
-        // In an argument that isn't needed.
-        ([call(1, e(), var(1)), call(1, one(e()), var(1)), zero(var(0))], [false, true, false]),
+        // At once, or for its first bit.
+        ([e(), var(1), one(var(1))], [true, true]),
+        ([var(1), e(), call(0, zero(var(1)), e())], [false, true]),
+        // In an argument that the other function may not need.
+        ([var(1), call(0, var(0), var(1)), call(1, var(0), var(1))], [false, false]),
+        // By way of recursive calls, if every body leads there.
+        ([var(1), zero(call(3, var(0), var(1))), call(3, var(0), call(0, var(1), e()))],
+            [true, true]),
+        ([e(), call(4, var(0), var(1)), var(1)], [false, true]),
+        ([var(1), call(5, var(0), var(1)), e()], [false, false]),
+        ([var(1), call(6, var(0), e()), call(6, var(0), var(1))], [false, false]),
     ];
     let mut s = Store::default();
     let defs: Vec<[Id; 3]> =
@@ -629,4 +625,75 @@ fn which_bodies_need_the_second_argument() {
     for (f, (_, strict)) in functions.iter().enumerate() {
         assert_eq!(memo.leaps.plan_for(f as u32).strict, *strict, "f{f}");
     }
+}
+
+#[test]
+fn suffix_runs_stop_exactly_at_the_selected_bit_or_call() {
+    let mut s = Store::default();
+    let prefix: Vec<_> = (0..131).map(|i| i % 7 < 3).collect();
+    let t = s.add(&call(3, e(), var(2)).after(prefix.clone()));
+    let replacement = bits(&"01".repeat(33), var(4));
+    let new = s.add(&replacement);
+    let mut path = Vec::new();
+    for i in 0..=prefix.len() {
+        let (part, context) = s.focus(t, &path).unwrap();
+        assert_eq!(s.term(part), call(3, e(), var(2)).after(prefix[i..].iter().copied()));
+        let result = context.fill(&mut s, new);
+        assert_eq!(s.term(result), replacement.clone().after(prefix[..i].iter().copied()));
+        path.push(Step::S);
+    }
+    assert!(s.focus(t, &path).is_none());
+    *path.last_mut().unwrap() = Step::B;
+    let (part, context) = s.focus(t, &path).unwrap();
+    assert_eq!(s.term(part), var(2));
+    let result = context.fill(&mut s, new);
+    assert_eq!(s.term(result), call(3, e(), replacement).after(prefix));
+}
+
+#[test]
+fn direct_normalization_preserves_theorem_numbers_and_facts() {
+    let mut checker = crate::Checker::default();
+    let input = call(0, bits("1", e()), var(3));
+    assert!(checker.normalize(&input).is_err());
+    checker.run(&Command::Define([e(), var(0), var(1)])).unwrap();
+    let rewrite = Command::Rewrite(Fact::Term(input.clone()), vec![Step::B], None);
+    checker.run(&rewrite).unwrap();
+    for i in 0..100 {
+        let arg = bits(&format!("{i:b}"), e());
+        let t = call(0, bits("1", e()), arg.clone());
+        assert_eq!(checker.normalize(&t).unwrap(), arg);
+    }
+    let value = checker.normalize(&input).unwrap();
+    assert_eq!(value, var(3));
+    assert_eq!(checker.statement(Eqn::Thm(0)), Some((input.clone(), value.clone())));
+    assert!(checker.statement(Eqn::Thm(1)).is_none());
+    checker.run(&rewrite).unwrap();
+    assert_eq!(checker.statement(Eqn::Thm(1)), Some((input, value)));
+}
+
+#[test]
+fn a_leap_does_not_repeat_calls_of_other_functions() {
+    // Each function from f2 on walks along its input. For a 1, each after f2
+    // also runs the one before on the rest, and shares its value three times
+    // over: `f1 e x` uses x twice. Without sharing, that multiplies the work
+    // for each function.
+    let walk = |f: u32| call(f, var(0), call(0, var(0), e()));
+    let shared = |t| call(1, e(), call(1, e(), call(1, e(), t)));
+    let mut defs = vec![
+        [var(1), var(1), var(1)],
+        [call(0, var(1), var(1)), e(), e()],
+        [e(), walk(2), walk(2)],
+    ];
+    for f in 3..7 {
+        defs.push([e(), walk(f), call(0, walk(f), shared(walk(f - 1)))]);
+    }
+    let word = |f, n: usize, p| call(f, bits(&"00000001".repeat(n), e()), p);
+    let mut terms = Vec::new();
+    for f in 2..7 {
+        terms.extend(["1", "0"].map(|p| vec![word(f, 1, bits(p, e())); 6]).concat());
+    }
+    terms.push(word(6, 8, e()));
+    let [with, without] = steps(&defs, &terms);
+    let last = terms.len() - 1;
+    assert!(with[last] < 2 * without[last], "{} steps instead of {}", with[last], without[last]);
 }
