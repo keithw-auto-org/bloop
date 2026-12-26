@@ -739,4 +739,88 @@ pub proof fn sound(program: Program, end: State)
     runs_good(State { functions: seq![], theorems: seq![] }, program, end);
 }
 
+/// What a program defines is all that is added to the functions.
+proof fn runs_defines(s: State, program: Program, end: State)
+    requires runs(s, program, end),
+    ensures end.functions == s.functions + functions_of(program),
+    decreases program.len(),
+{
+    if program.len() == 0 {
+        assert(s.functions + functions_of(program) =~= s.functions);
+    } else {
+        let rest = program.drop_first();
+        let next = choose|next: State| #[trigger] allowed(s, program[0], next) && runs(next, rest, end);
+        runs_defines(next, rest, end);
+        assert(next.functions + functions_of(rest) =~= s.functions + functions_of(program));
+    }
+}
+
+/// So everything that a program states is true, if it follows the rules.
+pub proof fn all_is_true(program: Program, end: State)
+    requires accepted(program, end),
+    ensures all_true(program), end.functions == functions_of(program),
+{
+    sound(program, end);
+    runs_defines(State { functions: seq![], theorems: seq![] }, program, end);
+    assert(end.functions =~= functions_of(program));
+}
+
+/// More functions after the same ones don't change the value of a term that
+/// doesn't call them.
+proof fn same_value_with_more(fs: Functions, more: Functions, t: Term, vars: Values)
+    requires valid_term(t, fs.len()),
+    ensures value(fs + more, t, vars) == value(fs, t, vars),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(fs + more =~= fs);
+    } else {
+        let (some, last) = (more.drop_last(), more.last());
+        same_value_with_more(fs, some, t, vars);
+        more_functions(t, fs.len(), (fs + some).len());
+        same_value(fs + some, last, t, vars);
+        assert(fs + more =~= (fs + some).push(last));
+    }
+}
+
+/// And so not whether an equation is true.
+pub proof fn true_without_more(fs: Functions, more: Functions, l: Term, r: Term)
+    requires valid_term(l, fs.len()), valid_term(r, fs.len()), is_true(fs + more, l, r),
+    ensures is_true(fs, l, r),
+{
+    assert forall|vars: Values| #[trigger] value(fs, l, vars) == value(fs, r, vars) by {
+        same_value_with_more(fs, more, l, vars);
+        same_value_with_more(fs, more, r, vars);
+        assert(value(fs + more, l, vars) == value(fs + more, r, vars));
+    }
+}
+
+/// A command at the end adds its function, if it defines one.
+pub proof fn functions_push(program: Program, command: Command)
+    ensures functions_of(program.push(command)) == functions_of(program) + match command {
+        Command::Define(base, step0, step1) => seq![Definition { base, step0, step1 }],
+        _ => seq![],
+    },
+    decreases program.len(),
+{
+    let more = program.push(command);
+    if program.len() == 0 {
+        let none: Program = seq![];
+        assert(program =~= none && more.drop_first() =~= none);
+        assert(functions_of(none) =~= seq![]);
+        assert(more[0] == command);
+        assert(functions_of(more) =~= functions_of(program) + match command {
+            Command::Define(base, step0, step1) => seq![Definition { base, step0, step1 }],
+            _ => seq![],
+        });
+    } else {
+        assert(more.drop_first() =~= program.drop_first().push(command));
+        functions_push(program.drop_first(), command);
+        assert(functions_of(more) =~= functions_of(program) + match command {
+            Command::Define(base, step0, step1) => seq![Definition { base, step0, step1 }],
+            _ => seq![],
+        });
+    }
+}
+
 } // verus!

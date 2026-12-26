@@ -19,13 +19,12 @@ proof fn proofs_can_be_believed(bits: Bits, program: Program, end: State)
     requires bits == encode(program), accepted(program, end),
     ensures
         forall|other: Program| #[trigger] encode(other) == bits ==> other == program,
-        forall|l: Term, r: Term| #[trigger] states(program, l, r)
-            ==> is_true(end.functions, l, r),
+        all_true(program),
 {
     assert forall|other: Program| #[trigger] encode(other) == bits implies other == program by {
         unambiguous::unambiguous(other, program);
     }
-    soundness::sound(program, end);
+    soundness::all_is_true(program, end);
 }
 
 /// So no program that follows the rules states `e = 0`.
@@ -35,10 +34,10 @@ proof fn consistent(program: Program, end: State)
 {
     let zero = Term::Bit(false, Box::new(Term::E));
     if states(program, Term::E, zero) {
-        soundness::sound(program, end);
-        let vars: Values = |n: u32| seq![];
-        assert(value(end.functions, Term::E, vars) == value(end.functions, zero, vars));
-        assert(value(end.functions, zero, vars).len() == 1);
+        soundness::all_is_true(program, end);
+        let (fs, vars): (Functions, Values) = (functions_of(program), |n: u32| seq![]);
+        assert(value(fs, Term::E, vars) == value(fs, zero, vars));
+        assert(value(fs, zero, vars).len() == 1);
     }
 }
 

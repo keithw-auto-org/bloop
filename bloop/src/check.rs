@@ -8,7 +8,7 @@ use crate::{Case, Command, Eqn, Fact, Result, Step, Term, decode, unpad};
 #[cfg(verus_only)]
 use crate::{
     eval::{defs_ok, functions, same_functions},
-    language, proof,
+    language::{self, all_true}, proof,
     rules::{self, State, lookup, says},
     soundness, unfolding,
 };
@@ -747,7 +747,7 @@ fn at_command(i: usize, why: String) -> String {
 /// Checks a program given as its commands. If this accepts it, it follows the
 /// rules, and so every equation that it states is true.
 pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
-    ensures r is Ok ==> is_proved(proof::program(commands@)),
+    ensures r is Ok ==> follows_rules(proof::program(commands@)) && all_true(proof::program(commands@)),
 {
     let done = no_longer_cited(&commands);
     let mut checker = Checker::new();
@@ -788,17 +788,14 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
     proof {
         assert(program.take(i as int) =~= program);
         assert(rules::accepted(program, checker.state()));
-        soundness::sound(program, checker.state());
+        soundness::all_is_true(program, checker.state());
     }
     Ok(())
 }
 
-/// Whether a program follows the rules, and every equation that it states is
-/// true of its functions. By `sound`, the first is enough for the second.
-pub open spec fn is_proved(program: language::Program) -> bool {
+/// Whether the rules allow every command of a program.
+pub open spec fn follows_rules(program: language::Program) -> bool {
     exists|end: State| #[trigger] rules::accepted(program, end)
-        && forall|l: language::Term, r: language::Term| #[trigger] language::states(program, l, r)
-            ==> language::is_true(end.functions, l, r)
 }
 
 proof fn runs_further(
@@ -825,7 +822,7 @@ proof fn runs_further(
 /// Checks a program given as a bitstring.
 pub fn check_bits(bits: &[bool]) -> (r: Result<()>)
     ensures r is Ok ==> exists|program: language::Program|
-        #[trigger] language::encode(program) == bits@ && is_proved(program),
+        #[trigger] language::encode(program) == bits@ && follows_rules(program) && all_true(program),
 {
     let commands = decode(bits)?;
     check_commands(commands)
@@ -838,7 +835,8 @@ pub fn check_bits(bits: &[bool]) -> (r: Result<()>)
 /// `unambiguous`, and every equation that it states is true.
 pub fn check_bytes(bytes: &[u8]) -> (r: Result<()>)
     ensures r is Ok ==> exists|program: language::Program|
-        language::holds(bytes@, #[trigger] language::encode(program)) && is_proved(program),
+        language::holds(bytes@, #[trigger] language::encode(program))
+            && follows_rules(program) && all_true(program),
 {
     let bits = unpad(bytes)?;
     check_bits(&bits)

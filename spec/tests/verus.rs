@@ -89,6 +89,7 @@ fn the_proofs_assume_nothing() {
         // Which theorems to forget, and which terms to keep. If these were wrong,
         // a later command would fail, or the program would stop.
         "fn no_longer_cited(commands: &Vec<Command>) -> Vec<Vec<u32>>",
+        "fn no_such_claim(i: usize) -> String", // The text of an error message.
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
         // Whether a leap would repeat work, and whether an argument may be
         // evaluated early. These only affect speed too.

@@ -1,8 +1,287 @@
 //! Whether a program proves some claims, whoever made it, and however.
 
-use crate::hash::HashSet;
+use crate::check::check_commands;
+use crate::decode::error;
 use crate::store::{Id, Store};
-use crate::{Command, Result, Tail, Term, check_commands};
+use crate::table::{Key, Table};
+use crate::{Command, Result};
+#[cfg(verus_only)]
+use crate::{
+    eval::functions,
+    language::{self, all_true, functions_of, is_true, states},
+    proof,
+    rules::valid_term,
+    soundness,
+};
+#[cfg(not(verus_only))]
+use verus_builtin_macros::verus;
+#[cfg(verus_only)]
+use vstd::prelude::*;
+
+verus! {
+
+/// The two sides of an equation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[verifier::external_derive]
+struct Sides {
+    l: Id,
+    r: Id,
+}
+
+impl Key for Sides {
+    fn same(&self, other: &Sides) -> bool {
+        self.l.same(&other.l) && self.r.same(&other.r)
+    }
+}
+
+/// What a program defines and states, in some store.
+struct Said {
+    functions: Vec<[Id; 3]>,
+    statements: Vec<Sides>,
+    /// Whether each statement only calls functions defined before it.
+    can_be_understood: bool,
+    /// Whether there are commands that only a proof has.
+    has_a_proof: bool,
+}
+
+impl Said {
+    spec fn ok(self, store: Store, program: language::Program) -> bool {
+        &&& self.functions_ok(store, program)
+        &&& forall|i: int| 0 <= i < self.statements@.len()
+            ==> self.statement_ok(store, program, #[trigger] self.statements@[i])
+        // And none is missing.
+        &&& forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
+            ==> self.has(store, l, r)
+    }
+
+    spec fn functions_ok(self, store: Store, program: language::Program) -> bool {
+        &&& functions(store, self.functions@) == functions_of(program)
+        &&& forall|n: int| 0 <= n < self.functions@.len() ==> {
+            let d = #[trigger] self.functions@[n];
+            store.has(d[0]) && store.has(d[1]) && store.has(d[2])
+        }
+    }
+
+    spec fn statement_ok(self, store: Store, program: language::Program, sides: Sides) -> bool {
+        let (l, r) = (store.at(sides.l), store.at(sides.r));
+        &&& store.has(sides.l) && store.has(sides.r)
+        &&& states(program, l, r)
+        &&& self.can_be_understood ==> valid_term(l, self.functions@.len())
+            && valid_term(r, self.functions@.len())
+    }
+
+    spec fn has(self, store: Store, l: language::Term, r: language::Term) -> bool {
+        exists|i: int| 0 <= i < self.statements@.len()
+            && store.at((#[trigger] self.statements@[i]).l) == l && store.at(self.statements@[i].r) == r
+    }
+
+    /// It's still right in a store that has grown.
+    proof fn still(self, before: Store, store: Store, program: language::Program)
+        requires self.ok(before, program), store.grew(before),
+        ensures self.ok(store, program),
+    {
+        assert forall|n: int| 0 <= n < self.functions@.len() implies {
+            let d = #[trigger] self.functions@[n];
+            store.has(d[0]) && store.has(d[1]) && store.has(d[2])
+                && store.at(d[0]) == before.at(d[0]) && store.at(d[1]) == before.at(d[1])
+                && store.at(d[2]) == before.at(d[2])
+        } by {
+            let d = self.functions@[n];
+            store.still(before, d[0]);
+            store.still(before, d[1]);
+            store.still(before, d[2]);
+        }
+        assert(functions(store, self.functions@) =~= functions(before, self.functions@));
+        assert forall|i: int| 0 <= i < self.statements@.len()
+            implies self.statement_ok(store, program, #[trigger] self.statements@[i]) by {
+            let sides = self.statements@[i];
+            assert(self.statement_ok(before, program, sides));
+            store.still(before, sides.l);
+            store.still(before, sides.r);
+        }
+        assert forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
+            implies self.has(store, l, r) by {
+            let i = choose|i: int| 0 <= i < self.statements@.len()
+                && before.at((#[trigger] self.statements@[i]).l) == l
+                && before.at(self.statements@[i].r) == r;
+            assert(self.statement_ok(before, program, self.statements@[i]));
+            store.still(before, self.statements@[i].l);
+            store.still(before, self.statements@[i].r);
+        }
+    }
+}
+
+/// A program with one more command states what it did, and what that does.
+proof fn states_push(program: language::Program, c: language::Command)
+    ensures forall|l: language::Term, r: language::Term| #[trigger] states(program.push(c), l, r)
+        <==> states(program, l, r) || (c matches language::Command::Qed(_, a, b) && a == l && b == r),
+{
+    let more = program.push(c);
+    assert forall|l: language::Term, r: language::Term| #[trigger] states(more, l, r)
+        <==> states(program, l, r)
+            || (c matches language::Command::Qed(_, a, b) && a == l && b == r) by {
+        let is = |c: language::Command| match c {
+            language::Command::Qed(_, a, b) => a == l && b == r,
+            _ => false,
+        };
+        if states(more, l, r) {
+            let i = choose|i: int| 0 <= i < more.len() && is(#[trigger] more[i]);
+            if i < program.len() { assert(is(program[i])); }
+        }
+        if states(program, l, r) {
+            let i = choose|i: int| 0 <= i < program.len() && is(#[trigger] program[i]);
+            assert(is(more[i]));
+        }
+        if is(c) { assert(is(more[program.len() as int])); }
+    }
+}
+
+/// Collects what a program defines and states, adding its terms to a store.
+fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
+    requires old(store).ok(),
+    ensures
+        final(store).ok(), final(store).grew(*old(store)),
+        said.ok(*final(store), proof::program(commands@)),
+{
+    let ghost first = *store;
+    let ghost all = proof::program(commands@);
+    let mut said = Said {
+        functions: Vec::new(),
+        statements: Vec::new(),
+        can_be_understood: true,
+        has_a_proof: false,
+    };
+    let count = commands.len();
+    let mut i = 0;
+    proof {
+        store.grew_nothing();
+        assert(all.take(0) =~= seq![]);
+        assert(functions(*store, said.functions@) =~= functions_of(all.take(0)));
+    }
+    while i < count
+        invariant
+            i <= count, count == commands@.len(), all == proof::program(commands@),
+            store.ok(), store.grew(first), said.ok(*store, all.take(i as int)),
+        decreases count - i,
+    {
+        let ghost (before, was, some) = (*store, said, all.take(i as int));
+        let ghost command = proof::command(commands@[i as int]);
+        proof {
+            assert(some.push(command) =~= all.take(i + 1));
+            states_push(some, command);
+            soundness::functions_push(some, command);
+        }
+        match &commands[i] {
+            Command::Define(bodies) => {
+                let base = store.add(&bodies[0]);
+                let ghost one = *store;
+                let step0 = store.add(&bodies[1]);
+                let ghost two = *store;
+                let step1 = store.add(&bodies[2]);
+                said.functions.push([base, step0, step1]);
+                proof {
+                    two.still(one, base);
+                    store.still(two, base);
+                    store.still(two, step0);
+                    two.grew_twice(one, before);
+                    store.grew_twice(two, before);
+                    was.still(before, *store, some);
+                    assert(functions(*store, said.functions@) =~= functions_of(all.take(i + 1)));
+                    said.more(was, *store, some, all.take(i + 1));
+                }
+            }
+            Command::Qed(_, l, r) => {
+                let l = store.add(l);
+                let ghost one = *store;
+                let r = store.add(r);
+                proof { store.still(one, l); }
+                let count = said.functions.len() as u64;
+                let (m, n) = (store.fns(l), store.fns(r));
+                if m > count || n > count {
+                    said.can_be_understood = false;
+                }
+                said.statements.push(Sides { l, r });
+                proof {
+                    assert(said.statements@.drop_last() =~= was.statements@);
+                    store.grew_twice(one, before);
+                    was.still(before, *store, some);
+                    if m <= count && n <= count {
+                        soundness::more_functions(store.at(l), m as nat, count as nat);
+                        soundness::more_functions(store.at(r), n as nat, count as nat);
+                    }
+                    said.more(was, *store, some, all.take(i + 1));
+                }
+            }
+            _ => {
+                said.has_a_proof = true;
+                proof {
+                    store.grew_nothing();
+                    said.more(was, *store, some, all.take(i + 1));
+                }
+            }
+        }
+        proof { store.grew_twice(before, first); }
+        i += 1;
+    }
+    proof { assert(all.take(i as int) =~= all); }
+    said
+}
+
+impl Said {
+    /// After one more command, it's right if what was added is.
+    proof fn more(self, before: Said, store: Store, some: language::Program, more: language::Program)
+        requires
+            before.ok(store, some),
+            self.functions_ok(store, more),
+            before.functions@.len() <= self.functions@.len(),
+            self.can_be_understood ==> before.can_be_understood,
+            self.statements@ == before.statements@
+                || (self.statements@.len() == before.statements@.len() + 1
+                    && self.statements@.drop_last() == before.statements@
+                    && self.statement_ok(store, more, self.statements@.last())),
+            forall|l: language::Term, r: language::Term| states(some, l, r) ==> #[trigger] states(more, l, r),
+            forall|l: language::Term, r: language::Term| #[trigger] states(more, l, r)
+                ==> states(some, l, r) || (self.statements@.len() > before.statements@.len()
+                    && store.at(self.statements@.last().l) == l
+                    && store.at(self.statements@.last().r) == r),
+        ensures self.ok(store, more),
+    {
+        let n = before.statements@.len() as int;
+        assert forall|i: int| 0 <= i < self.statements@.len()
+            implies self.statement_ok(store, more, #[trigger] self.statements@[i]) by {
+            if i < n {
+                let sides = before.statements@[i];
+                assert(self.statements@[i] == sides) by {
+                    if self.statements@.len() > n { assert(self.statements@.drop_last()[i] == self.statements@[i]); }
+                }
+                assert(before.statement_ok(store, some, sides));
+                if self.can_be_understood {
+                    let count = self.functions@.len();
+                    soundness::more_functions(store.at(sides.l), before.functions@.len(), count);
+                    soundness::more_functions(store.at(sides.r), before.functions@.len(), count);
+                }
+            }
+        }
+        assert forall|l: language::Term, r: language::Term| #[trigger] states(more, l, r)
+            implies self.has(store, l, r) by {
+            if states(some, l, r) {
+                assert(before.has(store, l, r));
+                let i = choose|i: int| 0 <= i < before.statements@.len()
+                    && store.at((#[trigger] before.statements@[i]).l) == l
+                    && store.at(before.statements@[i].r) == r;
+                if self.statements@.len() > n { assert(self.statements@.drop_last()[i] == self.statements@[i]); }
+                assert(self.statements@[i] == before.statements@[i]);
+            } else {
+                assert(self.statements@[n] == self.statements@.last());
+            }
+        }
+    }
+}
+
+#[verifier::external_body]
+fn no_such_claim(i: usize) -> String {
+    format!("the program doesn't state claim {i}")
+}
 
 /// Checks that `program` is accepted, and proves what `claims` says. That is a
 /// program without a proof: the functions that the claims are about, and a
@@ -10,55 +289,124 @@ use crate::{Command, Result, Tail, Term, check_commands};
 ///
 /// The program may define more functions, and state more. But it has to start
 /// with the same functions, since the claims refer to them by number.
-pub fn check_claims(claims: &[Command], program: Vec<Command>) -> Result<()> {
-    // In a store, the same terms have the same ids.
-    let mut store = Store::default();
+///
+/// If this accepts it, every claim is true of the functions that the claims
+/// themselves define. So nobody has to look at the program.
+pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>)
+    ensures r is Ok ==> all_true(proof::program(claims@)),
+{
+    // In a store, the same ids are the same terms.
+    let mut store = Store::new();
     let claimed = said(&mut store, claims);
-    let proved = said(&mut store, &program);
-    if claims.iter().any(|cmd| !matches!(cmd, Command::Define(_) | Command::Qed(..))) {
-        return Err("claims don't have proofs".into());
+    let ghost middle = store;
+    let proved = said(&mut store, program.as_slice());
+    let ghost (wanted, given) = (proof::program(claims@), proof::program(program@));
+    proof { claimed.still(middle, store, wanted); }
+    if claimed.has_a_proof {
+        return Err(error("claims don't have proofs"));
     }
     if !claimed.can_be_understood {
-        return Err("a claim is about a function without a definition".into());
+        return Err(error("a claim is about a function without a definition"));
     }
-    if !proved.functions.starts_with(&claimed.functions) {
-        return Err("the program's functions aren't the ones that the claims are about".into());
+    if !starts_with(&proved.functions, &claimed.functions) {
+        return Err(error("the program's functions aren't the ones that the claims are about"));
     }
-    let statements: HashSet<[Id; 2]> = proved.statements.into_iter().collect();
-    if let Some(i) = claimed.statements.iter().position(|claim| !statements.contains(claim)) {
-        return Err(format!("the program doesn't state claim {i}"));
+    let mut statements: Table<Sides, bool> = Table::new();
+    let mut i = 0;
+    while i < proved.statements.len()
+        invariant
+            i <= proved.statements@.len(), statements.ok(), proved.ok(store, given),
+            forall|s: Sides, v: bool| #[trigger] statements.has(s, v)
+                ==> states(given, store.at(s.l), store.at(s.r)),
+        decreases proved.statements@.len() - i,
+    {
+        proof { assert(proved.statement_ok(store, given, proved.statements@[i as int])); }
+        statements.insert(proved.statements[i], true);
+        i += 1;
     }
-    check_commands(program)
-}
-
-/// What a program defines and states.
-#[derive(Default)]
-struct Said {
-    functions: Vec<[Id; 3]>,
-    statements: Vec<[Id; 2]>,
-    /// Whether each statement is only about functions defined before it.
-    can_be_understood: bool,
-}
-
-fn said(store: &mut Store, program: &[Command]) -> Said {
-    let mut said = Said { can_be_understood: true, ..Said::default() };
-    for cmd in program {
-        match cmd {
-            Command::Define(bodies) => {
-                said.functions.push(bodies.each_ref().map(|t| store.add(t)));
-            }
-            Command::Qed(_, l, r) => {
-                let count = said.functions.len();
-                said.can_be_understood &= within(l, count) && within(r, count);
-                said.statements.push([l, r].map(|t| store.add(t)));
-            }
-            Command::Rewrite(..) | Command::Induct(..) => {}
+    let mut i = 0;
+    while i < claimed.statements.len()
+        invariant
+            i <= claimed.statements@.len(), statements.ok(),
+            forall|s: Sides, v: bool| #[trigger] statements.has(s, v)
+                ==> states(given, store.at(s.l), store.at(s.r)),
+            forall|k: int| 0 <= k < i ==> {
+                let s = #[trigger] claimed.statements@[k];
+                states(given, store.at(s.l), store.at(s.r))
+            },
+        decreases claimed.statements@.len() - i,
+    {
+        if statements.get(&claimed.statements[i]).is_none() {
+            return Err(no_such_claim(i));
         }
+        i += 1;
     }
-    said
+    check_commands(program)?;
+    proof { claims_are_true(store, claimed, wanted, proved, given); }
+    Ok(())
 }
 
-/// Whether `t` only calls the first `count` functions.
-fn within(t: &Term, count: usize) -> bool {
-    t.atoms().all(|t| !matches!(t.tail, Tail::Call(f, ..) if f as usize >= count))
+/// If a program starts with the claims' functions and states every claim, and all
+/// that it states is true of its functions, then the claims are of theirs.
+proof fn claims_are_true(
+    store: Store, claimed: Said, wanted: language::Program, proved: Said, given: language::Program,
+)
+    requires
+        claimed.ok(store, wanted), claimed.can_be_understood, proved.ok(store, given),
+        claimed.functions@.len() <= proved.functions@.len(),
+        forall|n: int| 0 <= n < claimed.functions@.len()
+            ==> #[trigger] claimed.functions@[n] == proved.functions@[n],
+        forall|k: int| 0 <= k < claimed.statements@.len() ==> {
+            let s = #[trigger] claimed.statements@[k];
+            states(given, store.at(s.l), store.at(s.r))
+        },
+        all_true(given),
+    ensures all_true(wanted),
+{
+    let (fs, all) = (functions_of(wanted), functions_of(given));
+    let more = all.skip(fs.len() as int);
+    assert forall|n: int| 0 <= n < fs.len() implies fs[n] == all[n] by {
+        assert(claimed.functions@[n] == proved.functions@[n]);
+        assert(fs[n] == functions(store, claimed.functions@)[n]);
+        assert(all[n] == functions(store, proved.functions@)[n]);
+    }
+    assert(all =~= fs + more);
+    assert forall|l: language::Term, r: language::Term| #[trigger] states(wanted, l, r)
+        implies is_true(fs, l, r) by {
+        assert(claimed.has(store, l, r));
+        let k = choose|k: int| 0 <= k < claimed.statements@.len()
+            && store.at((#[trigger] claimed.statements@[k]).l) == l
+            && store.at(claimed.statements@[k].r) == r;
+        assert(claimed.statement_ok(store, wanted, claimed.statements@[k]));
+        assert(states(given, l, r));
+        assert(is_true(all, l, r));
+        soundness::true_without_more(fs, more, l, r);
+    }
 }
+
+/// Whether some functions start with others.
+fn starts_with(all: &Vec<[Id; 3]>, first: &Vec<[Id; 3]>) -> (r: bool)
+    ensures r ==> first@.len() <= all@.len()
+        && forall|n: int| 0 <= n < first@.len() ==> #[trigger] first@[n] == all@[n],
+{
+    if first.len() > all.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < first.len()
+        invariant
+            i <= first@.len() <= all@.len(),
+            forall|n: int| 0 <= n < i ==> #[trigger] first@[n] == all@[n],
+        decreases first@.len() - i,
+    {
+        let (a, b) = (first[i], all[i]);
+        if !a[0].same(&b[0]) || !a[1].same(&b[1]) || !a[2].same(&b[2]) {
+            return false;
+        }
+        proof { assert(a =~= b); }
+        i += 1;
+    }
+    true
+}
+
+} // verus!

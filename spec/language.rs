@@ -227,4 +227,26 @@ pub open spec fn states(program: Program, l: Term, r: Term) -> bool {
     }
 }
 
+/// The functions that a program defines, in order.
+pub open spec fn functions_of(program: Program) -> Functions
+    decreases program.len(),
+{
+    if program.len() == 0 {
+        seq![]
+    } else {
+        let rest = functions_of(program.drop_first());
+        match program[0] {
+            Command::Define(base, step0, step1) => seq![Definition { base, step0, step1 }] + rest,
+            _ => rest,
+        }
+    }
+}
+
+/// Whether every equation that a program states is true of the functions that it
+/// defines.
+pub open spec fn all_true(program: Program) -> bool {
+    forall|l: Term, r: Term| #[trigger] states(program, l, r)
+        ==> is_true(functions_of(program), l, r)
+}
+
 } // verus!

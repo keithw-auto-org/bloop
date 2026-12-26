@@ -32,7 +32,16 @@ The `bloop` crate is proved to follow the rules. `check_bytes` in
 > If it accepts a file, the file holds the encoding of a program that follows
 > the rules, and every equation that the program states is true.
 
-It holds only one program, by `unambiguous.rs`. This is about the code that runs.
+`check_claims` in `bloop/src/claims.rs` checks a program against some claims, which
+are the functions that they are about, and equations:
+
+> If it accepts the program, every claim is true of the functions that the claims
+> themselves define.
+
+So to believe a claim, it's enough to read the claims and `language.rs`. Nothing
+about the program has to be read, or the rules.
+
+A file holds only one program, by `unambiguous.rs`. This is about the code that runs.
 The contracts and proofs are part of its source, and nothing of them is left when
 it is compiled. `bloop/src/proof.rs` says what each Rust value stands for in terms
 of `language.rs`.
@@ -45,6 +54,7 @@ of `language.rs`.
 | `table.rs` | Remembered results are the ones that were put in |
 | `eval.rs`, `leap.rs` | If it finishes, it gives the normal form that the rules ask for |
 | `check.rs` | Every command that is accepted is one that the rules allow |
+| `claims.rs` | A program that is accepted proves the claims |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
@@ -54,8 +64,8 @@ that only affect speed and memory, such as when a leap is worth making.
 ## What isn't proved yet
 
 - **That checking always ends.** Soundness doesn't need that.
-- **`check_claims`,** which checks that a program proves some claims, and
-  everything in the other crates.
+- **Anything in the other crates,** such as the code that runs the printer and
+  parser of canonical ASCII.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness
