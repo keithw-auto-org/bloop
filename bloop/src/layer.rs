@@ -12,7 +12,7 @@ use crate::{Command, Result, Tail, Term};
 use crate::{
     check::runs_further,
     language::{self, Bits, Functions, Program, all_true, bits_in, call, encode, functions_of, value},
-    proof::{self, has_paths, with_bits},
+    proof::{self, with_bits},
     rules::{self, State},
     soundness,
 };
@@ -127,33 +127,28 @@ pub open spec fn means(fs: Functions, meaning: u32, program: Program, claims: Pr
     call(fs, meaning as nat, encode(program), seq![]) == encode(claims)
 }
 
-/// If two sources are parsed, then so are both of them together.
-pub open spec fn parses_both(
-    fs: Functions, parse: u32, a: Bits, b: Bits, p: Program, q: Program,
-) -> bool {
-    parses(fs, parse, a, p) && parses(fs, parse, b, q) ==> parses(fs, parse, a + b, p + q)
+/// If two sources are parsed, then both together are, as both programs.
+pub open spec fn parses_in_parts(fs: Functions, parse: u32, a: Bits, b: Bits, p: Bits, q: Bits) -> bool {
+    let of = |source: Bits| call(fs, parse as nat, source, seq![]);
+    of(a) == seq![true] + p && of(b) == seq![true] + q ==> of(a + b) == seq![true] + p + q
 }
 
-/// What two programs claim is what both of them together do.
-pub open spec fn means_both(
-    fs: Functions, meaning: u32, p: Program, q: Program, c: Program, d: Program,
+/// If a source is parsed as p, then what p and q claim together is what p does,
+/// and then what q does.
+pub open spec fn means_in_parts(
+    fs: Functions, parse: u32, meaning: u32, a: Bits, p: Bits, q: Bits,
 ) -> bool {
-    has_paths(p) && means(fs, meaning, p, c) && means(fs, meaning, q, d)
-        ==> means(fs, meaning, p + q, c + d)
+    let of = |program: Bits| call(fs, meaning as nat, program, seq![]);
+    call(fs, parse as nat, a, seq![]) == seq![true] + p ==> of(p + q) == of(p) + of(q)
 }
 
-/// Whether a source and what follows it can be parsed one after the other, and
-/// what their programs claim be found in the same way.
-///
-/// For canonical ASCII, this follows from what the two certificates of the
-/// `proofs` crate prove in Bloop, and from two whole texts without a zero byte
-/// having none together. That it follows isn't checked by Verus, but by a test.
+/// Whether a source can be read a part at a time. For canonical ASCII, these are
+/// two statements that the certificates of the `proofs` crate prove in Bloop:
+/// `parse_joining_statement` and `source_joining_statement`. Verus takes them
+/// from there.
 pub open spec fn joins(fs: Functions, parse: u32, meaning: u32) -> bool {
-    &&& parses(fs, parse, seq![], seq![])
-    &&& means(fs, meaning, seq![], seq![])
-    &&& forall|a: Bits, b: Bits, p: Program, q: Program| #[trigger] parses_both(fs, parse, a, b, p, q)
-    &&& forall|p: Program, q: Program, c: Program, d: Program|
-        #[trigger] means_both(fs, meaning, p, q, c, d)
+    &&& forall|a: Bits, b: Bits, p: Bits, q: Bits| #[trigger] parses_in_parts(fs, parse, a, b, p, q)
+    &&& forall|a: Bits, p: Bits, q: Bits| #[trigger] means_in_parts(fs, parse, meaning, a, p, q)
 }
 
 /// Whether some claims are what a source says: what `meaning` gives for the
@@ -163,36 +158,23 @@ pub open spec fn says(fs: Functions, parse: u32, meaning: u32, source: Seq<u8>, 
         && means(fs, meaning, program, claims)
 }
 
-/// With no lines, there is nothing.
-proof fn no_lines(fs: Functions, parse: u32, meaning: u32)
-    requires joins(fs, parse, meaning),
-    ensures parses(fs, parse, seq![], seq![]), means(fs, meaning, seq![], seq![]),
-{
-}
-
 /// One more line can be added to those before it.
 proof fn one_more_line(
     fs: Functions, parse: u32, meaning: u32,
     before: Bits, p: Program, c: Program, line: Bits, q: Program, d: Program,
 )
     requires
-        joins(fs, parse, meaning), has_paths(p),
+        joins(fs, parse, meaning),
         parses(fs, parse, before, p), means(fs, meaning, p, c),
         call(fs, parse as nat, line, seq![]) == seq![true] + encode(q),
         call(fs, meaning as nat, encode(q), seq![]) == encode(d),
     ensures parses(fs, parse, before + line, p + q), means(fs, meaning, p + q, c + d),
 {
-    assert(parses_both(fs, parse, before, line, p, q));
-    assert(means_both(fs, meaning, p, q, c, d));
-}
-
-proof fn paths_in_two(p: Program, q: Program)
-    requires has_paths(p), has_paths(q),
-    ensures has_paths(p + q),
-{
-    assert forall|i: int| 0 <= i < (p + q).len() implies proof::has_path(#[trigger] (p + q)[i]) by {
-        if i < p.len() { assert((p + q)[i] == p[i]); } else { assert((p + q)[i] == q[i - p.len()]); }
-    }
+    assert(parses_in_parts(fs, parse, before, line, encode(p), encode(q)));
+    assert(means_in_parts(fs, parse, meaning, before, encode(p), encode(q)));
+    proof::encode_in_two(p, q);
+    proof::encode_in_two(c, d);
+    assert(seq![true] + encode(p) + encode(q) =~= seq![true] + encode(p + q));
 }
 
 /// What went wrong with a source.
@@ -221,26 +203,25 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
     hide(means);
     hide(encode);
     hide(bits_in);
-    hide(has_paths);
     let ghost fs = runner.functions();
     let ghost mut program: Program = seq![];
     let mut read: Vec<Command> = Vec::new();
     let (mut start, mut line) = (0, 0usize);
     let count = source.len();
+    // Without any lines, there is nothing.
+    match empty_source(runner, parse, meaning) {
+        Ok(()) => {}
+        Err(why) => return Err(Wrong::Other(why)),
+    }
     proof {
         reveal(bits_in);
-        reveal(has_paths);
         assert(bits_in(source@.take(0)) =~= seq![]);
         assert(proof::program(read@) =~= seq![]);
-        if let Some(meaning) = meaning {
-            if joins(fs, parse, meaning) { no_lines(fs, parse, meaning); }
-        }
     }
     while start < count
         invariant
             start <= count, count == source@.len(), line <= start,
             runner.ok(), runner.functions() == fs, fs == old(runner).functions(),
-            has_paths(program),
             match meaning {
                 Some(meaning) => joins(fs, parse, meaning)
                     ==> parses(fs, parse, bits_in(source@.take(start as int)), program)
@@ -297,7 +278,6 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         append(&mut read, new);
         proof {
             assert(proof::program(read@) =~= was + added);
-            paths_in_two(program, here);
             if let Some(meaning) = meaning {
                 if joins(fs, parse, meaning) {
                     let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
@@ -311,6 +291,35 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
     }
     proof { assert(source@.take(start as int) =~= source@); }
     Ok(read)
+}
+
+/// Makes sure that an empty source is an empty program, which claims nothing.
+fn empty_source(runner: &mut Runner, parse: u32, meaning: Option<u32>) -> (r: Result<()>)
+    requires old(runner).ok(),
+    ensures
+        final(runner).ok(), final(runner).functions() == old(runner).functions(),
+        r is Ok ==> {
+            let fs = old(runner).functions();
+            &&& parses(fs, parse, seq![], seq![])
+            &&& meaning matches Some(meaning) ==> means(fs, meaning, seq![], seq![])
+        },
+{
+    let parsed = runner.call(parse, Vec::new())?;
+    if parsed.len() != 1 || !parsed[0] {
+        return Err(error("an empty source isn't an empty program"));
+    }
+    proof {
+        assert(parsed@ =~= seq![true] + encode(seq![]));
+        assert(Seq::<bool>::empty() =~= seq![]);
+    }
+    if let Some(meaning) = meaning {
+        let claimed = runner.call(meaning, Vec::new())?;
+        if claimed.len() != 0 {
+            return Err(error("an empty program claims something"));
+        }
+        proof { assert(claimed@ =~= encode(seq![])); }
+    }
+    Ok(())
 }
 
 /// Checks that a program proves what a source says, in the layer that these

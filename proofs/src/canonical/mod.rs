@@ -44,7 +44,7 @@ pub(crate) mod printer;
 mod statement;
 
 use crate::inverse::{given, injective_from_left_inverse};
-use crate::strings::{Strings, and, yes};
+use crate::strings::{Strings, and, app, yes};
 use bloop::{Command, Tail, Term};
 use bloop_ascii::functions::{EQUAL, NUL_FREE, PARSE, PRINT, READ, TAIL, UNPAIR};
 use bloop_ascii::symbols::INDEX_BITS;
@@ -53,7 +53,7 @@ use bloop_prove::*;
 pub use statement::claims;
 use statement::{definitions, injective_statement};
 
-/// The proof: the printer, the NUL test, and the proofs of all five theorems, each
+/// The proof: the printer, the NUL test, and the proofs of all six theorems, each
 /// ending in a `qed`.
 pub fn prove() -> Vec<Command> {
     let (definitions, accept) = definitions();
@@ -62,15 +62,17 @@ pub fn prove() -> Vec<Command> {
     let s = Strings::new(&mut p);
     let test = call(NUL_FREE, &V0, &V1);
     p.both_rule(NUL_FREE, &V1, &and(&test, &yes()), &test, &[(1, 8)]);
-    let (inverse, domain, joining) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
+    let (inverse, domain, joining, clean) =
+        p.with_local_rules(|p| prove_printer_laws(p, s, accept));
     // None of the printer, parser or decimal rules escape prove_printer_laws.
-    prove_parser(&mut p, &inverse);
+    let complete = prove_parser(&mut p, &inverse);
     let t = injective_from_left_inverse(&mut p, PRINT, NUL_FREE, READ, &inverse);
     let [l, r] = injective_statement();
     assert_eq!((&*t.l, &*t.r), (&l, &r));
     p.qed(&t);
     p.qed(&domain);
     p.qed(&joining);
+    prove_parse_joining(&mut p, &complete, &joining, &clean);
     p.finish(count).program
 }
 
@@ -93,7 +95,7 @@ pub(crate) fn is_too_long(mut t: &Tail) -> bool {
     others && tails == INDEX_BITS - 1
 }
 
-fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm) {
+fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm, Thm) {
     p.split_on(is_too_long);
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
@@ -109,12 +111,13 @@ fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm
     let inverse = p.prove(&l, &r, &[]);
     let domain = printer::domain(p, accept);
     let joining = printer::joining(p, s);
-    (inverse, domain, joining)
+    let clean = p.with_local_rules(|p| printer::clean_together(p, s));
+    (inverse, domain, joining, clean)
 }
 
 /// Proves that the parser is complete and sound. It uses the reader, which
 /// undoes the printer: it prints what it read, and compares.
-fn prove_parser(p: &mut Prover, inverse: &Thm) {
+fn prove_parser(p: &mut Prover, inverse: &Thm) -> Thm {
     let clean = |t: &Term| one(NUL_FREE, t);
     let same = |t: &Term| call(EQUAL, &one(PRINT, &one(READ, t)), t);
     let parsed = and(&and(&clean(&V0), &same(&V0)), &one(READ, &V0).after([true]));
@@ -145,6 +148,96 @@ fn prove_parser(p: &mut Prover, inverse: &Thm) {
     let r = p.sym(&r);
     let sound = p.trans(&t, &r);
     p.qed(&sound);
+    complete
+}
+
+/// Proves that two texts that are parsed can be parsed together.
+fn prove_parse_joining(p: &mut Prover, complete: &Thm, joining: &Thm, clean: &Thm) {
+    let nul_free = |t: &Term| one(NUL_FREE, t);
+    let parse = |t: &Term| one(PARSE, t);
+    let (v2, v3, v4) = (Term::var(2), Term::var(3), Term::var(4));
+
+    // For two programs x and y, the text of both is parsed as both.
+    let programs = app(&V0, &V1).after([true]);
+    let print = |t: &Term| one(PRINT, t);
+    let both = p.inst(complete, &[(0, app(&V0, &V1))]);
+    let both = p.within(&and(&nul_free(&print(&V0)), &HOLE), &both);
+    let apart = given(p, joining, &parse(&HOLE), &[]);
+    let whole = given(p, clean, &and(&HOLE, &v2), &[(2, programs)]);
+    let texts = chain(p, &[(&apart, true), (&both, false), (&whole, false)]);
+
+    // Now for two texts, v0 and v1, that are what printing their programs gives.
+    let (x, y) = (one(READ, &V0), one(READ, &V1));
+    let texts = p.inst(&texts, &[(0, x.clone()), (1, y.clone())]);
+    let replaced = p.replace();
+    let mut replaced = |t: &Term, program: &Term| {
+        p.inst(&replaced, &[(0, print(program)), (1, t.clone())])
+    };
+    let (first, second) = (replaced(&V0, &x), replaced(&V1, &y));
+    let same = |program: &Term, t: &Term| call(EQUAL, &print(program), t);
+    let (first_same, second_same) = (same(&x, &V0), same(&y, &V1));
+    let programs = app(&x, &y).after([true]);
+    // Before and after, in either text.
+    let before = |a: &Term, b: &Term| and(&nul_free(a), &parse(&app(a, b)));
+    let after = |a: &Term, b: &Term, t: &Term| and(&nul_free(a), &and(&nul_free(b), t));
+    let within_first = |p: &mut Prover, t: &Thm| p.within(&and(&first_same, &HOLE), t);
+    let under = [(2, print(&y)), (3, second_same.clone()), (4, programs.clone())];
+    let steps = [
+        given(p, &second, &before(&v2, &HOLE), &[(2, V0)]),
+        given(p, &first, &and(&v3, &before(&HOLE, &v2)), &under),
+        p.within(&and(&first_same, &and(&second_same, &HOLE)), &texts),
+        given(p, &first, &and(&v3, &after(&HOLE, &v2, &v4)), &under),
+        given(p, &second, &after(&v2, &HOLE, &v4), &[(2, V0), (4, programs)]),
+    ];
+    let steps = [within_first(p, &steps[0]), steps[1].clone(), steps[2].clone(), steps[3].clone(),
+        within_first(p, &steps[4])];
+    let t = chain(p, &[
+        (&steps[0], true), (&steps[1], true), (&steps[2], false), (&steps[3], false), (&steps[4], false),
+    ]);
+
+    // The conditions can be in any order, and more than once.
+    let order = |t: &Term| and(&V0, &and(&V1, &and(&v2, &and(&v3, t))));
+    let other = |t: &Term| and(&v2, &and(&V1, &and(&v3, &and(&V0, t))));
+    let splits = [(0, 1), (1, 1), (2, 1), (3, 1)];
+    let there = p.prove(&order(&v4), &other(&v4), &splits);
+    let back = p.prove(&other(&and(&v2, &v4)), &order(&v4), &splits);
+    let conditions = [
+        (0, nul_free(&V0)), (1, first_same), (2, nul_free(&V1)), (3, second_same),
+    ];
+    let with = |p: &mut Prover, t: &Thm, last: Term| {
+        p.inst(t, &[&conditions[..], &[(4, last)], &[(5, y.clone())]].concat())
+    };
+    // And they needn't be repeated in what they are for.
+    let v5 = Term::var(5);
+    let parsed = app(&and(&V0, &and(&V1, &v4.clone().after([true]))), &and(&v2, &and(&v3, &v5)));
+    let once = p.prove(&order(&parsed), &order(&app(&v4, &v5).after([true])), &splits);
+    let once = with(p, &once, x.clone());
+    let there = with(p, &there, parse(&app(&V0, &V1)));
+    let back = with(p, &back, app(&x, &y).after([true]));
+    let t = p.within(&and(&nul_free(&V1), &HOLE), &t);
+    let t = chain(p, &[(&there, false), (&t, false), (&back, false), (&once, true)]);
+    let [l, r] = statement::parse_joining_statement().map(|side| p.simp(&side));
+    let t = p.trans(&l, &t);
+    let r = p.sym(&r);
+    let t = p.trans(&t, &r);
+    p.qed(&t);
+}
+
+/// Joins equations, each turned around if so marked, once both sides of each are
+/// simplified.
+fn chain(p: &mut Prover, steps: &[(&Thm, bool)]) -> Thm {
+    let mut steps = steps.iter().map(|&(t, back)| (t, back));
+    let mut one = |p: &mut Prover| {
+        steps.next().map(|(t, back)| {
+            let t = if back { p.sym(t) } else { t.clone() };
+            p.simplify(&t)
+        })
+    };
+    let mut all = one(p).expect("there is a step");
+    while let Some(t) = one(p) {
+        all = p.trans(&all, &t);
+    }
+    all
 }
 
 #[cfg(test)]

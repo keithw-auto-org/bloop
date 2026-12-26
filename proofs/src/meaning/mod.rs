@@ -17,6 +17,9 @@
 //!     = and (nul_free (print x)) (append (meaning x) (meaning y))
 //! ```
 //!
+//! And the same for the program that a text is parsed as, with `parse x` as the
+//! condition, since a source is read a line at a time.
+//!
 //! So to know what `bloop-ascii claims` and `verify` take a program to claim,
 //! it's enough to read `filter.rs`, and the printer.
 
@@ -25,9 +28,12 @@ mod steps;
 
 use crate::canonical::is_too_long;
 use crate::canonical::numerals::{self, Numerals};
-use crate::strings::{Strings, app};
+use crate::inverse::given;
+use crate::strings::{Strings, and, app};
 use bloop::{Command, Eqn, Term};
-use bloop_ascii::functions::{AND, MEANING, MEANING_FROM, NUL_FREE, PRINT, RUN};
+use bloop_ascii::functions::{
+    AND, EQUAL, MEANING, MEANING_FROM, NUL_FREE, PARSE, PRINT, READ, RUN, TAIL,
+};
 use bloop_ascii::symbols::Sym;
 use bloop_prove::*;
 
@@ -43,7 +49,8 @@ fn definitions() -> (Vec<Command>, [u32; 2]) {
 pub fn claims() -> Vec<Command> {
     let (mut claims, [_, filter]) = definitions();
     claims.extend(
-        [rule_statement(filter), joining_statement()].map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)),
+        [rule_statement(filter), joining_statement(), source_joining_statement()]
+            .map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)),
     );
     claims
 }
@@ -87,7 +94,66 @@ pub fn prove() -> Vec<Command> {
     state(&mut p, &t, rule_statement(whole));
     let t = p.with_local_rules(|p| steps::joining(p, s));
     state(&mut p, &t, joining_statement());
+    prove_source_joining(&mut p, &t);
     p.finish(count).program
+}
+
+/// The same for the program that a text is parsed as. This is how a source is
+/// read a line at a time: `joins` in `bloop/src/layer.rs` supposes this.
+fn source_joining_statement() -> [Term; 2] {
+    let (parsed, meaning) = (one(PARSE, &V0), |x: &Term| one(MEANING, x));
+    let program = one(TAIL, &parsed);
+    [meaning(&app(&program, &V1)), app(&meaning(&program), &meaning(&V1))]
+        .map(|t| Term::call(AND, parsed.clone(), t))
+}
+
+/// Proves that, from the same for a program whose text has no NUL.
+fn prove_source_joining(p: &mut Prover, joining: &Thm) {
+    let nul_free = |t: &Term| one(NUL_FREE, t);
+    let read = one(READ, &V0);
+    let (printed, meaning) = (one(PRINT, &read), |x: &Term| one(MEANING, x));
+    let same = call(EQUAL, &printed, &V0);
+    let parsed = and(&and(&nul_free(&V0), &same), &read.after([true]));
+    p.prove_rule(&one(PARSE, &V0), &parsed, &[(0, 1)]);
+
+    // Printing the program gives the text, so that has no NUL.
+    let [v2, v3] = [2, 3].map(Term::var);
+    let replaced = p.replace();
+    let replaced = p.inst(&replaced, &[(0, printed), (1, V0)]);
+    let clean = given(p, &replaced, &and(&nul_free(&HOLE), &v2), &[]);
+    let read = one(READ, &V0);
+    let joining = p.inst(joining, &[(0, read.clone())]);
+    let joining = p.within(&and(&same, &HOLE), &joining);
+    let joining = p.simplify(&joining);
+    let [l, r] = [meaning(&app(&read, &V1)), app(&meaning(&read), &meaning(&V1))];
+    let [there, back] = [l.clone(), r.clone()].map(|t| {
+        let t = p.inst(&clean, &[(2, t)]);
+        p.simplify(&t)
+    });
+    let there = p.sym(&there);
+    let t = p.trans(&there, &joining);
+    let t = p.trans(&t, &back);
+    // Say that with the conditions in the order that the statement has, where
+    // they are also part of the program.
+    let program = and(&V0, &and(&V1, &v2));
+    let when = |t: &Term| and(&V0, &and(&V1, t));
+    let turned = |t: &Term| and(&V0, &and(&V1, &and(&V0, t)));
+    let with = [(0, nul_free(&V0)), (1, same), (2, read), (3, V1)];
+    let sides = [
+        [meaning(&app(&program, &v3)), meaning(&app(&v2, &v3))],
+        [app(&meaning(&program), &meaning(&v3)), app(&meaning(&v2), &meaning(&v3))],
+    ];
+    let [l, r] = sides.map(|[from, to]| {
+        let t = p.prove(&when(&from), &turned(&to), &[(0, 1), (1, 1)]);
+        let t = p.inst(&t, &with);
+        p.simplify(&t)
+    });
+    let t = p.within(&and(&nul_free(&V0), &HOLE), &t);
+    let t = p.simplify(&t);
+    let t = p.trans(&l, &t);
+    let r = p.sym(&r);
+    let t = p.trans(&t, &r);
+    state(p, &t, source_joining_statement());
 }
 
 /// Adds a statement that is `t`, once both sides are simplified.

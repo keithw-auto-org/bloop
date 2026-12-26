@@ -11,7 +11,7 @@
 //! operation here visits a shared call once.
 
 use crate::hash::{HashSet, Index};
-use crate::table::Key;
+use crate::table::{Key, Table};
 use crate::term::{Atom, Builder, Head, Step, Tail, Term};
 use crate::words;
 #[cfg(verus_only)]
@@ -1611,35 +1611,6 @@ impl Store {
     }
 }
 
-/// Ids for pairs of ids, found by a hash table whose answers are checked.
-struct Links {
-    keys: Vec<(Id, Id)>,
-    values: Vec<Id>,
-    finder: LinkFinder,
-}
-
-#[verifier::external_body]
-struct LinkFinder(Index);
-
-impl LinkFinder {
-    #[verifier::external_body]
-    fn new() -> LinkFinder {
-        LinkFinder(Index::default())
-    }
-
-    /// Where a pair may be.
-    #[verifier::external_body]
-    fn find(&self, key: &(Id, Id), keys: &Vec<(Id, Id)>) -> Option<u32> {
-        self.0.find(key, keys)
-    }
-
-    /// Expects a pair to be added at the end.
-    #[verifier::external_body]
-    fn add(&mut self, key: &(Id, Id), keys: &Vec<(Id, Id)>) {
-        self.0.find_or_add(key, keys);
-    }
-}
-
 impl Key for Id {
     fn same(&self, other: &Id) -> bool {
         self.bits == other.bits && self.entry == other.entry
@@ -1661,64 +1632,15 @@ impl Key for Call {
     }
 }
 
-fn same_id(a: Id, b: Id) -> (same: bool)
-    ensures same == (a == b),
-{
-    a.bits == b.bits && a.entry == b.entry
-}
 
-impl Links {
-    spec fn ok(self) -> bool {
-        self.keys@.len() == self.values@.len()
-    }
+/// Two terms.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[verifier::external_derive]
+pub struct Pair(pub Id, pub Id);
 
-    /// Whether this has a value for a pair.
-    spec fn has(self, a: Id, b: Id, value: Id) -> bool {
-        exists|i: int| 0 <= i < self.keys@.len() && #[trigger] self.keys@[i] == (a, b)
-            && self.values@[i] == value
-    }
-
-    fn new() -> (links: Links)
-        ensures links.ok(), forall|a: Id, b: Id, v: Id| !links.has(a, b, v),
-    {
-        Links { keys: Vec::new(), values: Vec::new(), finder: LinkFinder::new() }
-    }
-
-    fn get(&self, a: Id, b: Id) -> (value: Option<Id>)
-        requires self.ok(),
-        ensures value matches Some(v) ==> self.has(a, b, v),
-    {
-        let i = self.finder.find(&(a, b), &self.keys)? as usize;
-        if i < self.keys.len() {
-            let (c, d) = self.keys[i];
-            if same_id(a, c) && same_id(b, d) {
-                proof { assert(self.keys@[i as int] == (a, b)); }
-                return Some(self.values[i]);
-            }
-        }
-        None
-    }
-
-    fn add(&mut self, a: Id, b: Id, value: Id)
-        requires old(self).ok(),
-        ensures
-            final(self).ok(),
-            forall|c: Id, d: Id, v: Id| #[trigger] final(self).has(c, d, v)
-                ==> old(self).has(c, d, v) || (c == a && d == b && v == value),
-    {
-        self.finder.add(&(a, b), &self.keys);
-        self.keys.push((a, b));
-        self.values.push(value);
-        proof {
-            assert forall|c: Id, d: Id, v: Id| #[trigger] self.has(c, d, v)
-                implies old(self).has(c, d, v) || (c == a && d == b && v == value) by {
-                let i = choose|i: int| 0 <= i < self.keys@.len() && #[trigger] self.keys@[i] == (c, d)
-                    && self.values@[i] == v;
-                if i < old(self).keys@.len() {
-                    assert(old(self).keys@[i] == (c, d) && old(self).values@[i] == v);
-                }
-            }
-        }
+impl Key for Pair {
+    fn same(&self, other: &Pair) -> bool {
+        self.0.same(&other.0) && self.1.same(&other.1)
     }
 }
 
@@ -1823,7 +1745,7 @@ impl Store {
         },
     {
         let mut s = Subst::new();
-        let mut seen = Links::new();
+        let mut seen: Table<Pair, ()> = Table::new();
         let mut tasks: Vec<Task> = Vec::new();
         self.push_task(&mut tasks, Task::Match(p, t));
         let ghost whole = matching(self.at(p), self.at(t), Map::empty());
@@ -1840,8 +1762,8 @@ impl Store {
                 whole == matching(self.at(p), self.at(t), Map::empty()),
                 outcome(*self, tasks@, s.bindings(*self)) == whole,
                 matched_ok(*self, tasks@, s.bindings(*self)),
-                forall|a: Id, b: Id, v: Id| #[trigger] seen.has(a, b, v)
-                    ==> matching(self.at(a), self.at(b), s.bindings(*self)) == Some(s.bindings(*self)),
+                forall|k: Pair, v: ()| #[trigger] seen.has(k, v)
+                    ==> matching(self.at(k.0), self.at(k.1), s.bindings(*self)) == Some(s.bindings(*self)),
             decreases all_work(*self, tasks@),
         {
             let ghost (was, now) = (tasks@, s.bindings(*self));
@@ -1859,9 +1781,9 @@ impl Store {
                 }
             }
             match task {
-                Task::Matched(p, t) => seen.add(p, t, t),
+                Task::Matched(p, t) => seen.insert(Pair(p, t), ()),
                 Task::Same(a, b) => {
-                    if same_id(a, b) {
+                    if a.same(&b) {
                         continue;
                     }
                     match (self.node(a), self.node(b)) {
@@ -1878,11 +1800,11 @@ impl Store {
                     }
                 }
                 Task::Match(p, t) => {
-                    if same_id(p, t) && self.is_closed(p) {
+                    if p.same(&t) && self.is_closed(p) {
                         proof { proof::matches_itself(self.at(p), now); }
                         continue;
                     }
-                    if seen.get(p, t).is_some() {
+                    if seen.get(&Pair(p, t)).is_some() {
                         continue;
                     }
                     match (self.node(p), self.node(t)) {
@@ -1896,9 +1818,9 @@ impl Store {
                                 proof {
                                     let more = s.bindings(*self);
                                     assert(more =~= now.insert(x, self.at(t)));
-                                    assert forall|a: Id, b: Id, v: Id| #[trigger] seen.has(a, b, v)
-                                        implies matching(self.at(a), self.at(b), more) == Some(more) by {
-                                        proof::still_matches(self.at(a), self.at(b), now, more);
+                                    assert forall|k: Pair, v: ()| #[trigger] seen.has(k, v)
+                                        implies matching(self.at(k.0), self.at(k.1), more) == Some(more) by {
+                                        proof::still_matches(self.at(k.0), self.at(k.1), now, more);
                                     }
                                 }
                             }
@@ -1965,7 +1887,7 @@ impl Store {
     {
         let ghost first = *self;
         // What each call so far, without leading bits, became.
-        let mut done = Links::new();
+        let mut done: Table<Id, Id> = Table::new();
         let mut calls: Vec<Rebuilding> = Vec::new();
         let mut next = t;
         proof { self.grew_nothing(); }
@@ -1998,7 +1920,7 @@ impl Store {
                             None => head,
                         }
                     }
-                    Node::Call(_, a, b) => match done.get(head, head) {
+                    Node::Call(_, a, b) => match done.get(&head) {
                         Some(new) => new,
                         None => {
                             let ghost was = calls@;
@@ -2057,7 +1979,7 @@ impl Store {
                                     middle.still(before, whole);
                                     middle.still(before, head);
                                 }
-                                done.add(head, head, new_head);
+                                done.insert(head, new_head);
                                 new = self.copy_bits(whole, new_head);
                                 proof {
                                     let bits = lead(middle.at(whole), middle.at(head));
@@ -2395,16 +2317,6 @@ spec fn lead(t: language::Term, head: language::Term) -> Bits {
     choose|bits: Bits| t == #[trigger] with_bits(bits, head)
 }
 
-/// There is only one choice.
-proof fn lead_is(bits: Bits, head: language::Term)
-    requires !(head is Bit),
-    ensures lead(with_bits(bits, head), head) == bits,
-{
-    let other = lead(with_bits(bits, head), head);
-    assert(with_bits(bits, head) == with_bits(other, head));
-    proof::same_lead(bits, other, head, head);
-}
-
 /// `copy_bits` moves just these bits.
 proof fn same_bits(before: Store, now: Store, t: Id, head: Id, r: Id, end: Id, bits: Bits)
     requires
@@ -2419,16 +2331,16 @@ proof fn same_bits(before: Store, now: Store, t: Id, head: Id, r: Id, end: Id, b
     proof::same_lead(bits, b, before.at(head), h);
 }
 
-spec fn done_ok(store: Store, done: Links, how: How, first: Store) -> bool {
-    forall|a: Id, b: Id, new: Id| #[trigger] done.has(a, b, new)
+spec fn done_ok(store: Store, done: Table<Id, Id>, how: How, first: Store) -> bool {
+    forall|a: Id, new: Id| #[trigger] done.has(a, new)
         ==> store.has(a) && store.has(new) && store.at(new) == how.changed(first, store.at(a))
 }
 
-proof fn still_done(store: Store, more: Store, done: Links, how: How, first: Store)
+proof fn still_done(store: Store, more: Store, done: Table<Id, Id>, how: How, first: Store)
     requires more.grew(store), done_ok(store, done, how, first),
     ensures done_ok(more, done, how, first),
 {
-    assert forall|a: Id, b: Id, new: Id| #[trigger] done.has(a, b, new) implies more.has(a)
+    assert forall|a: Id, new: Id| #[trigger] done.has(a, new) implies more.has(a)
         && more.has(new) && more.at(new) == how.changed(first, more.at(a)) by {
         more.still(store, a);
         more.still(store, new);

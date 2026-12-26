@@ -6,12 +6,10 @@
 //! whenever those bits come up again. That is all a leap is: the normal form
 //! of a call that has variables for the parts it didn't need.
 
-use crate::hash::Index;
 use crate::store::{Call, Id, Moved, Node, Store};
-use crate::table::Key;
+use crate::table::Table;
 #[cfg(verus_only)]
 use crate::{language::*, proof::with_bits, rules::*, store::no_variables, unfolding::*};
-use std::borrow::Borrow;
 #[cfg(not(verus_only))]
 use verus_builtin_macros::verus;
 #[cfg(verus_only)]
@@ -67,15 +65,6 @@ pub enum Leap {
     Again(Id, Id),
     /// It takes more of the second argument.
     More,
-}
-
-#[derive(Clone, Copy)]
-#[verifier::external_derive]
-struct Known {
-    /// Here a is bits and then v0. And b is v1, or bits and then v1, or a term
-    /// without variables.
-    call: Call,
-    leap: Leap,
 }
 
 pub open spec fn call_term(store: Store, call: Call) -> Term {
@@ -199,35 +188,12 @@ fn strict(store: &Store, n: u32, bodies: [Id; 3]) -> [bool; 2] {
 /// The least work that a leap should save, counting each step of the evaluator.
 const WORTHWHILE: u32 = 32;
 
-/// Finds a call's position, or says that it isn't there. Either may be wrong.
-#[verifier::external_body]
-#[derive(Clone, Default)]
-#[verifier::external_derive]
-struct CallFinder(Index);
-
-impl CallFinder {
-    #[verifier::external_body]
-    fn new() -> CallFinder {
-        CallFinder::default()
-    }
-
-    /// If this is `None`, it expects the call to be added at the end.
-    #[verifier::external_body]
-    fn find_or_add(&mut self, call: &Call, known: &Vec<Known>) -> Option<u32> {
-        self.0.find_or_add(call, known)
-    }
-
-    #[verifier::external_body]
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Leaps {
-    known: Vec<Known>,
-    finder: CallFinder,
+    /// For calls whose first argument is some bits and then v0. The second one is
+    /// v1, or bits and then v1, or a term without variables.
+    known: Table<Call, Leap>,
     plans: Vec<Plan>,
     /// For tests: never leap, and count the leaps that are used.
     #[cfg(test)]
@@ -244,8 +210,7 @@ impl Leaps {
         ensures forall|store: Store, fs: Functions| #[trigger] leaps.ok(store, fs),
     {
         Leaps {
-            known: Vec::new(),
-            finder: CallFinder::new(),
+            known: Table::new(),
             plans: Vec::new(),
             #[cfg(test)]
             off: false,
@@ -262,9 +227,19 @@ impl Leaps {
         &&& self.plans_ok(fs)
     }
 
+    pub closed spec fn tables_ok(self) -> bool {
+        self.known.ok()
+    }
+
+    pub proof fn ok_tables(self, store: Store, fs: Functions)
+        requires self.ok(store, fs),
+        ensures self.tables_ok(),
+    {
+    }
+
     spec fn known_ok(self, store: Store, fs: Functions) -> bool {
-        forall|i: int| 0 <= i < self.known@.len()
-            ==> leap_ok(store, fs, (#[trigger] self.known@[i]).call, self.known@[i].leap)
+        self.known.ok() && forall|call: Call, leap: Leap| #[trigger] self.known.has(call, leap)
+            ==> leap_ok(store, fs, call, leap)
     }
 
     spec fn plans_ok(self, fs: Functions) -> bool {
@@ -279,9 +254,9 @@ impl Leaps {
         requires self.ok(before, fs), now.grew(before),
         ensures self.ok(now, fs),
     {
-        assert forall|i: int| 0 <= i < self.known@.len()
-            implies leap_ok(now, fs, (#[trigger] self.known@[i]).call, self.known@[i].leap) by {
-            still_leap(before, now, fs, self.known@[i].call, self.known@[i].leap);
+        assert forall|call: Call, leap: Leap| #[trigger] self.known.has(call, leap)
+            implies leap_ok(now, fs, call, leap) by {
+            still_leap(before, now, fs, call, leap);
         }
     }
 
@@ -290,9 +265,8 @@ impl Leaps {
         requires self.ok(store, fs), has_more(more, fs),
         ensures self.ok(store, more),
     {
-        assert forall|i: int| 0 <= i < self.known@.len()
-            implies leap_ok(store, more, (#[trigger] self.known@[i]).call, self.known@[i].leap) by {
-            let (call, leap) = (self.known@[i].call, self.known@[i].leap);
+        assert forall|call: Call, leap: Leap| #[trigger] self.known.has(call, leap)
+            implies leap_ok(store, more, call, leap) by {
             assert(leap_ok(store, fs, call, leap));
             match leap {
                 Leap::To(to) => {
@@ -445,53 +419,31 @@ impl Leaps {
         self.change_plan(f, plan);
     }
 
-    /// The position of a call's leap, and the leap, unless this is the first
-    /// time that it's wanted.
-    pub fn get(&mut self, call: Call) -> (r: Option<(usize, Leap)>)
+    /// The leap for a call, unless this is the first time that it's wanted.
+    pub fn get(&mut self, call: Call) -> (r: Option<Leap>)
+        requires old(self).tables_ok(),
         ensures
+            final(self).tables_ok(),
             forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
                 ==> final(self).ok(store, fs)
-                    && (r matches Some((_, leap)) ==> leap_ok(store, fs, call, leap)),
+                    && (r matches Some(leap) ==> leap_ok(store, fs, call, leap)),
     {
-        if let Some(i) = self.finder.find_or_add(&call, &self.known) {
-            let i = i as usize;
-            if i < self.known.len() && self.known[i].call.same(&call) {
-                proof { assert(self.known@[i as int].call == call); }
-                return Some((i, self.known[i].leap));
-            }
+        let leap = self.known.get(&call);
+        if leap.is_none() {
+            self.known.insert(call, Leap::Wanted(1));
         }
-        let ghost before = self.known@;
-        self.known.push(Known { call, leap: Leap::Wanted(1) });
-        proof {
-            assert forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
-                implies self.ok(store, fs) by {
-                assert forall|i: int| 0 <= i < self.known@.len() implies
-                    leap_ok(store, fs, (#[trigger] self.known@[i]).call, self.known@[i].leap) by {
-                    if i < before.len() { assert(self.known@[i] == before[i]); }
-                }
-            }
-        }
-        None
+        leap
     }
 
-    /// Changes the leap for a call, which was at this position.
-    pub fn set(&mut self, i: usize, call: Call, leap: Leap)
-        ensures forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
-            && leap_ok(store, fs, call, leap) ==> final(self).ok(store, fs),
+    /// Changes the leap for a call.
+    pub fn set(&mut self, call: Call, leap: Leap)
+        requires old(self).tables_ok(),
+        ensures
+            final(self).tables_ok(),
+            forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
+                && leap_ok(store, fs, call, leap) ==> final(self).ok(store, fs),
     {
-        if i < self.known.len() && self.known[i].call.same(&call) {
-            let ghost before = self.known@;
-            self.known[i] = Known { call, leap };
-            proof {
-                assert forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
-                    && leap_ok(store, fs, call, leap) implies self.ok(store, fs) by {
-                    assert forall|k: int| 0 <= k < self.known@.len() implies
-                        leap_ok(store, fs, (#[trigger] self.known@[k]).call, self.known@[k].leap) by {
-                        if k != i { assert(self.known@[k] == before[k]); }
-                    }
-                }
-            }
-        }
+        self.known.insert(call, leap);
     }
 
     /// Forgets all leaps if there are many.
@@ -501,31 +453,32 @@ impl Leaps {
     {
         if self.known.len() > 1 << 18 {
             self.known.clear();
-            self.finder.clear();
         }
     }
 
     /// Updates the leaps after a collection that `moved` each term. It drops any
     /// whose terms are gone.
     pub fn update(&mut self, moved: &Moved)
+        requires old(self).tables_ok(),
         ensures forall|before: Store, now: Store, fs: Functions|
             #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
                 ==> final(self).ok(now, fs),
     {
-        let mut known: Vec<Known> = Vec::new();
-        std::mem::swap(&mut known, &mut self.known);
-        self.finder.clear();
+        let (calls, leaps) = self.known.take();
         let mut i = 0;
-        while i < known.len()
+        while i < calls.len()
             invariant
-                known@ == old(self).known@, self.plans == old(self).plans, i <= known@.len(),
+                i <= calls@.len(), calls@.len() == leaps@.len(), self.plans == old(self).plans,
+                self.known.ok(),
+                forall|k: int| 0 <= k < calls@.len()
+                    ==> old(self).known.has(#[trigger] calls@[k], leaps@[k]),
                 forall|before: Store, now: Store, fs: Functions|
                     #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
                         ==> self.known_ok(now, fs),
-            decreases known@.len() - i,
+            decreases calls@.len() - i,
         {
-            let (call, leap) = (known[i].call, known[i].leap);
-            let ghost was = self.known@;
+            let (call, leap) = (calls[i], leaps[i]);
+            proof { assert(old(self).known.has(calls@[i as int], leaps@[i as int])); }
             if let (Some(a), Some(b)) = (moved.get(call.a), moved.get(call.b)) {
                 let leap = match leap {
                     Leap::To(to) => match moved.get(to) {
@@ -539,21 +492,7 @@ impl Leaps {
                     leap => leap,
                 };
                 let call = Call { f: call.f, a, b };
-                if self.finder.find_or_add(&call, &self.known).is_none() {
-                    self.known.push(Known { call, leap });
-                    proof {
-                        assert forall|before: Store, now: Store, fs: Functions|
-                            #[trigger] old(self).ok(before, fs) && #[trigger] moved.ok(before, now)
-                                implies self.known_ok(now, fs) by {
-                            assert(leap_ok(before, fs, known@[i as int].call, known@[i as int].leap));
-                            assert(leap_ok(now, fs, call, leap));
-                            assert forall|k: int| 0 <= k < self.known@.len() implies
-                                leap_ok(now, fs, (#[trigger] self.known@[k]).call, self.known@[k].leap) by {
-                                if k < was.len() { assert(self.known@[k] == was[k]); }
-                            }
-                        }
-                    }
-                }
+                self.known.insert(call, leap);
             }
             i += 1;
         }
@@ -562,23 +501,17 @@ impl Leaps {
 
 } // verus!
 
-impl Borrow<Call> for Known {
-    fn borrow(&self) -> &Call {
-        &self.call
-    }
-}
-
 impl Leaps {
     /// The terms that a collection has to keep: those of leaps that were made.
     pub fn roots(&self) -> impl Iterator<Item = Id> {
-        self.known.iter().flat_map(|known| {
-            let to = match known.leap {
+        self.known.iter().flat_map(|(call, leap)| {
+            let to = match leap {
                 Leap::Wanted(_) => return [None; 4],
                 Leap::To(to) => [Some(to), None],
                 Leap::Again(out, next) => [Some(out), Some(next)],
                 Leap::More => [None; 2],
             };
-            [Some(known.call.a), Some(known.call.b), to[0], to[1]]
+            [Some(call.a), Some(call.b), to[0], to[1]]
         }).flatten()
     }
 }

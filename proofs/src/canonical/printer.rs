@@ -482,6 +482,51 @@ pub(crate) fn ends(p: &mut Prover) -> (u32, Thm) {
     (ends, ends_clean)
 }
 
+/// Proves that if a program's text has no NUL, and neither does that of what comes
+/// after it, then neither does that of both: `and n (nul_free (print (x y))) = and
+/// n (nul_free (print y))`, where n is whether `print x` has no NUL.
+pub(super) fn clean_together(p: &mut Prover, s: Strings) -> Thm {
+    let (ends, ends_clean) = ends(p);
+    let start = lit(&Cmd.code(), &E);
+    let depth = (SYMBOL_BITS + 2) as u32;
+    let clean = |t: &Term| one(NUL_FREE, t);
+    // What is printed for one bit never has a NUL. Only the end may.
+    for b in ["0", "1"] {
+        let said = clean(&app(&step(b, &V0)[0], &V1));
+        let t = p.prove(&said, &clean(&V1), &[(0, depth)]);
+        let t = p.simplify(&t);
+        p.rule(t);
+    }
+    // Between commands, it goes on as from the start, but for a line feed.
+    let between = p.simp(&call(ends, &E, &V0)).r;
+    let l = and(&between, &clean(&call(RUN, &V1, &V0)));
+    let r = and(&between, &clean(&call(RUN, &V1, &start)));
+    p.prove_rule(&l, &r, &[(0, depth), (1, 1)]);
+
+    // By induction on x, with the stack and what comes after x as a pair.
+    let [stack, after] = parts(&V1);
+    let when = |t: &Term| and(&call(ends, &V0, &stack), t);
+    let l = when(&clean(&call(RUN, &app(&V0, &after), &stack)));
+    let r = when(&clean(&call(RUN, &after, &start)));
+    let base = subst(&r, &[(0, E)]);
+    let f = p.define(|f| {
+        let go = |b| call(f, &V0, &s.pair(&step(b, &stack)[1], &after));
+        [base, go("0"), go("1")]
+    });
+    let t = p.both(f, &V1, &l, &r, &[]);
+    let t = p.inst(&t, &[(1, s.pair(&start, &V1))]);
+    let t = p.simplify(&t);
+    let ended = p.inst(&ends_clean, &[(1, start)]);
+    p.rule(ended);
+    let t = p.simplify(&t);
+    // Say that with the printer itself.
+    let text = |x: &Term| clean(&one(PRINT, x));
+    let [l, r] = [&app(&V0, &V1), &V1].map(|x| p.simp(&and(&text(&V0), &text(x))));
+    let t = p.trans(&l, &t);
+    let r = p.sym(&r);
+    p.trans(&t, &r)
+}
+
 /// Proves that a program's text, if it has no NUL, is followed by the text of
 /// whatever comes after the program: `and n (print (x y)) = and n (print x)
 /// (print y)`, where n is whether `print x` has no NUL.

@@ -46,7 +46,7 @@ NUL-free.
 Write P for the printer and N for the aligned NUL-free test. The parser gives
 a 1 and then a program for some texts, and nothing for the others.
 
-The certificate contains five `qed` commands, in order.
+The certificate contains six `qed` commands, in order.
 
 1. **The parser is complete.** If N(P(x)), then it gives x for P(x).
 2. **The parser is sound.** If it gives x for a text t, any text at all,
@@ -54,6 +54,8 @@ The certificate contains five `qed` commands, in order.
 3. If N(P(x)), then P(x) = P(y) exactly when x = y.
 4. The binary grammar accepts x exactly when N(P(x)).
 5. If N(P(x)), then P(x followed by y) = P(x) followed by P(y).
+6. If the parser accepts s and t, it accepts s followed by t, and gives both
+   programs, one after the other.
 
 So the parser accepts exactly the canonical texts, and reads them right.
 `parser.md` explains how it works.
@@ -66,12 +68,11 @@ The proof inducts on the input from an arbitrary stack, then specializes
 to the initial stack. Its index case uses the digit proof for arbitrary
 lengths.
 
-The fifth result is what lets `bloop-ascii` run the printer and the parser
-on one command at a time. Printing a whole program at once takes memory
-for every bit of it.
+The last two results are what let `bloop-ascii` run the printer and the parser on
+one command at a time.
 
 `proofs/src/canonical/statement.rs` says what a certificate has to have: the
-exact printer, parser and grammar, and these five statements.
+exact printer, parser and grammar, and these six statements.
 
 Run the following from the repository root.
 
@@ -86,7 +87,7 @@ cargo run --release -p bloop-proofs -- check canonical canonical.bloop
 Both commands use ASCII for filenames ending in `.bloop` and packed
 bytes otherwise. The ordinary `bloop` command checks any packed derivation, including
 older certificates with fewer statements. Regenerate those files for
-the five statements that `bloop-proofs check` needs.
+the six statements that `bloop-proofs check` needs.
 
 `bloop-ascii` converts programs between the two forms, with the printer and
 the parser. It doesn't check the proofs in them; `bloop` does that.

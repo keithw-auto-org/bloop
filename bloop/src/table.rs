@@ -157,3 +157,10 @@ impl<K: Key, V: Copy> Default for Table<K, V> {
         Table::new()
     }
 }
+
+impl<K: Key, V: Copy> Table<K, V> {
+    /// All keys, with their values.
+    pub fn iter(&self) -> impl Iterator<Item = (K, V)> {
+        self.keys.iter().copied().zip(self.values.iter().copied())
+    }
+}

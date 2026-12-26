@@ -53,7 +53,7 @@ impl Memo {
     }
 
     pub closed spec fn tables_ok(self) -> bool {
-        self.calls.ok() && self.terms.ok()
+        self.calls.ok() && self.terms.ok() && self.leaps.tables_ok()
     }
 
     /// Whether every normal form in this is right.
@@ -89,6 +89,7 @@ impl Memo {
         requires self.ok(store, fs),
         ensures self.tables_ok(),
     {
+        self.leaps.ok_tables(store, fs);
     }
 
     /// It stays right when there are more functions, since nothing in it calls one
@@ -2381,9 +2382,10 @@ impl<'a> Machine<'a> {
                 assert(subst(self.at_store().at(top), values) == self.argument(b));
                 assert(subst(call_term(self.at_store(), call), values) == here);
             }
+            proof { self.memo.ok_tables(self.at_store(), self.fs()); }
             let found = self.memo.leaps.get(call);
             proof { self.memo_changed(there); }
-            let (i, mut leap) = match found {
+            let mut leap = match found {
                 Some(found) => found,
                 None => {
                     proof { self.extends_twice(there, first); }
@@ -2395,14 +2397,16 @@ impl<'a> Machine<'a> {
                 let times = if times < u32::MAX { times + 1 } else { times };
                 if self.depth == MOST_MAKING || times < part.enough() {
                     let ghost there = *self;
-                    self.memo.leaps.set(i, call, Leap::Wanted(times));
+                    proof { self.memo.ok_tables(self.at_store(), self.fs()); }
+                    self.memo.leaps.set(call, Leap::Wanted(times));
                     proof { self.memo_changed(there); self.extends_twice(there, first); }
                     return Step::Unfold;
                 }
                 let ghost there = *self;
                 let made = self.make(call, length);
                 let ghost then = *self;
-                self.memo.leaps.set(i, call, made);
+                proof { self.memo.ok_tables(self.at_store(), self.fs()); }
+                self.memo.leaps.set(call, made);
                 leap = made;
                 if let (Leap::More, Part::Nothing) = (leap, part) {
                     self.memo.leaps.take_front(f, length);

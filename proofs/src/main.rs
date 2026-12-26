@@ -34,12 +34,12 @@ fn certificate(name: &str) -> Result<Certificate, String> {
         "canonical" => Ok(Certificate {
             prove: canonical::prove,
             claims: canonical::claims,
-            about: "the parser, injectivity, binary syntax and joining",
+            about: "the printer and parser, one by one and joined, and the binary syntax",
         }),
         "meaning" => Ok(Certificate {
             prove: meaning::prove,
             claims: meaning::claims,
-            about: "what a program claims, by its text, and joining",
+            about: "what a program claims, by its text, and joined",
         }),
         _ => Err(format!("there is no certificate {name}, but canonical and meaning")),
     }

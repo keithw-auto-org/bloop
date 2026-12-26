@@ -47,9 +47,9 @@ values. If it accepts a program, every claim is true, and the claims are what th
 layer's `meaning` gives for the program that its `parse` gives for the source.
 
 That last part has a condition, `joins`, because the source is read a line at a
-time: reading it by lines has to give the same as reading it whole. For canonical
-ASCII that is proved in Bloop, in the certificates of the `proofs` crate, and Verus
-takes it from there.
+time: reading it in parts has to give the same as reading it whole. For canonical
+ASCII, that is two statements, which the certificates of the `proofs` crate prove
+in Bloop. Verus takes them from there, and a test compares the two ways of reading.
 
 A file holds only one program, by `unambiguous.rs`. This is about the code that runs.
 The contracts and proofs are part of its source, and nothing of them is left when

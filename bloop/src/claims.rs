@@ -2,7 +2,7 @@
 
 use crate::check::check_commands;
 use crate::decode::error;
-use crate::store::{Id, Store};
+use crate::store::{Id, Pair, Store};
 use crate::table::{Key, Table};
 use crate::{Command, Result};
 #[cfg(verus_only)]
@@ -20,24 +20,10 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The two sides of an equation.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[verifier::external_derive]
-struct Sides {
-    l: Id,
-    r: Id,
-}
-
-impl Key for Sides {
-    fn same(&self, other: &Sides) -> bool {
-        self.l.same(&other.l) && self.r.same(&other.r)
-    }
-}
-
 /// What a program defines and states, in some store.
 struct Said {
     functions: Vec<[Id; 3]>,
-    statements: Vec<Sides>,
+    statements: Vec<Pair>,
     /// Whether each statement only calls functions defined before it.
     can_be_understood: bool,
     /// Whether there are commands that only a proof has.
@@ -62,9 +48,9 @@ impl Said {
         }
     }
 
-    spec fn statement_ok(self, store: Store, program: language::Program, sides: Sides) -> bool {
-        let (l, r) = (store.at(sides.l), store.at(sides.r));
-        &&& store.has(sides.l) && store.has(sides.r)
+    spec fn statement_ok(self, store: Store, program: language::Program, sides: Pair) -> bool {
+        let (l, r) = (store.at(sides.0), store.at(sides.1));
+        &&& store.has(sides.0) && store.has(sides.1)
         &&& states(program, l, r)
         &&& self.can_be_understood ==> valid_term(l, self.functions@.len())
             && valid_term(r, self.functions@.len())
@@ -72,7 +58,7 @@ impl Said {
 
     spec fn has(self, store: Store, l: language::Term, r: language::Term) -> bool {
         exists|i: int| 0 <= i < self.statements@.len()
-            && store.at((#[trigger] self.statements@[i]).l) == l && store.at(self.statements@[i].r) == r
+            && store.at((#[trigger] self.statements@[i]).0) == l && store.at(self.statements@[i].1) == r
     }
 
     /// It's still right in a store that has grown.
@@ -96,17 +82,17 @@ impl Said {
             implies self.statement_ok(store, program, #[trigger] self.statements@[i]) by {
             let sides = self.statements@[i];
             assert(self.statement_ok(before, program, sides));
-            store.still(before, sides.l);
-            store.still(before, sides.r);
+            store.still(before, sides.0);
+            store.still(before, sides.1);
         }
         assert forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
             implies self.has(store, l, r) by {
             let i = choose|i: int| 0 <= i < self.statements@.len()
-                && before.at((#[trigger] self.statements@[i]).l) == l
-                && before.at(self.statements@[i].r) == r;
+                && before.at((#[trigger] self.statements@[i]).0) == l
+                && before.at(self.statements@[i].1) == r;
             assert(self.statement_ok(before, program, self.statements@[i]));
-            store.still(before, self.statements@[i].l);
-            store.still(before, self.statements@[i].r);
+            store.still(before, self.statements@[i].0);
+            store.still(before, self.statements@[i].1);
         }
     }
 }
@@ -200,7 +186,7 @@ fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
                 if m > count || n > count {
                     said.can_be_understood = false;
                 }
-                said.statements.push(Sides { l, r });
+                said.statements.push(Pair(l, r));
                 proof {
                     assert(said.statements@.drop_last() =~= was.statements@);
                     store.grew_twice(one, before);
@@ -242,8 +228,8 @@ impl Said {
             forall|l: language::Term, r: language::Term| states(some, l, r) ==> #[trigger] states(more, l, r),
             forall|l: language::Term, r: language::Term| #[trigger] states(more, l, r)
                 ==> states(some, l, r) || (self.statements@.len() > before.statements@.len()
-                    && store.at(self.statements@.last().l) == l
-                    && store.at(self.statements@.last().r) == r),
+                    && store.at(self.statements@.last().0) == l
+                    && store.at(self.statements@.last().1) == r),
         ensures self.ok(store, more),
     {
         let n = before.statements@.len() as int;
@@ -257,8 +243,8 @@ impl Said {
                 assert(before.statement_ok(store, some, sides));
                 if self.can_be_understood {
                     let count = self.functions@.len();
-                    soundness::more_functions(store.at(sides.l), before.functions@.len(), count);
-                    soundness::more_functions(store.at(sides.r), before.functions@.len(), count);
+                    soundness::more_functions(store.at(sides.0), before.functions@.len(), count);
+                    soundness::more_functions(store.at(sides.1), before.functions@.len(), count);
                 }
             }
         }
@@ -267,8 +253,8 @@ impl Said {
             if states(some, l, r) {
                 assert(before.has(store, l, r));
                 let i = choose|i: int| 0 <= i < before.statements@.len()
-                    && store.at((#[trigger] before.statements@[i]).l) == l
-                    && store.at(before.statements@[i].r) == r;
+                    && store.at((#[trigger] before.statements@[i]).0) == l
+                    && store.at(before.statements@[i].1) == r;
                 if self.statements@.len() > n { assert(self.statements@.drop_last()[i] == self.statements@[i]); }
                 assert(self.statements@[i] == before.statements@[i]);
             } else {
@@ -311,28 +297,28 @@ pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>
     if !starts_with(&proved.functions, &claimed.functions) {
         return Err(error("the program's functions aren't the ones that the claims are about"));
     }
-    let mut statements: Table<Sides, bool> = Table::new();
+    let mut statements: Table<Pair, ()> = Table::new();
     let mut i = 0;
     while i < proved.statements.len()
         invariant
             i <= proved.statements@.len(), statements.ok(), proved.ok(store, given),
-            forall|s: Sides, v: bool| #[trigger] statements.has(s, v)
-                ==> states(given, store.at(s.l), store.at(s.r)),
+            forall|s: Pair, v: ()| #[trigger] statements.has(s, v)
+                ==> states(given, store.at(s.0), store.at(s.1)),
         decreases proved.statements@.len() - i,
     {
         proof { assert(proved.statement_ok(store, given, proved.statements@[i as int])); }
-        statements.insert(proved.statements[i], true);
+        statements.insert(proved.statements[i], ());
         i += 1;
     }
     let mut i = 0;
     while i < claimed.statements.len()
         invariant
             i <= claimed.statements@.len(), statements.ok(),
-            forall|s: Sides, v: bool| #[trigger] statements.has(s, v)
-                ==> states(given, store.at(s.l), store.at(s.r)),
+            forall|s: Pair, v: ()| #[trigger] statements.has(s, v)
+                ==> states(given, store.at(s.0), store.at(s.1)),
             forall|k: int| 0 <= k < i ==> {
                 let s = #[trigger] claimed.statements@[k];
-                states(given, store.at(s.l), store.at(s.r))
+                states(given, store.at(s.0), store.at(s.1))
             },
         decreases claimed.statements@.len() - i,
     {
@@ -358,7 +344,7 @@ proof fn claims_are_true(
             ==> #[trigger] claimed.functions@[n] == proved.functions@[n],
         forall|k: int| 0 <= k < claimed.statements@.len() ==> {
             let s = #[trigger] claimed.statements@[k];
-            states(given, store.at(s.l), store.at(s.r))
+            states(given, store.at(s.0), store.at(s.1))
         },
         all_true(given),
     ensures all_true(wanted),
@@ -375,8 +361,8 @@ proof fn claims_are_true(
         implies is_true(fs, l, r) by {
         assert(claimed.has(store, l, r));
         let k = choose|k: int| 0 <= k < claimed.statements@.len()
-            && store.at((#[trigger] claimed.statements@[k]).l) == l
-            && store.at(claimed.statements@[k].r) == r;
+            && store.at((#[trigger] claimed.statements@[k]).0) == l
+            && store.at(claimed.statements@[k].1) == r;
         assert(claimed.statement_ok(store, wanted, claimed.statements@[k]));
         assert(states(given, l, r));
         assert(is_true(all, l, r));

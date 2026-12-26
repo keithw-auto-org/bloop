@@ -1088,4 +1088,19 @@ pub proof fn bits_in_two(a: Seq<u8>, b: Seq<u8>)
     assert(language::bits_in(a + b) =~= language::bits_in(a) + language::bits_in(b));
 }
 
+/// The encoding of two programs together is that of one, and then the other.
+pub proof fn encode_in_two(p: language::Program, q: language::Program)
+    ensures language::encode(p + q) == language::encode(p) + language::encode(q),
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        assert(p + q =~= q);
+        assert(language::encode(p) + language::encode(q) =~= language::encode(q));
+    } else {
+        encode_in_two(p.drop_first(), q);
+        assert((p + q).drop_first() =~= p.drop_first() + q);
+        assert(language::encode(p + q) =~= language::encode(p) + language::encode(q));
+    }
+}
+
 } // verus!

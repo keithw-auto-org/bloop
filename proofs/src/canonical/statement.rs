@@ -68,7 +68,16 @@ pub(super) fn joining_statement() -> [Term; 2] {
     [and(&clean, &joined), and(&clean, &call(APPEND, &x, &y))]
 }
 
-/// What a certificate has to prove: the definitions, and the five theorems.
+/// If two texts are parsed, then so are both together: that gives a 1, and then
+/// both programs. So a text can be parsed one line at a time.
+pub(super) fn parse_joining_statement() -> [Term; 2] {
+    let parsed = |t: &Term| one(PARSE, t);
+    let both = |t: &Term| and(&parsed(&V0), &and(&parsed(&V1), t));
+    let programs = call(APPEND, &parsed(&V0), &one(TAIL, &parsed(&V1)));
+    [both(&parsed(&call(APPEND, &V0, &V1))), both(&programs)]
+}
+
+/// What a certificate has to prove: the definitions, and the six theorems.
 pub fn claims() -> Vec<Command> {
     let (mut claims, accept) = definitions();
     let theorems = [
@@ -77,6 +86,7 @@ pub fn claims() -> Vec<Command> {
         injective_statement(),
         domain_statement(accept),
         joining_statement(),
+        parse_joining_statement(),
     ];
     // Which theorem has each statement is up to the certificate.
     claims.extend(theorems.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));

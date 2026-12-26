@@ -15,10 +15,10 @@ const EXAMPLES: [&str; 3] = [
 fn the_proof_shows_what_a_program_claims() {
     let proof = meaning::prove();
     check_claims(&meaning::claims(), proof.clone()).unwrap();
-    // It has to prove both statements.
+    // It has to prove every statement.
     let last = proof.len() - 1;
     let without = proof[..last].to_vec();
-    assert!(check_claims(&meaning::claims(), without).unwrap_err().contains("claim 1"));
+    assert!(check_claims(&meaning::claims(), without).unwrap_err().contains("claim 2"));
 }
 
 /// The rule as it's described in `filter.rs`, a line at a time in Rust.

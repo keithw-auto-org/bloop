@@ -70,7 +70,7 @@ pub use functions::PRINT;
 ///
 /// This parses one line at a time. If each has the text of a program, all have
 /// that of those programs together: that is proved too (see
-/// `joining_statement` in the `proofs` crate, and `joins` in `bloop/src/layer.rs`).
+/// `parse_joining_statement` in the `proofs` crate).
 pub fn parse(text: &str) -> Result<Vec<Command>> {
     let mut bloop = Runner::new(&parser_definitions())?;
     let (start, end) = before_long_atom(text);
