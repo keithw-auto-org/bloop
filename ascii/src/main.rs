@@ -7,10 +7,9 @@
 //!
 //! These read standard input and write standard output, unless given files.
 //!
-//! The Bloop printer defines canonical ASCII, and both directions use it:
-//! `to-ascii` prints with it, and `to-binary` checks that it prints the binary
-//! as exactly the input. So whatever comes out is right by definition. Neither
-//! checks the program's proofs, which is what `bloop` is for.
+//! `to-ascii` runs the printer that defines canonical ASCII, and `to-binary`
+//! runs the parser that is proved to undo it. Neither checks the program's
+//! proofs, which is what `bloop` is for.
 
 use std::io::{Read, Write};
 use std::{env, fs, io, process::ExitCode};
@@ -19,7 +18,7 @@ const USAGE: &str = "usage: bloop-ascii (to-binary | to-ascii) [INPUT [OUTPUT]]"
 
 fn to_binary(text: Vec<u8>) -> Result<Vec<u8>, String> {
     let text = String::from_utf8(text).map_err(|_| "the input isn't ASCII")?;
-    let program = bloop_ascii::certify(&text)?;
+    let program = bloop_ascii::parse(&text)?;
     Ok(bloop::pack(&bloop::encode(&program)))
 }
 

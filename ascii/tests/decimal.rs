@@ -1,10 +1,13 @@
-//! `lib/decimal.bloop`: printing numerals in decimal, checked by normalizing
-//! `f16` on numerals and confirming the text with `qed`. Everything here,
-//! the library included, is canonical ASCII, read with the Rust parser.
+//! The first part of the printer: printing numerals in decimal, checked by
+//! normalizing `f16` on numerals and confirming the text with `qed`.
 
-use bloop_ascii::{parse, spell};
+use bloop_ascii::{PRINTER, functions, parse};
+use std::sync::LazyLock;
 
-const DECIMAL: &str = include_str!("../lib/decimal.bloop");
+/// The definitions of the printer up to `f16`.
+static DECIMAL: LazyLock<String> = LazyLock::new(|| {
+    PRINTER.split_inclusive('\n').take(functions::DECIMAL as usize + 1).collect()
+});
 
 /// Checks a program given in canonical ASCII.
 fn check(src: &str) -> bloop::Result<()> {
@@ -32,13 +35,7 @@ fn text(s: &str) -> String {
 
 /// A program claiming that `f16` prints the numeral `n` as `s`.
 fn prints(n: &str, s: &str) -> String {
-    format!("{DECIMAL}rewrite f16 {n} e B\nqed t0 f16 {n} e {}\n", text(s))
-}
-
-#[test]
-fn library_is_canonical_and_accepted() {
-    assert_eq!(spell(&bloop::encode(&parse(DECIMAL).unwrap())).unwrap(), DECIMAL);
-    check(DECIMAL).unwrap();
+    format!("{}rewrite f16 {n} e B\nqed t0 f16 {n} e {}\n", *DECIMAL, text(s))
 }
 
 #[test]
@@ -75,7 +72,8 @@ fn trailing_zeros_print_the_same() {
 
 #[test]
 fn the_example_in_decimal_md() {
-    check(&format!("{DECIMAL}rewrite f16 1011 e B\nqed t0 f16 1011 e 1000110011001100\n")).unwrap();
+    let example = "rewrite f16 1011 e B\nqed t0 f16 1011 e 1000110011001100\n";
+    check(&format!("{}{example}", *DECIMAL)).unwrap();
 }
 
 #[test]

@@ -1,23 +1,21 @@
 //! Theorems about the canonical ASCII printer for arbitrary bitstrings.
 //!
-//! **Printing has an inverse:** there is a Bloop function, `read`, that gives
-//! back the program from its text.
+//! **Parsing is right:** there is a Bloop function, `parse`, that gives a 1 and
+//! then the program for every text that the printer prints without NUL. And
+//! whatever it accepts, for any text at all, is printed as that text again.
 //!
 //! ```text
-//! and (nul_free (print x)) (read (print x)) = and (nul_free (print x)) x
+//! parse (print x) = and (nul_free (print x)) 1.x
+//! and (parse t) (print (tail (parse t))) = and (parse t) t
 //! ```
 //!
 //! **The printer is injective:** two programs have the same text exactly when
-//! they are the same. This follows from the first.
+//! they are the same.
 //!
 //! ```text
 //! and (nul_free (print x)) (equal (print x) (print y))
 //!     = and (nul_free (print x)) (equal x y)
 //! ```
-//!
-//! **Canonical text** is recognized by a Bloop function C that tests
-//! NUL-freedom and compares the reprinted candidate with its input.
-//! We prove C(print x) = nul_free(print x) and, under C(t), print(read t) = t.
 //!
 //! **Binary syntax** is specified in `grammar`. We prove
 //! accept(x, Cmd) = nul_free(print x) on all bitstrings. This checks
@@ -32,8 +30,8 @@
 //!     = and (nul_free (print x)) (append (print x) (print y))
 //! ```
 //!
-//! `read` is a parser made for this proof. It is right about text that the
-//! printer prints without NUL. Only C checks the spelling of arbitrary input.
+//! The proof has a reader, which undoes the printer but is careless about other
+//! text. `parse` prints what it reads and compares that with its input.
 //!
 //! The code here generates the proof, and none of it is trusted. `check` says
 //! what a certificate has to be, and only it, the checker, and the printer
@@ -48,14 +46,14 @@ mod statement;
 use crate::inverse::{given, injective_from_left_inverse};
 use crate::strings::{Strings, and, yes};
 use bloop::{Command, Tail, Term};
-use bloop_ascii::functions::{EQUAL, PRINT, TAIL, UNPAIR};
+use bloop_ascii::functions::{EQUAL, NUL_FREE, PARSE, PRINT, READ, TAIL, UNPAIR};
 use bloop_ascii::symbols::INDEX_BITS;
 use bloop_prove::*;
 
 pub use statement::{check, check_text};
-use statement::{NUL_FREE, definitions, injective_statement, inverse_statement};
+use statement::{definitions, injective_statement};
 
-/// The proof: the printer, the NUL test, and the proofs of all six theorems, each
+/// The proof: the printer, the NUL test, and the proofs of all five theorems, each
 /// ending in a `qed`.
 pub fn prove() -> Vec<Command> {
     let (definitions, accept) = definitions();
@@ -64,15 +62,13 @@ pub fn prove() -> Vec<Command> {
     let s = Strings::new(&mut p);
     let test = call(NUL_FREE, &V0, &V1);
     p.both_rule(NUL_FREE, &V1, &and(&test, &yes()), &test, &[(1, 8)]);
-    let (read, inverse, domain, joining) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
-    p.qed(&inverse);
-
+    let (inverse, domain, joining) = p.with_local_rules(|p| prove_printer_laws(p, s, accept));
     // None of the printer, parser or decimal rules escape prove_printer_laws.
-    let t = injective_from_left_inverse(&mut p, PRINT, NUL_FREE, read, &inverse);
+    prove_parser(&mut p, &inverse);
+    let t = injective_from_left_inverse(&mut p, PRINT, NUL_FREE, READ, &inverse);
     let [l, r] = injective_statement();
     assert_eq!((&*t.l, &*t.r), (&l, &r));
     p.qed(&t);
-    prove_recognizer(&mut p, read, &inverse);
     p.qed(&domain);
     p.qed(&joining);
     p.finish(count).program
@@ -92,46 +88,54 @@ fn is_too_long(t: &Term) -> bool {
     others && tails.count() == INDEX_BITS - 1
 }
 
-fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm, Thm) {
+fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm) {
     p.split_on(is_too_long);
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
     numerals::decimal_is_nul_free(p);
-    let parser = parser::Parser::new(p, s, n.value);
-    let (undone, start) = printer::parsing_undoes_printing(p, s, &n, &parser);
+    let (undone, start) = printer::parsing_undoes_printing(p, s, &n);
 
-    // Give the inverse a unary interface independent of the parser's state.
+    // Say that with the reader itself, whose state is only its own.
     p.rule(undone);
-    let read = p.define(|_| [E, lit("0", &V0), lit("1", &V0)].map(|t| parser.parse(&t, &start)));
-    p.prove_rule(&one(read, &V0), &parser.parse(&V0, &start), &[(0, 1)]);
-    let [l, r] = inverse_statement(read);
+    p.prove_rule(&one(READ, &V0), &parser::read_from(&V0, &start), &[(0, 1)]);
+    let text = one(PRINT, &V0);
+    let clean = one(NUL_FREE, &text);
+    let [l, r] = [and(&clean, &one(READ, &text)), and(&clean, &V0)];
     let inverse = p.prove(&l, &r, &[]);
     let domain = printer::domain(p, accept);
     let joining = printer::joining(p, s);
-    (read, inverse, domain, joining)
+    (inverse, domain, joining)
 }
 
-fn prove_recognizer(p: &mut Prover, read: u32, inverse: &Thm) {
-    let recognize = p.define(|_| statement::recognizer(read));
-    p.prove_rule(&one(recognize, &V0), &statement::canonical(read, &V0), &[(0, 1)]);
+/// Proves that the parser is complete and sound. It uses the reader, which
+/// undoes the printer: it prints what it read, and compares.
+fn prove_parser(p: &mut Prover, inverse: &Thm) {
+    let clean = |t: &Term| one(NUL_FREE, t);
+    let same = |t: &Term| call(EQUAL, &one(PRINT, &one(READ, t)), t);
+    let parsed = and(&and(&clean(&V0), &same(&V0)), &one(READ, &V0).after([true]));
+    p.prove_rule(&one(PARSE, &V0), &parsed, &[(0, 1)]);
 
-    // Apply "reprint and compare with the original" under the NUL guard.
-    let original = one(PRINT, &V0);
-    let compare = call(EQUAL, &one(PRINT, &HOLE), &V2);
-    let round_trip = given(p, inverse, &compare, &[(2, original)]);
-    let [l, r] = statement::complete_statement(recognize);
-    let expand = p.simp(&l);
-    let complete = p.trans(&expand, &round_trip);
+    // For a text that the printer prints, reading it gives x.
+    let text = one(PRINT, &V0);
+    let result = and(&call(EQUAL, &one(PRINT, &HOLE), &V2), &HOLE.after([true]));
+    let read_back = given(p, inverse, &result, &[(2, text)]);
+    let [l, r] = statement::complete_statement();
+    let l = p.simp(&l);
+    let complete = p.trans(&l, &read_back);
     assert_eq!(*complete.r, r);
     p.qed(&complete);
 
-    // Equality permits replacement. Add the NUL guard to both sides.
-    let replace = p.replace();
-    let reprinted = one(PRINT, &one(read, &V0));
-    let same = p.inst(&replace, &[(0, reprinted), (1, V0)]);
-    let clean = one(NUL_FREE, &V0);
-    let guarded = p.within(&and(&clean, &HOLE), &same);
-    let [l, r] = statement::sound_statement(read, recognize).map(|side| p.simp(&side));
+    // For any text, if printing gives it back, then it can replace that.
+    let printed = one(PRINT, &one(READ, &V0));
+    let replaced = p.replace();
+    let replaced = p.inst(&replaced, &[(0, printed), (1, V0)]);
+    let guarded = p.within(&and(&clean(&V0), &HOLE), &replaced);
+    // Once a text is accepted, what was read can be printed without asking
+    // again whether it is.
+    let accepted = |t: &Term| and(&V0, &and(&V1, t));
+    let l = accepted(&one(PRINT, &accepted(&V2)));
+    p.prove_rule(&l, &accepted(&one(PRINT, &V2)), &[(0, 1), (1, 1)]);
+    let [l, r] = statement::sound_statement().map(|side| p.simp(&side));
     let t = p.trans(&l, &guarded);
     let r = p.sym(&r);
     let sound = p.trans(&t, &r);

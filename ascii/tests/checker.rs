@@ -1,8 +1,7 @@
 //! The checker, on the design doc's examples and on programs it must
-//! reject. Every program is canonical ASCII, read with `certify`, so the
-//! Bloop printer confirms what each test means.
+//! reject. Every program is canonical ASCII.
 
-use bloop_ascii::{certify, check};
+use bloop_ascii::{check, parse};
 
 const APPEND_ASSOCIATIVE: &str = include_str!("examples/append_associative.txt");
 const REVERSE_TWICE: &str = include_str!("examples/reverse_twice.txt");
@@ -19,7 +18,7 @@ fn accepts(src: &str) {
 
 /// The program is canonical ASCII, but the checker rejects it.
 fn rejects(src: &str) {
-    certify(src).unwrap_or_else(|e| panic!("not canonical: {e}\n{src}"));
+    parse(src).unwrap_or_else(|e| panic!("not canonical: {e}\n{src}"));
     assert!(check(src).is_err(), "accepted:\n{src}");
 }
 
@@ -63,7 +62,7 @@ fn append_encoding_is_35_bits() {
         .filter(|b| !b.is_ascii_whitespace())
         .map(|b| b == b'1')
         .collect();
-    let commands = certify("define v1 0.f0 v0 v1 1.f0 v0 v1\n").unwrap();
+    let commands = parse("define v1 0.f0 v0 v1 1.f0 v0 v1\n").unwrap();
     assert_eq!(bloop::encode(&commands), doc);
     assert_eq!(doc.len(), 35);
 }
@@ -118,7 +117,7 @@ fn normalization_with_variables() {
 #[test]
 fn deep_recursion() {
     // Appending a long string recurses once per bit. The program is checked
-    // directly, without certifying its text, since printing it would be slow.
+    // directly.
     let bits: String = (0..100_000).map(|i| if i % 3 == 0 { '1' } else { '0' }).collect();
     let src = format!("{BASIC_DEFINITIONS}rewrite f5 {bits} e B\nqed t0 f5 {bits} e {bits}\n");
     let program = bloop::encode(&bloop_ascii::parse(&src).unwrap());

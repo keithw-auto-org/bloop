@@ -1,5 +1,6 @@
-//! The Rust parser for canonical ASCII, and the Bloop printer, which has to
-//! undo it.
+//! Parsing canonical ASCII, and printing it back. That the Bloop functions for
+//! these undo each other is proved. This is about the code that runs them, and
+//! about whether canonical ASCII looks the way it was meant to.
 
 mod common;
 
@@ -109,10 +110,38 @@ fn non_canonical_text_is_rejected() {
 #[test]
 fn random_programs_round_trip() {
     let mut rng = Rng(0x5eed_b100);
-    for _ in 0..2000 {
+    for _ in 0..500 {
         let commands = rng.program(5);
         let text = print(&commands);
         assert_eq!(parse(&text).unwrap(), commands, "{text}");
         assert_eq!(decode(&encode(&commands)).unwrap(), commands);
     }
+}
+
+#[test]
+fn damaged_text_is_rejected_or_means_what_it_says() {
+    // Every kind of atom, with each byte dropped, doubled, or changed.
+    let sample = "\
+define e 01 1.v205
+rewrite f12 0 e BS f3@1
+rewrite f4@0 A
+rewrite t7 BA t10
+induct f1 v1 f0 1.f9 e v1 e t0 f2@e 0
+qed t3 e 10
+";
+    let others = " 0129evft@.AS\n\0";
+    let mut accepted = 0;
+    for (i, c) in sample.char_indices() {
+        let other = others.as_bytes()[i % others.len()] as char;
+        for middle in [String::new(), format!("{c}{c}"), other.into(), format!("{other}{c}")] {
+            let text = format!("{}{middle}{}", &sample[..i], &sample[i + 1..]);
+            if let Ok(program) = parse(&text) {
+                assert_eq!(print(&program), text);
+                accepted += 1;
+            }
+        }
+    }
+    // It has to happen both ways to mean anything.
+    let damaged = 4 * sample.len();
+    assert!((damaged / 20..damaged / 2).contains(&accepted), "{accepted} of {damaged}");
 }

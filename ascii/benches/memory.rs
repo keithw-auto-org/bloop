@@ -32,19 +32,25 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Reports the most heap memory that `run` uses at once, on each workload.
-fn report(workloads: Vec<Workload>, run: impl Fn(&[bool])) {
-    for w in workloads {
+/// Reports the most heap memory that `run` uses at once, on each input, with
+/// its size in bits.
+fn report<T>(inputs: impl IntoIterator<Item = (&'static str, usize, T)>, run: impl Fn(&T)) {
+    for (name, bits, input) in inputs {
         let before = USED.load(Relaxed);
         PEAK.store(before, Relaxed);
-        run(&w.program);
+        run(&input);
         let peak = PEAK.load(Relaxed) - before;
-        println!("{:<22} {:>7} bits {:>9} KB", w.name, w.program.len(), peak / 1024);
+        println!("{name:<22} {bits:>7} bits {:>9} KB", peak / 1024);
     }
 }
 
 fn main() {
-    println!("{:<22} {:>12} {:>12}", "workload", "program", "peak heap");
-    report(workloads::checks(), |program| bloop::check_bits(program).unwrap());
-    report(workloads::prints(), |program| drop(bloop_ascii::spell(program)));
+    println!("{:<22} {:>12} {:>12}", "workload", "input", "peak heap");
+    let programs = |workloads: Vec<Workload>| {
+        workloads.into_iter().map(|w| (w.name, w.program.len(), w.program))
+    };
+    report(programs(workloads::checks()), |program| bloop::check_bits(program).unwrap());
+    report(programs(workloads::prints()), |program| drop(bloop_ascii::spell(program)));
+    let texts = workloads::parses().into_iter().map(|(name, text)| (name, 8 * text.len(), text));
+    report(texts, |text| drop(bloop_ascii::parse(text).unwrap()));
 }

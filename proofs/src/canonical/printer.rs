@@ -1,9 +1,8 @@
 //! Parsing undoes printing: an induction over the program being printed, for
 //! every state that the printer can be in.
 
-use super::NUL_FREE;
 use super::numerals::Numerals;
-use super::parser::{Parser, ascii};
+use super::parser::{ascii, read_from};
 use crate::strings::*;
 use bloop::{Tail, Term};
 use bloop_ascii::functions::*;
@@ -128,7 +127,7 @@ struct CatchUp {
 }
 
 impl CatchUp {
-    fn prove(&self, p: &mut Prover, parser: &Parser) -> Thm {
+    fn prove(&self, p: &mut Prover) -> Thm {
         let begins = self.begins;
         let printed = call(RUN, &V0, &V1);
         let good = one(NUL_FREE, &printed);
@@ -142,15 +141,15 @@ impl CatchUp {
         // Any text t that begins with one will do, under any condition n.
         let (n, t) = (V3, V4);
         let when = |u: &Term| and(&self.stack, &and(&n, &and(&one(begins, &t), &tagged(u))));
-        let l = when(&parser.parse(&t, &self.state));
-        let r = when(&app(&self.out, &parser.parse(&t, &lit("0", &V1))));
+        let l = when(&read_from(&t, &self.state));
+        let r = when(&app(&self.out, &read_from(&t, &lit("0", &V1))));
         let any_text = p.prove(&l, &r, &[(1, bits(self.symbols))]);
         let t = p.inst(&any_text, &[(3, good.clone()), (4, printed.clone())]);
         let caught_up = p.simplify(&t);
 
         // Put the two together.
-        let l = tagged(&parser.parse(&printed, &self.state));
-        let r = tagged(&app(&self.out, &parser.parse(&printed, &lit("0", &V1))));
+        let l = tagged(&read_from(&printed, &self.state));
+        let r = tagged(&app(&self.out, &read_from(&printed, &lit("0", &V1))));
         let [l, r] = [l, r].map(|side| {
             let t = p.within(&and(&HOLE, &side), &begun);
             p.simplify(&t)
@@ -168,7 +167,7 @@ fn begins_with(p: &mut Prover, characters: &str) -> u32 {
 }
 
 /// Proves the rules for catching up in every state where that can happen.
-fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: &Printer) {
+fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, printer: &Printer) {
     let mut begins = |separators| begins_with(p, separators);
     let (space, line, at) = (begins(" "), begins("\n"), begins("@"));
     let (space_or_line, any) = (begins(" \n"), begins(" \n@"));
@@ -176,8 +175,8 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     // First, what the parser does at a separator, whatever the stack v0 is.
     let mut at_separator = |begins: u32, state: Term, out: Term, stack: Term| {
         let begins = one(begins, &V1);
-        let l = and(&begins, &tagged(&parser.parse(&V1, &state)));
-        let now = parser.parse(&V1, &lit("0", &stack));
+        let l = and(&begins, &tagged(&read_from(&V1, &state)));
+        let now = read_from(&V1, &lit("0", &stack));
         let r = and(&begins, &tagged(&app(&out, &now)));
         p.prove_rule(&l, &r, &[(1, 12)]);
     };
@@ -188,35 +187,35 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     let just = |rest: &Term| lit(&format!("0{}", stack_code(&[Just])), rest);
     let two_terms = lit(&stack_code(&[TermF, TermF]), &below);
     let case = lit(&stack_code(&[Case]), &below);
-    at_separator(space_or_line, lit(&parser.term, &V0), lit("00", &E), V0);
-    at_separator(space_or_line, lit(&parser.path, &V0), lit("00", &E), V0);
+    at_separator(space_or_line, lit(READING_TERM, &V0), lit("00", &E), V0);
+    at_separator(space_or_line, lit(READING_PATH, &V0), lit("00", &E), V0);
     at_separator(line, just(&nl), yes(), nl);
-    at_separator(any, lit(&parser.number, &V0), number.clone(), below);
-    at_separator(space, lit(&parser.function, &V0), lit("011", &number), two_terms);
-    at_separator(at, lit(&parser.function, &V0), lit("10", &number), case);
+    at_separator(any, lit(READING_NUMBER, &V0), number.clone(), below);
+    at_separator(space, lit(READING_FUNCTION, &V0), lit("011", &number), two_terms);
+    at_separator(at, lit(READING_FUNCTION, &V0), lit("10", &number), case);
 
     // Then, for the printer's text and a stack that it can have.
     let within = |state: &str, stack: &Term| lit(state, &s.pair(&V2, stack));
     let number = index(&V2);
     let simple = [
-        (space_or_line, printer.stack(ANY, &V1), lit(&parser.term, &V1), lit("00", &E), 0),
-        (space_or_line, printer.stack(JUST, &V1), lit(&parser.path, &V1), lit("00", &E), 2),
+        (space_or_line, printer.stack(ANY, &V1), lit(READING_TERM, &V1), lit("00", &E), 0),
+        (space_or_line, printer.stack(JUST, &V1), lit(READING_PATH, &V1), lit("00", &E), 2),
         (line, printer.stack(NL, &V1), just(&V1), yes(), 1),
     ];
     let after = |f: u32| one(f, &V1);
     let numbers = [
-        (any, after(printer.after_number), within(&parser.number, &V1), number.clone(), 0),
+        (any, after(printer.after_number), within(READING_NUMBER, &V1), number.clone(), 0),
         (
             space,
             after(printer.after_call),
-            within(&parser.function, &pop(2, &V1)),
+            within(READING_FUNCTION, &pop(2, &V1)),
             lit("011", &number),
             2,
         ),
         (
             at,
             after(printer.after_function),
-            within(&parser.function, &pop(1, &V1)),
+            within(READING_FUNCTION, &pop(1, &V1)),
             lit("10", &number),
             1,
         ),
@@ -225,7 +224,7 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, parser: &Parser, printer: 
     let all = simple.into_iter().chain(numbers).enumerate();
     for (i, (begins, stack, state, out, symbols)) in all {
         let case = CatchUp { begins, stack, state, out, symbols };
-        let t = case.prove(p, parser);
+        let t = case.prove(p);
         if i >= count {
             // The number 0 is printed as a digit outright.
             let zero = p.inst(&t, &[(2, lit("0", &E))]);
@@ -271,7 +270,7 @@ struct Follow {
 }
 
 impl Follow {
-    fn new(s: Strings, parser: &Parser, printer: &Printer) -> Follow {
+    fn new(s: Strings, printer: &Printer) -> Follow {
         let mut f = Follow::default();
         let listed = printer.stack(ANY, &V0);
         let in_rewrite = printer.stack(JUST, &V0);
@@ -303,7 +302,7 @@ impl Follow {
 
         // Within one.
         let between = |sym: Sym| lit(&format!("0{}", sym.code()), &V0);
-        let line = lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &V0);
+        let line = lit(&format!("{}{}", READ_LINE, stack_code(&[Nl])), &V0);
         let ended = printer.stack(END, &V0);
         let (line, ended) = (&line, &ended);
         f.row(WITHIN, Cmd, "", line, ended, ["", ""], [WITHIN; 2]);
@@ -319,7 +318,7 @@ impl Follow {
         f.row(FACT_TERM, TermF1, "01", at, ok, ["010", ""], [WITHIN, FACT_TERM]);
         f.row(FACT_TERM, BitF, "001", at, ok, ["0010", "0011"], [WITHIN; 2]);
         f.row(FACT_EQN, Eqn, "1", at, ok, ["", "11"], [FACT_EQN, WITHIN]);
-        let at = &lit(&parser.term, &V0);
+        let at = &lit(READING_TERM, &V0);
         f.row(WITHIN, TermR, "", at, ok, ["", ""], [WITHIN; 2]);
         f.row(WITHIN, TermR0, "0", at, ok, ["00", ""], [LIST, WITHIN]);
         f.row(WITHIN, TermR1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
@@ -330,7 +329,7 @@ impl Follow {
         let (at, ok) = (&between(PathS), &in_rewrite);
         f.row(WITHIN, PathS0, "0", at, ok, ["", "01"], [WITHIN; 2]);
         f.row(WITHIN, PathS1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
-        let at = &lit(&parser.path, &V0);
+        let at = &lit(READING_PATH, &V0);
         f.row(WITHIN, Path, "", at, ok, ["", ""], [WITHIN; 2]);
         f.row(WITHIN, Path0, "0", at, ok, ["00", "01"], [note::JUST, WITHIN]);
         f.row(WITHIN, Path1, "1", at, ok, ["10", "11"], [WITHIN; 2]);
@@ -340,13 +339,13 @@ impl Follow {
         let numeral = call(REVAPP, &one(UNPAIR, &V0), &E);
         let below = one(AFTER, &V0);
         for (note, tag, state, rest, ok, done) in [
-            (WITHIN, "", &parser.number, below.clone(), printer.after_number, NUMBER),
-            (FACT_TERM, "011", &parser.function, pop(2, &below), printer.after_call, CALL),
-            (FACT_EQN, "10", &parser.function, pop(1, &below), printer.after_function, CASE),
+            (WITHIN, "", READING_NUMBER, below.clone(), printer.after_number, NUMBER),
+            (FACT_TERM, "011", READING_FUNCTION, pop(2, &below), printer.after_call, CALL),
+            (FACT_EQN, "10", READING_FUNCTION, pop(1, &below), printer.after_function, CASE),
         ] {
             let at = lit(&format!("{state}0"), &rest);
             let ok = one(ok, &below);
-            let read = lit(tag, &one(s.px, &numeral));
+            let read = lit(tag, &one(CODE, &numeral));
             let [m, d] = [IdxM, IdxD].map(|sym| format!("{note}{}", sym.code()));
             f.states.push((m.clone(), [read.clone(), at.clone(), ok.clone()]));
             f.states.push((d.clone(), [app(&read, &yes()), at, ok]));
@@ -405,13 +404,12 @@ pub fn parsing_undoes_printing(
     p: &mut Prover,
     s: Strings,
     n: &Numerals,
-    parser: &Parser,
 ) -> (Thm, Term) {
-    n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.number, data)));
-    n.read_digits(p, |t, data| parser.parse(t, &lit(&parser.function, data)));
+    n.read_digits(p, |t, data| read_from(t, &lit(READING_NUMBER, data)));
+    n.read_digits(p, |t, data| read_from(t, &lit(READING_FUNCTION, data)));
     let printer = Printer::new(p);
-    catch_up(p, s, n, parser, &printer);
-    let follow = Follow::new(s, parser, &printer);
+    catch_up(p, s, n, &printer);
+    let follow = Follow::new(s, &printer);
     let [read, state, possible] = follow.define_states(p);
     let [out, next] = follow.define_moves(p);
 
@@ -420,7 +418,7 @@ pub fn parsing_undoes_printing(
     let stack = drop(NOTE_BITS, &V1);
     let text = call(RUN, &V0, &stack);
     let when = |u: &Term| and(&one(possible, &V1), &and(&one(NUL_FREE, &text), &tagged(u)));
-    let parsed = when(&parser.parse(&text, &one(state, &V1)));
+    let parsed = when(&read_from(&text, &one(state, &V1)));
     let program = when(&app(&one(read, &V1), &V0));
     // Both sides follow this recursion on x.
     let f = p.define(|f| {
@@ -442,7 +440,7 @@ pub fn parsing_undoes_printing(
     let undone = p.simplify(&undone);
     let text = call(RUN, &V0, &lit(&stack_code(&[Cmd]), &E));
     p.prove_rule(&one(PRINT, &V0), &text, &[(0, 1)]);
-    let initial = lit(&format!("{}{}", parser.line, stack_code(&[Nl])), &E);
+    let initial = lit(&format!("{}{}", READ_LINE, stack_code(&[Nl])), &E);
     (undone, initial)
 }
 

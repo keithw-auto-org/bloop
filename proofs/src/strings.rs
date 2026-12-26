@@ -32,8 +32,6 @@ pub fn tagged(t: &Term) -> Term {
 /// Functions on strings that the proof defines.
 #[derive(Clone, Copy)]
 pub struct Strings {
-    /// x with a 1 before each bit, so that `pairs x` is this, then 0.
-    pub px: u32,
     /// x reversed.
     pub rev: u32,
     /// Always true.
@@ -61,17 +59,16 @@ impl Strings {
         p.use_cases(AND, EQUAL, replace);
 
         // Pairs of strings, which unpair and after take apart.
-        let px = p.define(|f| [E, lit("10", &one(f, &V0)), lit("11", &one(f, &V0))]);
-        let s = Strings { px, rev: 0, always, then: 0 };
+        let s = Strings { rev: 0, always, then: 0 };
         p.both_rule(APPEND, &E, &one(UNPAIR, &s.pair(&V0, &V1)), &V0, &[]);
         let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
         p.both_rule(f, &V1, &one(AFTER, &s.pair(&V0, &V1)), &V1, &[]);
         let f = p.define(|f| {
             let rest = call(f, &V0, &V1);
-            [one(px, &V1), lit("10", &rest), lit("11", &rest)]
+            [one(CODE, &V1), lit("10", &rest), lit("11", &rest)]
         });
-        let apart = app(&one(px, &V0), &one(px, &V1));
-        p.both_rule(f, &V1, &one(px, &app(&V0, &V1)), &apart, &[]);
+        let apart = app(&one(CODE, &V0), &one(CODE, &V1));
+        p.both_rule(f, &V1, &one(CODE, &app(&V0, &V1)), &apart, &[]);
 
         // Reversing.
         let rev = p.define(|f| {
@@ -88,7 +85,7 @@ impl Strings {
 
     /// The pair of a and b: `pairs a`, then b.
     pub fn pair(&self, a: &Term, b: &Term) -> Term {
-        app(&one(self.px, a), &lit("0", b))
+        app(&one(CODE, a), &lit("0", b))
     }
 }
 

@@ -1,5 +1,5 @@
-//! The functions that `lib/decimal.bloop` defines, by number. `lib/decimal.md`
-//! describes each one.
+//! The first functions of the printer, by number. `lib/decimal.md` describes
+//! each one.
 
 pub const TAIL: u32 = 0;
 pub const SUCC: u32 = 1;

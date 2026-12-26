@@ -3,7 +3,6 @@
 //! most nine, the list's value to be the numeral, and reading the printed
 //! digits to give the list back.
 
-use super::NUL_FREE;
 use crate::strings::*;
 use bloop::Term;
 use bloop_ascii::functions::*;
@@ -32,17 +31,10 @@ fn digits(t: &Term) -> Term {
 
 impl Numerals {
     pub fn new(p: &mut Prover, s: Strings) -> Numerals {
-        // Twice m, m plus k's length, and ten times m.
-        let double = p.define(|_| [E, lit("00", &V0), lit("01", &V0)]);
-        let plus = p.define(|f| {
-            let next = succ(&call(f, &V0, &V1));
-            [V1, next.clone(), next]
-        });
+        // The parser's functions: twice m, m plus k's length, ten times m, and
+        // the numeral for a list of digits.
+        let (double, plus, ten, value) = (TWICE, PLUS, TEN, VALUE);
         let plus_ten = |t: &Term| call(plus, &lit("1111111111", &E), t);
-        let ten = p.define(|f| {
-            let twice = one(double, &one(f, &V0));
-            [E, twice.clone(), plus_ten(&twice)]
-        });
         let ten_double = one(ten, &one(double, &V0));
         p.prove_rule(&ten_double, &one(double, &one(ten, &V0)), &[(0, 1)]);
         let two_more = succ(&succ(&one(double, &V0)));
@@ -61,7 +53,6 @@ impl Numerals {
         let valid = p.define(|f| {
             [not(&V1), and(&one(digit, &V1), &one(f, &V0)), call(f, &V0, &lit("1", &V1))]
         });
-        let value = p.define(|f| [E, one(ten, &one(f, &V0)), succ(&one(f, &V0))]);
         let n = Numerals { digit, valid, value, s };
 
         // The value of D doubled, with p of its first digit already read.
@@ -216,14 +207,14 @@ impl Numerals {
         let s = self.s;
         let digit = one(self.digit, &V0);
         // One digit, under another condition v1, with text v2 and data v3.
-        let gained = app(&one(s.px, &app(&one(s.rev, &V0), &lit("0", &E))), &V3);
+        let gained = app(&one(CODE, &app(&one(s.rev, &V0), &lit("0", &E))), &V3);
         let l = and(&digit, &and(&V1, &tagged(&read(&app(&one(BYTE, &V0), &V2), &V3))));
         let r = and(&digit, &and(&V1, &tagged(&read(&V2, &gained))));
         let t = p.prove(&l, &r, &[(0, 11)]);
         let t = p.simplify(&t);
         p.rule(t);
         // Before any of a digit is read, nothing is gained.
-        let gained = app(&one(s.px, &one(s.rev, &V0)), &V2);
+        let gained = app(&one(CODE, &one(s.rev, &V0)), &V2);
         let l = and(&not(&V0), &tagged(&read(&V1, &gained)));
         let r = and(&not(&V0), &tagged(&read(&V1, &V2)));
         if l != r {
@@ -244,7 +235,7 @@ impl Numerals {
         });
         let valid = call(self.valid, &V0, &ones);
         let text = app(&call(TEXT, &V0, &ones), &t);
-        let gained = app(&one(s.px, &app(&one(s.rev, &ones), &V0)), &data);
+        let gained = app(&one(CODE, &app(&one(s.rev, &ones), &V0)), &data);
         let l = and(&valid, &tagged(&read(&text, &data)));
         let r = and(&valid, &tagged(&read(&t, &gained)));
         let t = p.both(f, &V1, &l, &r, &[]);

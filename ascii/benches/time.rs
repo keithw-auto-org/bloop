@@ -1,4 +1,4 @@
-//! How long it takes to check each workload, or to print it:
+//! How long it takes to check each workload, or to print or parse it:
 //!
 //!     cargo bench --bench time                              # compare with the last run
 //!     cargo bench --bench time -- --save-baseline before    # keep a named baseline
@@ -26,5 +26,14 @@ fn print(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, check, print);
+fn parse(c: &mut Criterion) {
+    let mut group = c.benchmark_group("parse");
+    group.sample_size(10);
+    for (name, text) in workloads::parses() {
+        group.bench_function(name, |b| b.iter(|| bloop_ascii::parse(&text).unwrap()));
+    }
+    group.finish();
+}
+
+criterion_group!(benches, check, print, parse);
 criterion_main!(benches);

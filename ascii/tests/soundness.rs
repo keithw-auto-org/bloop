@@ -13,9 +13,11 @@ mod common;
 use bloop::{Case, Checker, Command, Eqn, Fact, Step, Tail, Term, check_bits, encode};
 use bloop_ascii::{parse, spell};
 use common::Rng;
+use std::sync::LazyLock;
 
 /// Defines `f0` through `f7`, of which `f6` is equality.
-const BASIC_DEFINITIONS: &str = include_str!("examples/basic_definitions.txt");
+static BASIC_DEFINITIONS: LazyLock<Vec<Command>> =
+    LazyLock::new(|| parse(include_str!("examples/basic_definitions.txt")).unwrap());
 const EQUAL: u32 = 6;
 
 /// The first random function.
@@ -127,7 +129,7 @@ fn attempt(rng: &mut Rng) -> (Vec<Command>, Term, Term) {
         term(rng, 2, Scope { vars, firsts: vars, fns: g, own: None })
     };
 
-    let mut program = parse(BASIC_DEFINITIONS).unwrap();
+    let mut program = BASIC_DEFINITIONS.clone();
     program.extend(defs.into_iter().map(Command::Define));
     let v0 = || Term::var(0);
     let shapes = [
@@ -236,7 +238,7 @@ fn accepted_rewrites_are_true() {
     let cases = cases();
     let mut rng = Rng(0x50d4_b101);
     let mut accepted = 0;
-    let basic = parse(BASIC_DEFINITIONS).unwrap();
+    let basic = BASIC_DEFINITIONS.clone();
     for _ in 0..cases {
         // One random function, and two theorems that random terms equal
         // their normal forms, so that equations come in many shapes.

@@ -1,7 +1,7 @@
-//! `lib/printer.md` agrees with the code about the printer's symbols and functions.
+//! The documents in `lib` agree with the code about symbols and functions.
 
 use bloop::{Checker, Tail, Term};
-use bloop_ascii::functions::{DECIMAL, NEXT, PRINT, PRINTER_FUNCTIONS, SAY};
+use bloop_ascii::functions::*;
 use bloop_ascii::printer_definitions;
 use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS, Sym};
 
@@ -110,7 +110,7 @@ fn functions() {
 #[test]
 fn other_function_numbers() {
     // Apart from that table, the only numbers are the printer's main function,
-    // and where the numbering of `decimal.bloop` and `printer.bloop` starts.
+    // and where the numbering of its two parts starts.
     let allowed = [PRINT, 0, DECIMAL, DECIMAL + 1];
     let outside = PRINTER_MD.lines().filter(|line| !line.starts_with("| `f"));
     for word in outside.flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric())) {
@@ -118,4 +118,20 @@ fn other_function_numbers() {
             assert!(allowed.contains(&f), "{word} may go stale here; use its name");
         }
     }
+}
+
+#[test]
+fn parser_functions() {
+    let text = include_str!("../lib/parser.md");
+    let functions = [
+        ("NUL_FREE", NUL_FREE), ("CODE", CODE), ("TWICE", TWICE), ("PLUS", PLUS), ("TEN", TEN),
+        ("VALUE", VALUE), ("READ_FROM", READ_FROM), ("READ", READ), ("PARSE", PARSE),
+    ];
+    let mut rows = text.lines().filter(|line| line.starts_with("| `f"));
+    for (name, f) in functions {
+        let row = rows.next().unwrap();
+        assert!(row.starts_with(&format!("| `f{f} ")), "{name} is f{f}: {row}");
+        assert_eq!(row.split('|').nth(2).unwrap().trim(), format!("`{name}`"));
+    }
+    assert!(rows.next().is_none());
 }

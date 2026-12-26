@@ -1,89 +1,20 @@
-//! The generator for `printer.bloop`, the second part of the Bloop printer
-//! that defines canonical ASCII, after `lib/decimal.bloop`. See
-//! `lib/printer.md` for how the printer works.
+//! The generator for the Bloop printer that defines canonical ASCII, after the
+//! functions in `decimal.rs`. See `lib/printer.md` for how the printer works.
 //!
 //! The printer reads a program one bit at a time. It keeps a stack of 5-bit
 //! symbols, which say what the grammar expects next. For each input bit, the
 //! symbol on top says what to print, and what to replace it with. `Rule` has
 //! those two for every symbol and bit, and they are all there is to the format.
 
-use crate::decimal::{AND, APPEND, DECIMAL, DROP, NOT, TAIL};
+use crate::decimal::{DECIMAL, DROP, TAIL};
+use crate::define::*;
 use crate::symbols::{INDEX_BITS, SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
-use bloop::{Command, Term};
+use bloop::Term;
 use std::collections::HashMap;
-
-/// The first function number after `decimal.bloop`'s.
-const FIRST: u32 = DECIMAL + 1;
 
 /// A byte that never appears in canonical ASCII, printed at the end of the text
 /// for a malformed program.
 const ERROR_BYTE: &str = "00000000";
-
-const E: Term = Term::e();
-const V0: Term = Term::var(0);
-const V1: Term = Term::var(1);
-
-fn call(f: u32, a: Term, b: Term) -> Term {
-    Term::call(f, a, b)
-}
-
-/// `bits`, then `rest`.
-fn lit(bits: &str, rest: Term) -> Term {
-    rest.after(bits.bytes().map(|b| match b {
-        b'0' => false,
-        b'1' => true,
-        _ => panic!("invalid bit in {bits:?}"),
-    }))
-}
-
-fn and(c: Term, x: Term) -> Term {
-    call(AND, c, x)
-}
-
-fn not(c: Term) -> Term {
-    call(NOT, c, E)
-}
-
-fn append(x: Term, y: Term) -> Term {
-    call(APPEND, x, y)
-}
-
-/// ASCII text: each byte's bits, least significant first.
-fn ascii(s: &str) -> String {
-    s.bytes().flat_map(|b| (0..8).map(move |i| if b >> i & 1 == 1 { '1' } else { '0' })).collect()
-}
-
-/// `zero` or `one`, by the bit `b`.
-fn pick<T>(b: bool, zero: T, one: T) -> T {
-    if b { one } else { zero }
-}
-
-/// The definitions so far, numbered from `FIRST`.
-#[derive(Default)]
-struct Defs(Vec<Command>);
-
-impl Defs {
-    /// The number the next definition will get.
-    fn next(&self) -> u32 {
-        FIRST + self.0.len() as u32
-    }
-
-    fn define(&mut self, base: Term, step0: Term, step1: Term) -> u32 {
-        self.0.push(Command::Define([base, step0, step1]));
-        self.next() - 1
-    }
-
-    /// A function of its second argument: callers pass `e` first.
-    fn define_param(&mut self, body: Term) -> u32 {
-        self.define(body, E, E)
-    }
-
-    /// A recursive function, given its own number.
-    fn define_rec(&mut self, bodies: impl FnOnce(u32) -> [Term; 3]) -> u32 {
-        let [base, step0, step1] = bodies(self.next());
-        self.define(base, step0, step1)
-    }
-}
 
 /// The printer's helper functions, by number.
 struct Helpers {
@@ -235,16 +166,10 @@ fn define_table(
     call(f, V0, E)
 }
 
-/// The printer's definitions, in function number order, and the numbers of the
-/// functions that have names.
-pub struct Printer {
-    pub definitions: Vec<Command>,
-    pub functions: Vec<(&'static str, u32)>,
-}
-
-pub fn generate() -> Printer {
-    let mut d = Defs::default();
-    let h = Helpers::define(&mut d);
+/// Adds the printer's definitions, which use those of `decimal.rs`, and gives
+/// the numbers of the functions that have names.
+pub fn generate(d: &mut Defs) -> Vec<(&'static str, u32)> {
+    let h = Helpers::define(d);
 
     // say, next: given the input bit and then the stack, what to print, and the
     // new stack.
@@ -254,7 +179,7 @@ pub fn generate() -> Printer {
         SYMBOLS.get(code).map_or_else(error, |&sym| h.rule(sym, key.starts_with('1')))
     };
     let mut table = |other: Term, row: &dyn Fn(&str) -> Term| {
-        let whole = define_table(&mut d, known, "", &other, &row);
+        let whole = define_table(d, known, "", &other, &row);
         let bloop::Tail::Call(f, ..) = whole.tail else { panic!("an empty table") };
         f
     };
@@ -280,7 +205,7 @@ pub fn generate() -> Printer {
     let print = |x: Term| call(run, x, lit(&Cmd.code(), E));
     let print = d.define(print(E), print(lit("0", V0)), print(lit("1", V0)));
 
-    let functions = vec![
+    vec![
         ("STARTS0", h.starts0),
         ("STARTS1", h.starts1),
         ("EQUAL", h.equal),
@@ -293,6 +218,5 @@ pub fn generate() -> Printer {
         ("FINAL", final_),
         ("RUN", run),
         ("PRINT", print),
-    ];
-    Printer { definitions: d.0, functions }
+    ]
 }

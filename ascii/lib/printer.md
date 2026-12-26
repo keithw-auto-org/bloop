@@ -1,4 +1,4 @@
-# `printer.bloop`: the printer that defines canonical ASCII
+# The printer that defines canonical ASCII
 
 Canonical ASCII is defined by this printer. A text is the canonical form of
 a program exactly when it contains no NUL and `f128`, applied to the
@@ -10,24 +10,20 @@ qed t0 f128 PROGRAM e TEXT
 ```
 
 where `PROGRAM` is the program's bits as a literal and `TEXT` is the text's
-bytes, each least significant bit first. No Bloop parser is needed. Any
-parser can propose a program for a text, and that pair of commands, after
-the printer's definitions, is a certificate that the Bloop checker checks.
-`check_printed` in `src/lib.rs` does exactly this. `certify` has the checker
-run the printer on one command at a time instead, and compares the results
-with the text, up to its end. That is the same, by the sixth theorem below.
+bytes, each least significant bit first. After the printer's definitions,
+those two commands are a proof that a program has a text, which any Bloop
+checker can check. `check_printed` in `src/lib.rs` makes and checks one.
 
-`printer.bloop` comes after `decimal.bloop` (see `decimal.md`), whose
-functions `f0` through `f16` it uses, so its own are numbered from `f17`.
-It is canonical ASCII, so it has no comments; this file explains it.
+The parser, described in `parser.md`, goes from a text to its program. It is
+proved to undo the printer, so it needs no such proof for each text.
 
-`printer.bloop` is not stored in the repository. The crate's build script
-generates it with `build/printer.rs`, which has the same rules as the table
-below; `bloop_ascii::PRINTER` holds the
-result, after `decimal.bloop`. The build also combines the generated
-definitions with the decimal library in `bloop_ascii::PACKED_PRINTER`.
-The certificate checker reads this packed program directly. A test
-compares its bytes with the encoding of the complete ASCII version.
+The printer's first part, `f0` through `f16`, prints numbers. `decimal.md`
+explains it. This file explains the rest.
+
+The printer is not stored in the repository. The crate's build script
+generates it, from the same rules as the table below, and has it print
+itself. `bloop_ascii::PRINTER` is that text, and `PACKED_PRINTER` the same
+program in the binary format.
 
 ## What it prints
 
@@ -43,27 +39,26 @@ An index has at most 32 bits, so the largest number is 4294967295.
 On other inputs the result contains a NUL byte. For instance, both
 one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
 claim must restrict the domain, for example to inputs whose output is
-NUL-free. The low-level `check_printed` checks exact output even for
-errors. The higher-level `certify` first parses canonical text, which
-excludes NUL.
+NUL-free.
 
 ## What the certificate proves
 
-Write P for the printer and N for the aligned NUL-free test. R is a
-Bloop reader. Its behavior on other text is unconstrained. The Bloop
-recognizer C checks N(t) and compares P(R(t)) with the entire input t.
-This comparison catches misspellings even in bits that R skips.
+Write P for the printer and N for the aligned NUL-free test. The parser gives
+a 1 and then a program for some texts, and nothing for the others.
 
-The certificate contains six `qed` commands, in order.
+The certificate contains five `qed` commands, in order.
 
-1. If N(P(x)), then R(P(x)) = x.
-2. If N(P(x)), then P(x) = P(y) exactly when x = y.
-3. C(P(x)) = N(P(x)).
-4. If C(t), then P(R(t)) = t.
-5. The binary grammar accepts x exactly when N(P(x)).
-6. If N(P(x)), then P(x followed by y) = P(x) followed by P(y).
+1. **The parser is complete.** If N(P(x)), then it gives x for P(x).
+2. **The parser is sound.** If it gives x for a text t, any text at all,
+   then P(x) = t.
+3. If N(P(x)), then P(x) = P(y) exactly when x = y.
+4. The binary grammar accepts x exactly when N(P(x)).
+5. If N(P(x)), then P(x followed by y) = P(x) followed by P(y).
 
-The fifth result concerns syntax before storage padding. The grammar in
+So the parser accepts exactly the canonical texts, and reads them right.
+`parser.md` explains how it works.
+
+The fourth result concerns syntax before storage padding. The grammar in
 `proofs/src/canonical/grammar.rs` shares stack symbols and bitstring
 operations with the printer. It specifies its own productions, including
 the index and path restrictions, without emitting or inspecting text.
@@ -71,16 +66,12 @@ The proof inducts on the input from an arbitrary stack, then specializes
 to the initial stack. Its index case uses the digit proof for arbitrary
 lengths.
 
-The sixth result is what lets `certify` and `bloop-ascii` run the printer
+The fifth result is what lets `bloop-ascii` run the printer and the parser
 on one command at a time. Printing a whole program at once takes memory
 for every bit of it.
 
-The checker in `proofs/src/canonical/statement.rs` requires the exact
-printer, NUL test and grammar prefix, the recognizer definition for the
-same reader, and all six statements. The generator in `proofs/src/canonical`
-uses printer-specific rules for the first, fifth and sixth results. The second
-uses the first as a lemma with only general string rules and the fact
-that N is boolean.
+`proofs/src/canonical/statement.rs` says what a certificate has to have: the
+exact printer, parser and grammar, and these five statements.
 
 Run the following from the repository root.
 
@@ -93,24 +84,20 @@ cargo run --release -p bloop-proofs -- check canonical.bloop
 ```
 
 Both commands use ASCII for filenames ending in `.bloop` and packed
-bytes otherwise. The Bloop printer writes the ASCII, which takes a while
-for a program this size. To check it, the Rust parser reads it first; use
-the packed file to avoid that step.
-The ordinary `bloop` command checks any packed derivation, including
+bytes otherwise. The ordinary `bloop` command checks any packed derivation, including
 older certificates with fewer statements. Regenerate those files for
-the six-statement `bloop-proofs check` policy.
+the five statements that `bloop-proofs check` needs.
 
-`bloop-ascii` converts programs between the two forms, using the printer in
-both directions. It doesn't check the proofs in them; `bloop` does that.
+`bloop-ascii` converts programs between the two forms, with the printer and
+the parser. It doesn't check the proofs in them; `bloop` does that.
 
 ```sh
 cargo run --release -p bloop-ascii -- to-ascii program.bin program.bloop
 cargo run --release -p bloop-ascii -- to-binary program.bloop program.bin
 ```
 
-The printer prints itself: certifying `decimal.bloop` followed by
-`printer.bloop` succeeds, so the printer's own text is the canonical form
-of its own program.
+The printer prints itself, so its own text is the canonical form of its own
+program.
 
 ## How it works
 
@@ -192,7 +179,7 @@ The stack is a string of these 5-bit symbols' codes.
 ## The functions
 
 The names are the ones in `bloop_ascii::functions`, which has the functions
-of `decimal.bloop` too.
+of its first part too.
 
 | Function | Name | Computes |
 | --- | --- | --- |

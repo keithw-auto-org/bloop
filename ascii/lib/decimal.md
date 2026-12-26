@@ -1,9 +1,8 @@
-# `decimal.bloop`: printing a numeral in decimal
+# Printing a numeral in decimal
 
-`decimal.bloop` is the first part of the Bloop printer that defines
-canonical ASCII; `printer.bloop` is the rest (see `printer.md`). It is
-written in canonical ASCII itself, which allows no comments, so this file
-explains it.
+The first part of the Bloop printer that defines canonical ASCII prints
+numbers. `printer.md` explains the rest. `build/decimal_library.rs` generates
+its functions, `f0` through `f16`.
 
 `f16 n e` is the decimal text of the numeral `n`. For example,
 `rewrite f16 1011 e B` adds the fact `f16 1011 e = 10001100 11001100`, the

@@ -32,7 +32,7 @@ fn an_exported_certificate_stands_alone() {
     let program = decode(&unpad(&certificate).unwrap()).unwrap();
     let text = fs::read_to_string(&text_path).unwrap();
     assert_eq!(bloop_ascii::parse(&text).unwrap(), program);
-    exercise_recognizers(&program);
+    exercise_parser_and_grammar(&program);
 
     // An ordinary valid program does not establish the requested theorems.
     fs::write(&text_path, "define e e e\n").unwrap();
@@ -47,28 +47,29 @@ fn an_exported_certificate_stands_alone() {
         assert!(e.contains(why), "{e}");
     };
     rejected(program[1..].to_vec(), "this printer");
-    rejected(program[..program.len() - 1].to_vec(), "5 theorems");
+    rejected(program[..program.len() - 1].to_vec(), "4 theorems");
     let qeds: Vec<_> = program.iter().enumerate()
         .filter_map(|(i, cmd)| matches!(cmd, Command::Qed(..)).then_some(i))
         .collect();
-    assert_eq!(qeds.len(), 6);
+    assert_eq!(qeds.len(), 5);
     let mut swapped = program.clone();
     swapped.swap(qeds[0], qeds[1]);
-    rejected(swapped, "first theorem");
-    let reasons =
-        ["first theorem", "second theorem", "completeness", "soundness", "domain", "joining"];
+    rejected(swapped, "complete");
+    let reasons = ["complete", "sound", "injective", "domain", "joining"];
     for (i, why) in reasons.into_iter().enumerate() {
         let mut changed = program.clone();
         let Command::Qed(_, _, r) = &mut changed[qeds[i]] else { unreachable!() };
         *r = Term::e();
         rejected(changed, why);
     }
+    // The two about the parser have to be about the same function.
+    let Command::Qed(_, Term { tail: Tail::Call(parse, ..), .. }, _) = &program[qeds[0]] else {
+        panic!("missing parser")
+    };
     let mut changed = program.clone();
-    let Command::Qed(_, term, _) = &program[qeds[2]] else { unreachable!() };
-    let Tail::Call(c, ..) = term.tail else { unreachable!() };
-    let mut defs = changed.iter_mut().filter(|cmd| matches!(cmd, Command::Define(_)));
-    *defs.nth(c as usize).unwrap() = Command::Define([Term::e(), Term::e(), Term::e()]);
-    rejected(changed, "wrong canonical text recognizer");
+    let Command::Qed(_, l, r) = &mut changed[qeds[1]] else { unreachable!() };
+    (*l, *r) = (rename(l, *parse, 0), rename(r, *parse, 0));
+    rejected(changed, "sound");
 
     // Nor does one that states the theorems but doesn't prove them.
     let mut unproved = program;
@@ -81,8 +82,26 @@ fn an_exported_certificate_stands_alone() {
     run("check", &path, 1);
 }
 
+/// `t` with calls of `fTO` instead of `fFROM`.
+fn rename(t: &Term, from: u32, to: u32) -> Term {
+    match &t.tail {
+        Tail::Call(f, a, b) => {
+            let f = if *f == from { to } else { *f };
+            Term::call(f, rename(a, from, to), rename(b, from, to)).after(t.bits.clone())
+        }
+        _ => t.clone(),
+    }
+}
+
+/// What the parser in the proof gives for a text.
+fn run_parser(checker: &mut Checker, parse: u32, text: &str) -> Vec<bool> {
+    let bits = text.bytes().flat_map(|b| (0..8).map(move |i| (b >> i) & 1 == 1));
+    let call = Term::call(parse, Term::literal(bits.collect()), Term::e());
+    checker.normalize(&call).unwrap().bits.clone()
+}
+
 /// Use just the definitions of the finished proof, with its final numbering.
-fn exercise_recognizers(program: &[Command]) {
+fn exercise_parser_and_grammar(program: &[Command]) {
     let mut checker = Checker::default();
     let mut claims = Vec::new();
     for cmd in program {
@@ -92,20 +111,23 @@ fn exercise_recognizers(program: &[Command]) {
             _ => {}
         }
     }
-    let Tail::Call(c, ..) = claims[2].tail else { panic!("missing recognizer") };
-    let Tail::Call(accept, _, start) = &claims[4].tail else { panic!("missing grammar") };
+    let Tail::Call(parse, ..) = claims[0].tail else { panic!("missing parser") };
+    let Tail::Call(accept, _, start) = &claims[3].tail else { panic!("missing grammar") };
+    for text in ["", "define e e e\n", "rewrite e S\n", "define 01.v2 f0 v1 e 10\n"] {
+        let program = encode(&bloop_ascii::parse(text).unwrap());
+        assert_eq!(run_parser(&mut checker, parse, text), [vec![true], program].concat());
+    }
+    let wrong = [
+        "\0", "define e e e", "define  e e e\n", "rewrite v01 B\n", "define e e\n",
+        "define e e e\n\0", "define e e e \n", "Define e e e\n", "define e e e\ndefine",
+    ];
+    for text in wrong {
+        assert_eq!(run_parser(&mut checker, parse, text), [], "{text:?}");
+    }
     let mut test = |t: Term, ok: bool| {
         let result = checker.normalize(&t).unwrap();
         assert_eq!(result, Term::literal(vec![true; usize::from(ok)]), "{t:?}");
     };
-    for (text, ok) in [
-        ("", true), ("\0", false), ("define e e e\n", true),
-        ("define e e e", false), ("define  e e e\n", false),
-        ("rewrite v01 B\n", false), ("rewrite e S\n", true),
-    ] {
-        let bits = text.bytes().flat_map(|b| (0..8).map(move |i| (b >> i) & 1 == 1));
-        test(Term::call(c, Term::literal(bits.collect()), Term::e()), ok);
-    }
     let mut binary = |bits: Vec<bool>, ok| {
         test(Term::call(*accept, Term::literal(bits), (**start).clone()), ok);
     };

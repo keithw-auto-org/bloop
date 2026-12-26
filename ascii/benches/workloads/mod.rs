@@ -77,6 +77,13 @@ rewrite f2 0000000100000001000000010000000100000001000000010000000100000001\
 0000000100000001000000010000000100000001000000010000000100000001 e B
 ";
 
+/// Texts to parse: those that the first two of `prints` have.
+pub fn parses() -> Vec<(&'static str, String)> {
+    [("parse_500_rewrites", rewrites(500, 500)), ("parse_2000_rewrites", rewrites(2000, 2000))]
+        .map(|(name, program)| (name, bloop_ascii::spell(&program).unwrap()))
+        .into()
+}
+
 fn encode(text: &str) -> Vec<bool> {
     bloop::encode(&parse(text).unwrap())
 }

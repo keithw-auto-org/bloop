@@ -90,11 +90,11 @@ pub(crate) fn given(p: &mut Prover, t: &Thm, c: &Term, s: &[(u32, Term)]) -> Thm
 mod tests {
     use super::*;
     use crate::strings::Strings;
-    use bloop_ascii::{PRINTER, functions::{NONEMPTY, TAIL}, parse};
+    use bloop_ascii::functions::{NONEMPTY, TAIL};
 
     #[test]
     fn a_tag_has_a_left_inverse() {
-        let lib = parse(PRINTER).unwrap();
+        let lib = bloop_ascii::definitions();
         let keep = lib.len();
         let mut p = Prover::new(lib);
         Strings::new(&mut p);
