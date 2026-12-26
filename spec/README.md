@@ -60,11 +60,11 @@ the table says, so a mistake there could only make it store a term twice.
 ## Checking it
 
 CI checks the proofs on every push, and fails if Verus rejects any. So does an
-ordinary `cargo test`, if Verus is installed. If it isn't, that says so and goes
-on. To run only this, and insist on it:
+ordinary `cargo test`, if Verus is installed. If it isn't, the test shows as
+ignored. To run only this, and insist on it:
 
 ```sh
-REQUIRE_VERUS=1 cargo test -p bloop --test verus
+REQUIRE_VERUS=1 cargo test -p bloop-spec
 ```
 
 or, without Cargo:
@@ -76,9 +76,9 @@ verus --crate-type=lib --crate-name=bloop --edition=2024 bloop/src/lib.rs
 
 The first checks the definitions and the rules, and the second checks the crate.
 
-The proofs are for Verus 0.2026.12.20.7c69201, and another version may reject
-them. To use a newer one, change it in `bloop/tests/verus.rs`, `bloop/Cargo.toml`
-and `.github/workflows/ci.yml`.
+The proofs are for the version of Verus in `verus-version`, and another one may
+reject them. To use a newer one, change it there, the version of its macro in
+`bloop/Cargo.toml`, and the version of Rust in `.github/workflows/ci.yml`.
 
 ## What has to be trusted
 

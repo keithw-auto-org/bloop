@@ -1,0 +1,9 @@
+# Only has the test that runs Verus. Cargo doesn't compile the specification.
+[package]
+name = "bloop-spec"
+version = "0.1.0"
+edition = "2024"
+autobins = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(no_verus)"] }

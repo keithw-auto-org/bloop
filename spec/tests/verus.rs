@@ -1,14 +1,13 @@
-//! Runs Verus on the specification and on this crate.
+//! Runs Verus on the specification and on the `bloop` crate.
 //!
-//! This needs one version of Verus (see `spec/README.md`). Without it, the test
-//! only says so and passes, unless `REQUIRE_VERUS` is set, as it is in CI. `VERUS`
+//! This needs the version of Verus in `verus-version` (see `README.md`). Without
+//! it, the test is ignored, unless `REQUIRE_VERUS` is set, as it is in CI. `VERUS`
 //! can say where the command is.
 
 use std::{env, fs, io, path::Path, process::Command};
 
-/// The version that the proofs were made with, as in `Cargo.toml` and CI.
-/// Another one may well reject them.
-const VERSION: &str = "0.2026.12.20.7c69201";
+/// The version that the proofs were made with. Another may well reject them.
+const VERSION: &str = include_str!("../verus-version");
 
 fn verus(verus: &str, args: &[&str]) -> io::Result<(bool, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -24,18 +23,12 @@ fn verus(verus: &str, args: &[&str]) -> io::Result<(bool, String)> {
 }
 
 #[test]
+#[cfg_attr(no_verus, ignore = "the right version of Verus isn't installed")]
 fn verus_accepts_the_proofs() {
     let command = env::var("VERUS").unwrap_or("verus".into());
-    let problem = match verus(&command, &["--version"]) {
-        Ok((_, version)) if version.contains(VERSION) => None,
-        Ok((_, version)) => Some(format!("the proofs are for Verus {VERSION}, not\n{version}")),
-        Err(e) => Some(format!("can't run {command}: {e}")),
-    };
-    if let Some(problem) = problem {
-        assert!(env::var_os("REQUIRE_VERUS").is_none(), "{problem}");
-        eprintln!("SKIPPED checking the proofs: {problem}");
-        return;
-    }
+    let (_, version) = verus(&command, &["--version"])
+        .unwrap_or_else(|e| panic!("can't run {command}: {e}"));
+    assert!(version.contains(VERSION.trim()), "the proofs are for {VERSION}, not\n{version}");
     let krate = ["--crate-type=lib", "--crate-name=bloop", "--edition=2024", "bloop/src/lib.rs"];
     for args in [&["--no-cheating", "spec/main.rs"][..], &krate] {
         let (accepted, output) = verus(&command, args).unwrap();
@@ -52,7 +45,7 @@ fn verus_accepts_the_proofs() {
 #[test]
 fn the_proofs_assume_nothing() {
     let mut unchecked = Vec::new();
-    for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+    for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../bloop/src")).unwrap() {
         let path = file.unwrap().path();
         let Ok(text) = fs::read_to_string(&path) else { continue }; // a directory
         for cheat in ["assume(", "admit(", "assume_specification", "verifier::external]"] {

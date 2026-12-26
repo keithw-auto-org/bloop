@@ -1,5 +1,5 @@
 [workspace]
-members = ["bloop", "ascii", "prove", "proofs"]
+members = ["bloop", "ascii", "prove", "proofs", "spec"]
 resolver = "3"
 
 # Generating proofs is slow without any optimization. This keeps debug
