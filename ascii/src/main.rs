@@ -75,7 +75,9 @@ fn verify(claims: &String, program: &String) -> Result<(), String> {
     let source = text(read(Some(claims))?).map_err(|e| named(Some(claims), "", &e))?;
     let commands = bloop::unpad(&read(Some(program))?).and_then(|bits| bloop::decode(&bits));
     let commands = commands.map_err(|e| named(Some(program), "", &e))?;
-    bloop_ascii::verify(&source, commands)
+    let count = bloop_ascii::verify(&source, commands)?;
+    println!("statements proved: {count}");
+    Ok(())
 }
 
 fn run(args: &[&String]) -> Result<(), String> {

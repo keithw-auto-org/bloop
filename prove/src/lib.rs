@@ -210,7 +210,7 @@ pub struct Prover {
     /// How to split, once it is set up.
     cases: Option<Cases>,
     /// Calls to split on as a whole. See `split_on`.
-    conditions: Option<fn(&Term) -> bool>,
+    conditions: Option<fn(&Tail) -> bool>,
 }
 
 /// What a proof by cases needs.
@@ -393,7 +393,7 @@ impl Prover {
     /// From now on, split on whether calls that `is` holds for are empty, rather
     /// than on the variables in them. This is for conditions that depend on
     /// many bits, where only the outcome matters.
-    pub fn split_on(&mut self, is: fn(&Term) -> bool) {
+    pub fn split_on(&mut self, is: fn(&Tail) -> bool) {
         self.conditions = Some(is);
     }
 
@@ -406,11 +406,9 @@ impl Prover {
         splits: &Splits,
     ) -> Option<Result<Thm, String>> {
         let is = self.conditions?;
-        let condition = [l, r].into_iter().flat_map(Term::atoms).find(|t| {
-            let head = Term { bits: Vec::new(), tail: t.tail.clone() };
-            matches!(t.tail, Tail::Call(..)) && is(&head)
-        })?;
-        let condition = Term { bits: Vec::new(), tail: condition.tail.clone() };
+        let mut calls = [l, r].into_iter().flat_map(Term::atoms).map(|t| &t.tail);
+        let condition = calls.find(|t| matches!(t, Tail::Call(..)) && is(t))?;
+        let condition = Term { bits: Vec::new(), tail: condition.clone() };
         let vars = [l, r].into_iter().flat_map(Term::atoms).filter_map(|t| match t.tail {
             Tail::Var(x) => Some(x + 1),
             _ => None,
@@ -576,11 +574,13 @@ impl Prover {
     }
 
     /// Keep the definitions and theorems made by `body`, but discard
-    /// any simplification rules it adds when it returns.
+    /// any simplification rules it adds, and conditions to split on, when it
+    /// returns.
     pub fn with_local_rules<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
-        let count = self.rules.len();
+        let (count, conditions) = (self.rules.len(), self.conditions);
         let result = body(self);
         self.rules.truncate(count);
+        self.conditions = conditions;
         result
     }
 

@@ -54,8 +54,8 @@ fn a_program_is_checked_against_claims_in_ascii() {
     let program = parse(ASSOCIATIVE).unwrap();
     let source = spell(&encode(&claims(&program).unwrap())).unwrap();
     // A source may have only the claims, or its own proof as well.
-    verify(&source, program.clone()).unwrap();
-    verify(ASSOCIATIVE, program.clone()).unwrap();
+    assert_eq!(verify(&source, program.clone()), Ok(1));
+    assert_eq!(verify(ASSOCIATIVE, program.clone()), Ok(1));
     // The claims themselves don't prove anything.
     assert!(verify(&source, claims(&program).unwrap()).is_err());
     assert!(verify(REVERSE_TWICE, program.clone()).is_err());

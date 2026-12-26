@@ -145,3 +145,23 @@ qed t3 e 10
     let damaged = 4 * sample.len();
     assert!((damaged / 20..damaged / 2).contains(&accepted), "{accepted} of {damaged}");
 }
+
+#[test]
+fn long_atoms() {
+    // Bits and paths can have any length, and these are the longest others.
+    let long = "01".repeat(300);
+    for text in [
+        format!("define {long} {long}.v4294967295 {long}.f0 e e\n"),
+        format!("rewrite f4294967295@1 A{}\n", "BS".repeat(300)),
+        format!("rewrite t4294967295 BSSSSSSSSSSSSSSSSSSSS f4294967295@e\n"),
+    ] {
+        assert_eq!(print(&parse(&text).unwrap()), text);
+    }
+    // Numbers of thousands of digits, in one piece or not, are rejected at
+    // once. The parser itself would take very long.
+    let nines = "9".repeat(5000);
+    for atom in [format!("v{nines}"), "v1234567890x".repeat(500), nines] {
+        let error = parse(&format!("define e e e\ndefine {atom} e e\n")).unwrap_err();
+        assert!(error.contains("line 2") && error.contains("too long"), "{error}");
+    }
+}

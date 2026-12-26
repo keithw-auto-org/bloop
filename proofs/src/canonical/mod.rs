@@ -76,16 +76,21 @@ pub fn prove() -> Vec<Command> {
 
 /// Whether a term is what a number has after `INDEX_BITS` bits, given its top
 /// bit: the tail of the tail, and so on, of the others, which are v's.
-fn is_too_long(t: &Term) -> bool {
-    let mut atoms = t.atoms().skip_while(|t| matches!(t.tail, Tail::Call(TAIL, ..)));
-    let others = atoms.next().is_some_and(|t| match &t.tail {
+fn is_too_long(mut t: &Tail) -> bool {
+    let mut tails = 0;
+    while let Tail::Call(TAIL, x, _) = t {
+        if !x.bits.is_empty() {
+            return false;
+        }
+        (t, tails) = (&x.tail, tails + 1);
+    }
+    let others = match t {
         Tail::Call(UNPAIR, code, state) => {
             matches!(code.tail, Tail::Var(_)) && code.bits.is_empty() && **state == E
         }
         _ => false,
-    });
-    let tails = t.atoms().take_while(|t| matches!(t.tail, Tail::Call(TAIL, ..)));
-    others && tails.count() == INDEX_BITS - 1
+    };
+    others && tails == INDEX_BITS - 1
 }
 
 fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm) {

@@ -30,10 +30,12 @@ fn main() {
     let printer = printer::generate(&mut d);
     let number = |name: &str| printer.iter().find(|(n, _)| *n == name).unwrap().1;
     let end = d.list.len();
-    let (mut parser, states) = parser::generate(&mut d, number);
-    parser.push(("MEANING", meaning::generate(&mut d, number("NEXT"))));
+    let (parser, states) = parser::generate(&mut d, number);
+    let parser_end = d.list.len();
+    let meaning = [("MEANING", meaning::generate(&mut d, number("NEXT")))];
     write("printer.bin", &bloop::pack(&bloop::encode(&d.list[..end])));
-    write("definitions.bin", &bloop::pack(&bloop::encode(&d.list)));
+    write("parser.bin", &bloop::pack(&bloop::encode(&d.list[..parser_end])));
+    write("meaning.bin", &bloop::pack(&bloop::encode(&d.list)));
 
     // The printer prints its own definitions.
     let mut bloop = run::Runner::new(&d.list[..end]);
@@ -41,7 +43,7 @@ fn main() {
     assert!(!text.contains(&0), "the printer rejects its own definitions");
     write("printer.bloop", &text);
 
-    let functions = printer.iter().chain(&parser);
+    let functions = printer.iter().chain(&parser).chain(&meaning);
     let functions = functions.map(|(name, f)| format!("pub const {name}: u32 = {f};\n"));
     let states = states.iter().map(|(name, code)| format!("pub const {name}: &str = {code:?};\n"));
     let all = format!(

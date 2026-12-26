@@ -80,7 +80,10 @@ fn shows_and_verifies_claims() {
     fs::write(&claims, run(&["claims"], example.as_bytes()).unwrap()).unwrap();
     fs::write(&program, run(&["to-binary"], example.as_bytes()).unwrap()).unwrap();
     assert_eq!(fs::read_to_string(&claims).unwrap().lines().count(), 2);
-    assert_eq!(run(&["verify", &claims, &program], b"").unwrap(), b"");
+    assert_eq!(run(&["verify", &claims, &program], b"").unwrap(), b"statements proved: 1\n");
+    // Claiming nothing is no mistake, but it shows.
+    fs::write(&claims, "").unwrap();
+    assert_eq!(run(&["verify", &claims, &program], b"").unwrap(), b"statements proved: 0\n");
 
     fs::write(&claims, "define e e e\n").unwrap();
     let error = run(&["verify", &claims, &program], b"").unwrap_err();

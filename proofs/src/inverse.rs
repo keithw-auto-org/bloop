@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn a_tag_has_a_left_inverse() {
-        let lib = bloop_ascii::definitions();
+        let lib = bloop_ascii::parser_definitions();
         let keep = lib.len();
         let mut p = Prover::new(lib);
         Strings::new(&mut p);

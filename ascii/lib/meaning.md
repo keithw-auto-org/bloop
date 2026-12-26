@@ -31,6 +31,8 @@ parses `claims.bloop`, applies `MEANING`, and has `bloop::check_claims` check
 that `program.bin` proves the result. It has to be accepted by the checker, its
 functions have to start with the same ones, and each statement has to be among
 its `qed`s. It may define more functions and state more, as proofs often do.
+Then the command says how many statements were proved, which is worth a look:
+a file that claims nothing is proved by any program.
 
 It doesn't matter where the program comes from. If it is wrong, it isn't
 accepted, or doesn't state what was claimed.

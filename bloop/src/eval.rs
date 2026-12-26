@@ -262,7 +262,7 @@ impl<'a> Machine<'a> {
 
     /// Unfolds the call `fN a b`, for a normal term `a`, if `a`'s shape is
     /// known. There were `thunks` thunks before `b` was made.
-    fn apply(&mut self, f: u32, mut a: Id, mut b: Arg, thunks: usize) -> Control {
+    fn apply(&mut self, f: u32, mut a: Id, mut b: Arg, mut thunks: usize) -> Control {
         let plan = *self.memo.leaps.plan_for(f);
         if plan.copies {
             if let Node::Bit(..) = self.store.node(a) {
@@ -271,50 +271,50 @@ impl<'a> Machine<'a> {
             }
         }
         let [base, step0, step1] = self.defs[f as usize];
-        let (body, v0, needs_b) = match self.store.node(a) {
-            Node::E => (base, a, false),
-            Node::Bit(false, rest) => (step0, rest, plan.strict[0]),
-            Node::Bit(true, rest) => (step1, rest, plan.strict[1]),
-            // The call is stuck, once its second argument is normal.
-            Node::Var(_) | Node::Call(..) => {
-                self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
-                self.stack.push(Frame::Stuck(f, a));
-                return self.force(b);
+        // A leap may lead to the same function again, and so to another leap.
+        // This is where a state machine written in Bloop runs. Only the first
+        // call is looked up and remembered.
+        let mut first = true;
+        loop {
+            let (body, v0, needs_b) = match self.store.node(a) {
+                Node::E => (base, a, false),
+                Node::Bit(false, rest) => (step0, rest, plan.strict[0]),
+                Node::Bit(true, rest) => (step1, rest, plan.strict[1]),
+                // The call is stuck, once its second argument is normal.
+                Node::Var(_) | Node::Call(..) => {
+                    self.more |= self.making.is_some() && self.store.node(a) == Node::Var(1);
+                    self.stack.push(Frame::Stuck(f, a));
+                    return self.force(b);
+                }
+            };
+            let call = match b {
+                Arg::Value(b) if first => Some((f, a, b)),
+                _ => None,
+            };
+            if let Some(v) = call.and_then(|call| self.memo.calls.get(&call)) {
+                return Return(v);
             }
-        };
-        let call = match b {
-            Arg::Value(b) => Some((f, a, b)),
-            Arg::Lazy(_) => None,
-        };
-        if let Some(v) = call.and_then(|call| self.memo.calls.get(&call)) {
-            return Return(v);
-        }
-        let (code, v0, v1) = match self.leap(f, a, b) {
-            // To leap, it takes the value of b. Get that only if the body is
-            // certain to need it as well.
-            Step::Need if needs_b => {
-                self.stack.push(Frame::Needed(f, a, thunks));
-                return self.force(b);
-            }
-            Step::Unfold | Step::Need => (body, v0, b),
-            Step::Leap(code, v0, v1) => (code, v0, v1),
-            Step::Again(mut out, mut next) => {
-                // Take one leap after another, as long as they lead to more.
-                // This is where a state machine written in Bloop runs.
-                self.remember(call, thunks);
-                loop {
+            let (code, v0, v1) = match self.leap(f, a, b) {
+                // To leap, it takes the value of b. Get that only if the body is
+                // certain to need it as well.
+                Step::Need if needs_b => {
+                    self.stack.push(Frame::Needed(f, a, thunks));
+                    return self.force(b);
+                }
+                Step::Unfold | Step::Need => (body, v0, b),
+                Step::Leap(code, v0, v1) => (code, v0, v1),
+                Step::Again(out, next) => {
+                    self.remember(call, thunks);
                     self.copy(out);
                     (a, b) = next;
-                    match self.leap(f, a, b) {
-                        Step::Again(more, after) => (out, next) = (more, after),
-                        _ => return self.apply(f, a, b, self.thunks.len()),
-                    }
+                    (first, thunks) = (false, self.thunks.len());
+                    continue;
                 }
-            }
-        };
-        self.remember(call, thunks);
-        self.bindings.push(Bindings { v0, v1 });
-        Eval(code, Some(self.bindings.len() - 1))
+            };
+            self.remember(call, thunks);
+            self.bindings.push(Bindings { v0, v1 });
+            return Eval(code, Some(self.bindings.len() - 1));
+        }
     }
 
     /// Puts the leading bits of `t` in front of the next result.

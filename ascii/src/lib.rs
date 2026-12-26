@@ -30,7 +30,10 @@ pub const PRINTER: &str = include_str!(concat!(env!("OUT_DIR"), "/printer.bloop"
 pub const PACKED_PRINTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/printer.bin"));
 
 /// The printer, and then the parser, in the binary format.
-const PACKED_DEFINITIONS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/definitions.bin"));
+const PACKED_PARSER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/parser.bin"));
+
+/// The same, and then the function that says what a program claims.
+const PACKED_MEANING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/meaning.bin"));
 
 fn unpack(packed: &[u8]) -> Vec<Command> {
     let bits = bloop::unpad(packed).expect("the generated definitions are padded");
@@ -42,9 +45,15 @@ pub fn printer_definitions() -> Vec<Command> {
     unpack(PACKED_PRINTER)
 }
 
-/// The definitions of the printer, and then the parser.
-pub fn definitions() -> Vec<Command> {
-    unpack(PACKED_DEFINITIONS)
+/// The definitions of the printer, and then the parser. What is proved about
+/// those doesn't depend on any that come after.
+pub fn parser_definitions() -> Vec<Command> {
+    unpack(PACKED_PARSER)
+}
+
+/// The same, and then the function that says what a program claims.
+pub fn meaning_definitions() -> Vec<Command> {
+    unpack(PACKED_MEANING)
 }
 
 /// The functions that these define, by number. The documents in `lib` describe
@@ -63,9 +72,14 @@ pub use functions::PRINT;
 /// that of those programs together: that is proved too (see
 /// `joining_statement` in the `proofs` crate).
 pub fn parse(text: &str) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&definitions());
+    let mut bloop = Runner::new(&parser_definitions());
     let mut commands = Vec::new();
     for (i, line) in text.split_inclusive('\n').enumerate() {
+        // The reader is careless, and would work out a number of any length, only
+        // for it to be rejected. That can take very long.
+        if has_long_atom(line) {
+            return Err(format!("line {}: not canonical ASCII: an atom is too long", i + 1));
+        }
         // The parser gives a 1 and then the program, or nothing.
         let parsed = bloop.call(PARSE, text_bits(line.as_bytes()));
         let Some((_, program)) = parsed.split_first() else {
@@ -75,6 +89,16 @@ pub fn parse(text: &str) -> Result<Vec<Command>> {
         commands.extend(bloop::decode(program)?);
     }
     Ok(commands)
+}
+
+/// Whether a line has an atom that is longer than any in canonical ASCII can
+/// be. Only bits and paths can have any length. After any bits, the longest
+/// atoms are like `f4294967295@e`.
+fn has_long_atom(line: &str) -> bool {
+    line.trim_end_matches('\n').split(' ').any(|atom| {
+        let rest = atom.trim_start_matches(['0', '1']);
+        rest.len() > 13 && !rest.bytes().all(|b| matches!(b, b'A' | b'B' | b'S'))
+    })
 }
 
 /// What a line that isn't canonical may have been meant to be, for an error
@@ -102,13 +126,16 @@ pub fn check(text: &str) -> Result<()> {
 /// `qed`s, where each `qed` cites t0 instead of the theorem that states it.
 /// This runs the Bloop function that defines what canonical ASCII means.
 pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&definitions());
+    let mut bloop = Runner::new(&meaning_definitions());
     bloop::decode(&bloop.call(MEANING, bloop::encode(program)))
 }
 
-/// Checks that `program` proves what `source` claims, in canonical ASCII.
-pub fn verify(source: &str, program: Vec<Command>) -> Result<()> {
-    bloop::check_claims(&claims(&parse(source)?)?, program)
+/// Checks that `program` proves what `source` claims, in canonical ASCII, and
+/// gives the number of statements that it claims.
+pub fn verify(source: &str, program: Vec<Command>) -> Result<usize> {
+    let claims = claims(&parse(source)?)?;
+    bloop::check_claims(&claims, program)?;
+    Ok(claims.iter().filter(|cmd| matches!(cmd, Command::Qed(..))).count())
 }
 
 /// The canonical ASCII text of a program, given as its bits. Fails if the bits

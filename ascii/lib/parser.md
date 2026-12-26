@@ -9,7 +9,9 @@ certificate proves" in `printer.md`):
    program that was printed.
 2. Whatever it accepts, the printer prints as that text again.
 
-`bloop_ascii::parse` runs it, one line at a time. Its definitions come after
+`bloop_ascii::parse` runs it, one line at a time. First it rejects lines with
+an atom longer than any canonical one, because the parser would work out a
+number of any length before rejecting it. Its definitions come after
 the printer's, and `build/parser.rs` generates them. They aren't meant to be
 read as Bloop: the two theorems say all that matters about them.
 

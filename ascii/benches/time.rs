@@ -35,5 +35,17 @@ fn parse(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, check, print, parse);
+fn claims(c: &mut Criterion) {
+    let mut group = c.benchmark_group("claims");
+    group.sample_size(10);
+    let large = workloads::large();
+    group.bench_function("claims_large", |b| b.iter(|| bloop_ascii::claims(&large).unwrap()));
+    let [claims, program] = workloads::many_claims(10_000);
+    group.bench_function("many_claims", |b| {
+        b.iter(|| bloop::check_claims(&claims, program.clone()).unwrap());
+    });
+    group.finish();
+}
+
+criterion_group!(benches, check, print, parse, claims);
 criterion_main!(benches);

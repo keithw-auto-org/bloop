@@ -1,6 +1,7 @@
 //! The programs the benchmarks check or print, each as its encoded bits, so
 //! that only that is measured, from decoding on.
 
+use bloop::{Command, Eqn, Fact, Step, Term};
 use bloop_ascii::{PRINTER, certificate, parse};
 use std::fmt::Write;
 
@@ -63,6 +64,22 @@ rewrite f1 0 f2 0000000000000000000000000000000000000000 e B
 qed t4 f1 0 f2 0000000000000000000000000000000000000000 e e
 ";
 
+/// A large program, to find what it claims.
+pub fn large() -> Vec<Command> {
+    bloop::decode(&rewrites(2000, 2000)).unwrap()
+}
+
+/// Many statements, and a program that proves them in the opposite order.
+pub fn many_claims(count: u32) -> [Vec<Command>; 2] {
+    let state = |theorem, x| Command::Qed(Eqn::Thm(theorem), Term::var(x), Term::var(x));
+    let claims = (0..count).map(|x| state(0, x)).collect();
+    let prove = |x| {
+        let fact = Fact::Term(Term::var(x));
+        [Command::Rewrite(fact, vec![Step::B], None), state(count - 1 - x, x)]
+    };
+    [claims, (0..count).rev().flat_map(prove).collect()]
+}
+
 /// Over eight bits, f2 uses the value of one recursive call twice.
 const SHARED_CALL: &str = "\
 define v1 v1 v1
@@ -77,9 +94,14 @@ rewrite f2 0000000100000001000000010000000100000001000000010000000100000001\
 0000000100000001000000010000000100000001000000010000000100000001 e B
 ";
 
-/// Texts to parse: those that the first two of `prints` have.
+/// Texts to parse. For a small one, most of the time goes to starting up.
 pub fn parses() -> Vec<(&'static str, String)> {
-    [("parse_500_rewrites", rewrites(500, 500)), ("parse_2000_rewrites", rewrites(2000, 2000))]
+    let small = encode(REVERSE_TWICE);
+    [
+        ("parse_small_proof", small),
+        ("parse_500_rewrites", rewrites(500, 500)),
+        ("parse_2000_rewrites", rewrites(2000, 2000)),
+    ]
         .map(|(name, program)| (name, bloop_ascii::spell(&program).unwrap()))
         .into()
 }

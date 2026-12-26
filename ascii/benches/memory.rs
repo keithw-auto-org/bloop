@@ -53,4 +53,7 @@ fn main() {
     report(programs(workloads::prints()), |program| drop(bloop_ascii::spell(program)));
     let texts = workloads::parses().into_iter().map(|(name, text)| (name, 8 * text.len(), text));
     report(texts, |text| drop(bloop_ascii::parse(text).unwrap()));
+    let large = workloads::large();
+    let bits = bloop::encode(&large).len();
+    report([("claims_large", bits, large)], |program| drop(bloop_ascii::claims(program).unwrap()));
 }

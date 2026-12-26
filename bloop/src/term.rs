@@ -5,14 +5,14 @@
 //! does with a term recurses on its nesting.
 
 /// A term: its leading bits, first to last, then what follows them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct Term {
     pub bits: Vec<bool>,
     pub tail: Tail,
 }
 
 /// What follows a term's leading bits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub enum Tail {
     /// The empty string.
     E,
@@ -87,6 +87,16 @@ impl Term {
         }
     }
 
+    /// The first atom.
+    fn first(&self) -> (&[bool], Head) {
+        let head = match self.tail {
+            Tail::E => Head::E,
+            Tail::Var(x) => Head::Var(x),
+            Tail::Call(f, ..) => Head::Call(f),
+        };
+        (&self.bits, head)
+    }
+
     /// This term and all its calls' arguments, in Polish notation's order: each
     /// one's first atom is the next atom of the whole.
     pub fn atoms(&self) -> impl Iterator<Item = &Term> {
@@ -117,6 +127,24 @@ pub enum Head {
     Var(u32),
     /// The function `fN`, whose arguments follow.
     Call(u32),
+}
+
+impl PartialEq for Term {
+    /// Two terms are the same if their atoms are, in order.
+    fn eq(&self, other: &Term) -> bool {
+        self.atoms().map(Term::first).eq(other.atoms().map(Term::first))
+    }
+}
+
+impl PartialEq for Tail {
+    fn eq(&self, other: &Tail) -> bool {
+        match (self, other) {
+            (Tail::E, Tail::E) => true,
+            (Tail::Var(x), Tail::Var(y)) => x == y,
+            (Tail::Call(f, a, b), Tail::Call(g, c, d)) => f == g && a == c && b == d,
+            _ => false,
+        }
+    }
 }
 
 impl Drop for Term {

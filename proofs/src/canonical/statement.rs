@@ -51,7 +51,7 @@ pub(super) fn injective_statement() -> [Term; 2] {
 /// What every certificate starts with: the printer, the parser, and the binary
 /// grammar.
 pub(super) fn definitions() -> (Vec<Command>, u32) {
-    let mut prefix = bloop_ascii::definitions();
+    let mut prefix = bloop_ascii::parser_definitions();
     let accept = grammar::append_to(&mut prefix);
     (prefix, accept)
 }

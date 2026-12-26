@@ -743,3 +743,37 @@ fn a_program_proves_claims_about_its_first_functions() {
     refused(&late, bare.clone(), "without a definition");
     refused(&bare, bare.clone(), "claims don't have proofs");
 }
+
+#[test]
+fn deep_claims_need_no_stack() {
+    // Calls nested in their first or second arguments, all stuck on a variable,
+    // so that the term is its own normal form.
+    let deep = |first: bool, end: u32| {
+        (0..100_000).fold(var(end), |t, _| {
+            if first { call(0, t, e()) } else { call(0, var(1), t) }
+        })
+    };
+    for first in [true, false] {
+        // A definition and a statement, with these at the bottom.
+        let program = |defined, stated| {
+            let t = || deep(first, stated);
+            vec![
+                Command::Define([var(1), var(1), var(1)]),
+                Command::Define([e(), deep(first, defined), e()]),
+                Command::Rewrite(Fact::Term(t()), vec![Step::B], None),
+                Command::Qed(Eqn::Thm(0), t(), t()),
+            ]
+        };
+        let claims = |defined, stated| {
+            let mut claims = program(defined, stated);
+            claims.remove(2);
+            claims
+        };
+        assert_eq!(check_claims(&claims(1, 5), program(1, 5)), Ok(()));
+        let error = check_claims(&claims(1, 5), program(0, 5)).unwrap_err();
+        assert!(error.contains("aren't the ones"), "{error}");
+        let error = check_claims(&claims(1, 5), program(1, 6)).unwrap_err();
+        assert!(error.contains("doesn't state claim 0"), "{error}");
+        assert!(deep(first, 1) == deep(first, 1) && deep(first, 1) != deep(first, 0));
+    }
+}
