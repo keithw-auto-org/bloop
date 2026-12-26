@@ -71,6 +71,8 @@ fn the_proofs_assume_nothing() {
         "fn new() -> LinkFinder",
         // This stops the program.
         "fn too_many_terms() -> !",
+        // Remembered results. Nothing is proved with them yet.
+        "pub struct Memo",
         "struct Finder(Index)",
         "struct LinkFinder(Index)",
     ]);
