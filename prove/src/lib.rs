@@ -150,6 +150,20 @@ fn stuck_on(t: &Term, vars: &mut Vec<u32>) {
     }
 }
 
+/// `t` with the variable `x` in place of each `call`.
+fn replace_all(t: &Term, call: &Term, x: u32) -> Term {
+    if t.tail == call.tail {
+        return Term::var(x).after(t.bits.clone());
+    }
+    match &t.tail {
+        Tail::Call(f, a, b) => {
+            let [a, b] = [a, b].map(|part| replace_all(part, call, x));
+            Term::call(*f, a, b).after(t.bits.clone())
+        }
+        _ => t.clone(),
+    }
+}
+
 /// The first variable that `splits` allows splitting on and that calls in
 /// `terms` are stuck on, and the splits allowed after that.
 fn next_split(terms: &[&Term], splits: &Splits) -> Option<(u32, Vec<(u32, u32)>)> {
@@ -195,6 +209,8 @@ pub struct Prover {
     statements: HashMap<Vec<u8>, Thm>,
     /// How to split, once it is set up.
     cases: Option<Cases>,
+    /// Calls to split on as a whole. See `split_on`.
+    conditions: Option<fn(&Term) -> bool>,
 }
 
 /// What a proof by cases needs.
@@ -223,6 +239,7 @@ impl Prover {
             theorems: HashMap::new(),
             statements: HashMap::new(),
             cases: None,
+            conditions: None,
         };
         for cmd in program {
             let Command::Define(bodies) = cmd else { panic!("not a definition") };
@@ -373,6 +390,38 @@ impl Prover {
         Ok(self.trans(&t, &on_r))
     }
 
+    /// From now on, split on whether calls that `is` holds for are empty, rather
+    /// than on the variables in them. This is for conditions that depend on
+    /// many bits, where only the outcome matters.
+    pub fn split_on(&mut self, is: fn(&Term) -> bool) {
+        self.conditions = Some(is);
+    }
+
+    /// Proves `equal l r = 1` for the first such call in it, if there is one:
+    /// for any string x in its place, by cases on x.
+    fn same_by_condition(
+        &mut self,
+        cases: &Cases,
+        [l, r]: [&Term; 2],
+        splits: &Splits,
+    ) -> Option<Result<Thm, String>> {
+        let is = self.conditions?;
+        let condition = [l, r].into_iter().flat_map(Term::atoms).find(|t| {
+            let head = Term { bits: Vec::new(), tail: t.tail.clone() };
+            matches!(t.tail, Tail::Call(..)) && is(&head)
+        })?;
+        let condition = Term { bits: Vec::new(), tail: condition.tail.clone() };
+        let vars = [l, r].into_iter().flat_map(Term::atoms).filter_map(|t| match t.tail {
+            Tail::Var(x) => Some(x + 1),
+            _ => None,
+        });
+        let x = vars.max().unwrap_or(0);
+        let [l, r] = [l, r].map(|side| replace_all(side, &condition, x));
+        let splits = [&[(x, 1)], splits].concat();
+        let t = self.same_by_cases(cases, &l, &r, &splits);
+        Some(t.map(|t| self.inst(&t, &[(x, condition)])))
+    }
+
     /// Proves `equal l r = 1`, splitting on variables as `splits` allows.
     fn same_by_cases(
         &mut self,
@@ -385,6 +434,13 @@ impl Prover {
         let t = self.simp(&equal);
         if *t.r == lit("1", &E) {
             return Ok(t);
+        }
+        if let Tail::Call(f, a, b) = &t.r.tail {
+            if *f == cases.equal {
+                if let Some(same) = self.same_by_condition(cases, [a, b], splits) {
+                    return same.map(|same| self.trans(&t, &same));
+                }
+            }
         }
         let (x, left) = next_split(&[&t.r], splits)
             .ok_or_else(|| format!("stuck at\n  {}", show(&t.r)))?;

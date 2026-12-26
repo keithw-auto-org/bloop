@@ -23,6 +23,9 @@ symbols! {
     PathS, PathS0, PathS1, Path, Path0, Path1, Just,
 }
 
+/// The most bits that an index has.
+pub const INDEX_BITS: usize = 32;
+
 /// The number of bits in a symbol's code.
 pub const SYMBOL_BITS: usize = 5;
 const _: () = assert!(Sym::Err as usize == 0 && SYMBOLS.len() <= 1 << SYMBOL_BITS);

@@ -46,14 +46,6 @@ fn doc_examples() {
 }
 
 #[test]
-fn printer_indices_are_not_limited_to_u32() {
-    // The numeral for 2^32 is 32 zeros followed by one. Supply raw bits
-    // because neither the Rust parser nor Command can represent this index.
-    let program = format!("01 0 10 {}11 0 11 00 1", "10".repeat(32));
-    prints_bits(&program, b"rewrite v4294967296 B\n");
-}
-
-#[test]
 fn malformed_programs_print_an_error_byte() {
     // Either one-bit prefix of a command gives the same error output.
     prints_bits("0", b"\0");
@@ -109,19 +101,14 @@ fn exact_output_can_contain_nul_but_canonical_text_cannot() {
 }
 
 #[test]
-fn joining_also_works_when_the_decoder_stops() {
-    let line = "define e e e\n";
-    let prefix = encode(&parse(line).unwrap());
-    let mut program = prefix.repeat(4);
-    // An index too large to decode, followed by another command.
-    let wide = format!("0010{}1100000", "10".repeat(32));
-    program.extend(wide.bytes().map(|b| b == b'1'));
-    program.extend_from_slice(&prefix);
-    assert!(decode(&program).is_err());
-    let expected = format!("{}define v4294967296 e e\n{line}", line.repeat(4));
-    assert_eq!(spell(&program).unwrap(), expected);
-    check_printed(&program, expected.as_bytes()).unwrap();
-
-    program.push(false);
-    assert!(spell(&program).is_err());
+fn an_index_has_at_most_32_bits() {
+    // `define vN e e`, for the largest N and the next number. The printer
+    // prints that one's digits before the error shows.
+    let with = |numeral: &str| {
+        let index: String = numeral.chars().flat_map(|b| ['1', b]).chain(['0']).collect();
+        format!("00 10 {index} 00 00")
+    };
+    prints_bits(&with(&"1".repeat(32)), b"define v4294967295 e e\n");
+    prints_bits(&with(&format!("{}1", "0".repeat(32))), b"define v4294967296\0");
+    prints_bits(&with(&"1".repeat(40)), b"define v1099511627775\0");
 }

@@ -47,8 +47,9 @@ mod statement;
 
 use crate::inverse::{given, injective_from_left_inverse};
 use crate::strings::{Strings, and, yes};
-use bloop::Command;
-use bloop_ascii::functions::{EQUAL, PRINT};
+use bloop::{Command, Tail, Term};
+use bloop_ascii::functions::{EQUAL, PRINT, TAIL, UNPAIR};
+use bloop_ascii::symbols::INDEX_BITS;
 use bloop_prove::*;
 
 pub use statement::{check, check_text};
@@ -77,7 +78,22 @@ pub fn prove() -> Vec<Command> {
     p.finish(count).program
 }
 
+/// Whether a term is what a number has after `INDEX_BITS` bits, given its top
+/// bit: the tail of the tail, and so on, of the others, which are v's.
+fn is_too_long(t: &Term) -> bool {
+    let mut atoms = t.atoms().skip_while(|t| matches!(t.tail, Tail::Call(TAIL, ..)));
+    let others = atoms.next().is_some_and(|t| match &t.tail {
+        Tail::Call(UNPAIR, code, state) => {
+            matches!(code.tail, Tail::Var(_)) && code.bits.is_empty() && **state == E
+        }
+        _ => false,
+    });
+    let tails = t.atoms().take_while(|t| matches!(t.tail, Tail::Call(TAIL, ..)));
+    others && tails.count() == INDEX_BITS - 1
+}
+
 fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (u32, Thm, Thm, Thm) {
+    p.split_on(is_too_long);
     let n = numerals::Numerals::new(p, s);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
     numerals::decimal_is_nul_free(p);

@@ -88,20 +88,15 @@ pub fn check(text: &str) -> Result<()> {
 /// printer. Fails if the bits aren't a well-formed program.
 pub fn spell(program: &[bool]) -> Result<String> {
     let mut printer = Printer::new(printer_definitions(), PRINT);
-    let (mut text, mut rest, mut error) = (Vec::new(), program, None);
+    let malformed = |why: &str| format!("not a well-formed program: {why}");
+    let (mut text, mut rest) = (Vec::new(), program);
     while !rest.is_empty() {
-        // If what is left can't be decoded, print it all. It may still be
-        // well-formed, with a number that is too large for the checker.
-        let (command, after) = bloop::split_first(rest).unwrap_or_else(|e| {
-            error = Some(e);
-            (rest, &[])
-        });
+        let (command, after) = bloop::split_first(rest).map_err(|e| malformed(&e))?;
         text.extend(printer.print(command));
         rest = after;
     }
     if text.contains(&0) {
-        let why = error.unwrap_or("the printer rejects it".into());
-        return Err(format!("not a well-formed program: {why}"));
+        return Err(malformed("the printer rejects it"));
     }
     String::from_utf8(text).map_err(|_| "the printer printed something other than ASCII".into())
 }

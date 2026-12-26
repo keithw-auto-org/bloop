@@ -99,7 +99,7 @@ fn non_canonical_text_is_rejected() {
         "define e e e ; comment\n".into(),      // a comment
         "rewrite e B f0@2\n".into(),            // no such case
         "rewrite e AX\n".into(),                // not a path
-        "qed t0 v4294967296 e\n".into(),        // beyond u32, as in the checker
+        "qed t0 v4294967296 e\n".into(),        // an index of 33 bits
         "Define e e e\n".into(),                // not a keyword
     ] {
         assert!(parse(&bad).is_err(), "accepted {bad:?}");

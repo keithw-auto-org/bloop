@@ -7,8 +7,8 @@
 //! symbol on top says what to print, and what to replace it with. `Rule` has
 //! those two for every symbol and bit, and they are all there is to the format.
 
-use crate::decimal::{AND, APPEND, DECIMAL, NOT, TAIL};
-use crate::symbols::{SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
+use crate::decimal::{AND, APPEND, DECIMAL, DROP, NOT, TAIL};
+use crate::symbols::{INDEX_BITS, SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 use bloop::{Command, Term};
 use std::collections::HashMap;
 
@@ -121,8 +121,11 @@ impl Helpers {
         let after = d.define_rec(|n| {
             [E, append(and(V1, call(n, V0, E)), and(not(V1), V0)), call(n, V0, not(V1))]
         });
-        // nonempty if the index code x has no trailing 0
-        let accok = d.define(E, lit("1", E), call(starts1, V0, E));
+        // nonempty if the index code x is for a number that an index can be:
+        // zero, or one with at most 32 bits, whose last bit is a 1. That bit
+        // comes first here, after its marker.
+        let too_long = call(DROP, lit(&"1".repeat(INDEX_BITS), E), call(unpair, V0, lit("1", E)));
+        let accok = d.define(E, lit("1", E), and(call(starts1, V0, E), not(too_long)));
         Helpers { starts0, starts1, equal, revapp, unpair, after, accok }
     }
 
@@ -157,7 +160,7 @@ impl Helpers {
             IdxM if b => push(&[IdxD]),
             IdxM => {
                 // It is complete. Print it in decimal, and go on with what is
-                // below it, unless its last bit was a 0.
+                // below it, unless its last bit was a 0, or it is too long.
                 let numeral = call(self.revapp, call(self.unpair, V0, E), E);
                 let ok = || call(self.accok, V0, E);
                 Rule {

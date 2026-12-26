@@ -63,16 +63,10 @@ fn says_what_is_wrong() {
     assert!(error("to-ascii", b"").contains("end-of-program marker"));
     // `define e`, cut off: the bits 00 00, then the end marker.
     assert!(error("to-ascii", &[0b0001_0000]).contains("not a well-formed program"));
-    assert!(run(&[], b"").unwrap_err().contains("usage"));
-    assert!(run(&["to-morse"], b"").unwrap_err().contains("usage"));
-}
-
-#[test]
-fn numbers_have_no_limit() {
-    // `define v4294967296 e e`, whose index is too large for the checker. The
-    // Bloop printer has no such limit.
+    // `define v4294967296 e e`, whose index has 33 bits.
     let bits = format!("0010{}1100000", "10".repeat(32));
     let program: Vec<bool> = bits.bytes().map(|b| b == b'1').collect();
-    let binary = bloop::pack(&program);
-    assert_eq!(run(&["to-ascii"], &binary).unwrap(), b"define v4294967296 e e\n");
+    assert!(error("to-ascii", &bloop::pack(&program)).contains("index too large"));
+    assert!(run(&[], b"").unwrap_err().contains("usage"));
+    assert!(run(&["to-morse"], b"").unwrap_err().contains("usage"));
 }

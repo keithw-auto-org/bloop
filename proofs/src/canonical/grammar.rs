@@ -5,8 +5,8 @@
 //! conversion, or ASCII parser.
 
 use bloop::{Command, Term};
-use bloop_ascii::functions::{AFTER, APPEND, EQUAL};
-use bloop_ascii::symbols::{SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
+use bloop_ascii::functions::{AFTER, AND, APPEND, DROP, EQUAL, NOT, UNPAIR};
+use bloop_ascii::symbols::{INDEX_BITS, SYMBOL_BITS, SYMBOLS, Sym, Sym::*, stack_code};
 
 const E: Term = Term::e();
 const X: Term = Term::var(0);
@@ -32,9 +32,14 @@ fn define(program: &mut Vec<Command>, bodies: [Term; 3]) -> u32 {
 
 /// A partial index records its bits, newest first, as (1 b)* 0.
 /// The first pair holds the most significant bit seen so far.
-/// At the terminator allow zero (no pairs) or a most significant 1.
+/// At the terminator allow zero (no pairs) or a most significant 1, followed
+/// by at most `INDEX_BITS - 1` more pairs.
 fn end_index(program: &mut Vec<Command>) -> u32 {
-    let nonempty = define(program, [reject(), reject(), Term::call(AFTER, X, E)]);
+    let most = Term::literal(vec![true; INDEX_BITS - 1]);
+    let too_many = Term::call(DROP, most, Term::call(UNPAIR, X, E));
+    let below = Term::call(AND, Term::call(NOT, too_many.clone(), E), Term::call(AFTER, X, E));
+    let checked = Term::call(APPEND, below, Term::call(AND, too_many, reject()));
+    let nonempty = define(program, [reject(), reject(), checked]);
     define(program, [reject(), X, Term::call(nonempty, X, E)])
 }
 
@@ -156,6 +161,22 @@ mod tests {
             }
         }
         assert!(accepted > 500, "only {accepted} are well-formed");
+    }
+
+    #[test]
+    fn long_indices_are_read_as_the_checker_does() {
+        // `define vN e e`, for numbers N of about 32 bits.
+        let mut grammar = Grammar::new();
+        for bits in 0..40 {
+            let power = [vec![false; bits], vec![true]].concat();
+            for numeral in [vec![true; bits], vec![false; bits], power] {
+                let index = numeral.iter().flat_map(|&b| [true, b]).chain([false]);
+                let start = [false, false, true, false].into_iter();
+                let program: Vec<bool> = start.chain(index).chain([false; 4]).collect();
+                let ok = numeral.len() <= INDEX_BITS && numeral.last() != Some(&false);
+                assert_eq!((grammar.accepts(&program), decodes(&program)), (ok, ok), "{numeral:?}");
+            }
+        }
     }
 
     #[test]

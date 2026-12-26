@@ -38,8 +38,7 @@ each command, including the last. The empty program prints nothing.
 
 This is a syntactic condition. For example, `rewrite e S` has a spelling
 even though the checker requires the first step to select a side.
-Indices in Bloop are unbounded. The Rust parser covers the subset whose
-indices fit in `u32`.
+An index has at most 32 bits, so the largest number is 4294967295.
 
 On other inputs the result contains a NUL byte. For instance, both
 one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
@@ -161,8 +160,8 @@ Three more symbols aren't in the table:
 - **`IDXM` and `IDXD`** read an index. The bits so far are on the stack below
   them, as an index code, the most recent first. On a 1, `IDXM` becomes
   `IDXD`, which adds the next bit and becomes `IDXM` again. On a 0, the index
-  is complete: it is printed in decimal, and taken off. If its last bit was a
-  0, it isn't canonical, so that is an error instead.
+  is complete: it is printed in decimal, and taken off. It is an error instead
+  if its last bit was a 0, or if it has more than 32 bits.
 - **`ERR`** is for a program that is malformed. It replaces the whole stack
   and stays there, so that `FINAL` prints 0x00.
 
@@ -203,7 +202,7 @@ of `decimal.bloop` too.
 | `f20 x p` | `REVAPP` | x reversed, followed by p |
 | `f21 x e` | `UNPAIR` | the bits of an index code x |
 | `f22 x e` | `AFTER` | what follows an index code x |
-| `f23 x e` | `ACCOK` | nonempty if the index code x has no trailing 0 |
+| `f23 x e` | `ACCOK` | nonempty if the index code x has at most 32 bits, and no trailing 0 |
 | `f24`–`f70` | `SAY`, the last | what to print, for an input bit and then the stack |
 | `f71`–`f125` | `NEXT`, the last | the new stack, for the same |
 | `f126 e p` | `FINAL` | the text printed at the end of a program, with stack p |

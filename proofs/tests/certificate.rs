@@ -115,9 +115,11 @@ fn exercise_recognizers(program: &[Command]) {
     binary(vec![false; 9], false);
     // `rewrite e`, with an empty path.
     binary("0100000".bytes().map(|b| b == b'1').collect(), false);
-    // The numeral for 2^32 still has a perfectly good binary spelling.
-    let wide = format!("01010{}11011001", "10".repeat(32));
-    binary(wide.bytes().map(|b| b == b'1').collect(), true);
+    // Rewriting the variable numbered 2^31, and 2^32, which has 33 bits.
+    for (zeros, ok) in [(31, true), (32, false)] {
+        let program = format!("01010{}11011001", "10".repeat(zeros));
+        binary(program.bytes().map(|b| b == b'1').collect(), ok);
+    }
     // An index with a trailing zero in a define command.
     binary("00101000000".bytes().map(|b| b == b'1').collect(), false);
 }

@@ -5,7 +5,7 @@
 //! rejected canonical text, or misread it, that text couldn't be used. The
 //! proof shows that the Bloop functions do neither, so this compares them.
 
-use bloop::{Checker, Command, Tail, Term, decode, encode};
+use bloop::{Checker, Command, Tail, Term, encode};
 use bloop_ascii::{PRINTER, parse, spell};
 use bloop_proofs::canonical::prove;
 use std::sync::LazyLock;
@@ -106,13 +106,12 @@ fn the_rust_parser_agrees_with_bloop() {
 }
 
 #[test]
-fn numbers_have_no_limit_in_bloop() {
-    // The one known difference: canonical ASCII has no largest number, but
-    // the Rust parser, like the checker, stops at 32 bits.
+fn both_have_the_same_largest_number() {
     let mut bloop = Bloop::new(&PROOF);
-    let (largest, too_large) = ("define v4294967295 e e\n", "define v4294967296 e e\n");
-    assert_eq!(rust(largest.as_bytes()), bloop.parse(largest.as_bytes()));
-    assert!(rust(largest.as_bytes()).is_some());
-    let program = bloop.parse(too_large.as_bytes()).expect("it is canonical");
-    assert!(decode(&program).is_err() && rust(too_large.as_bytes()).is_none());
+    for (number, ok) in [("4294967295", true), ("4294967296", false), ("99999999999", false)] {
+        let text = format!("define v{number} e e\n");
+        let program = bloop.parse(text.as_bytes());
+        assert_eq!(program.is_some(), ok, "{text}");
+        assert_eq!(rust(text.as_bytes()), program);
+    }
 }
