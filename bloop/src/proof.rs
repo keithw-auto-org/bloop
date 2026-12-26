@@ -6,6 +6,9 @@ use crate::language::{
 };
 use crate::{Case, Command, Eqn, Fact, Head, Step, Tail, Term, unambiguous as unique};
 use vstd::arithmetic::power2::{lemma_pow2_pos, lemma_pow2_unfold, pow2};
+use crate::rules::{Bindings, matching, subst};
+use crate::soundness::{extends, matching_works};
+use crate::store::no_variables;
 use vstd::prelude::*;
 
 verus! {
@@ -953,6 +956,125 @@ proof fn program_goes_on(p: language::Program, read: language::Program, rest: Bi
             assert(more[i] == p[i + 1]);
         }
         program_goes_on(more, read.drop_first(), rest);
+    }
+}
+
+// --------------------------------------------- Matching and substitution
+
+/// A term's size, counting every bit, variable and call.
+pub open spec fn size(t: language::Term) -> nat
+    decreases t,
+{
+    match t {
+        language::Term::E | language::Term::Var(_) => 1,
+        language::Term::Bit(_, rest) => 1 + size(*rest),
+        language::Term::Call(_, a, b) => 1 + size(*a) + size(*b),
+    }
+}
+
+pub proof fn size_with_bits(bits: Bits, end: language::Term)
+    ensures size(with_bits(bits, end)) == bits.len() + size(end),
+    decreases bits.len(),
+{
+    if bits.len() > 0 { size_with_bits(bits.drop_first(), end); }
+}
+
+/// A term has only one way to be some bits and then something else.
+pub proof fn same_lead(a: Bits, b: Bits, s: language::Term, t: language::Term)
+    requires with_bits(a, s) == with_bits(b, t), !(s is Bit), !(t is Bit),
+    ensures a == b, s == t,
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 {
+        same_lead(a.drop_first(), b.drop_first(), s, t);
+        assert(a =~= seq![a[0]] + a.drop_first());
+        assert(b =~= seq![b[0]] + b.drop_first());
+    } else {
+        assert(a =~= b);
+    }
+}
+
+pub proof fn subst_with_bits(bits: Bits, end: language::Term, bindings: Bindings)
+    ensures subst(with_bits(bits, end), bindings) == with_bits(bits, subst(end, bindings)),
+    decreases bits.len(),
+{
+    if bits.len() > 0 { subst_with_bits(bits.drop_first(), end, bindings); }
+}
+
+pub proof fn subst_closed(t: language::Term, bindings: Bindings)
+    requires no_variables(t),
+    ensures subst(t, bindings) == t,
+    decreases t,
+{
+    match t {
+        language::Term::Bit(_, rest) => subst_closed(*rest, bindings),
+        language::Term::Call(_, a, b) => {
+            subst_closed(*a, bindings);
+            subst_closed(*b, bindings);
+        }
+        _ => {}
+    }
+}
+
+/// A term without variables matches itself.
+pub proof fn matches_itself(t: language::Term, bindings: Bindings)
+    requires no_variables(t),
+    ensures matching(t, t, bindings) == Some(bindings),
+    decreases t,
+{
+    match t {
+        language::Term::Bit(_, rest) => matches_itself(*rest, bindings),
+        language::Term::Call(_, a, b) => {
+            matches_itself(*a, bindings);
+            matches_itself(*b, bindings);
+        }
+        _ => {}
+    }
+}
+
+/// With the bindings that a match gives, or more, it matches without any new ones.
+pub proof fn matches_with_more(p: language::Term, t: language::Term, some: Bindings, more: Bindings)
+    requires
+        matching(p, t, some) is Some,
+        extends(more, matching(p, t, some).unwrap()),
+    ensures matching(p, t, more) == Some(more),
+    decreases p,
+{
+    match (p, t) {
+        (language::Term::Var(n), _) => {
+            assert(matching(p, t, some).unwrap().dom().contains(n));
+        }
+        (language::Term::Bit(_, p), language::Term::Bit(_, u)) => matches_with_more(*p, *u, some, more),
+        (language::Term::Call(_, p, q), language::Term::Call(_, u, v)) => {
+            let first = matching(*p, *u, some).unwrap();
+            matching_works(*q, *v, first);
+            let second = matching(*q, *v, first).unwrap();
+            assert(extends(more, first)) by {
+                assert forall|n: u32| #[trigger] first.dom().contains(n)
+                    implies more.dom().contains(n) && more[n] == first[n] by {
+                    assert(second.dom().contains(n));
+                }
+            }
+            matches_with_more(*p, *u, some, more);
+            matches_with_more(*q, *v, first, more);
+        }
+        _ => {}
+    }
+}
+
+pub proof fn still_matches(p: language::Term, t: language::Term, some: Bindings, more: Bindings)
+    requires matching(p, t, some) == Some(some), extends(more, some),
+    ensures matching(p, t, more) == Some(more),
+{
+    matches_with_more(p, t, some, more);
+}
+
+pub proof fn matches_again(p: language::Term, t: language::Term, some: Bindings)
+    ensures matching(p, t, some) matches Some(more) ==> matching(p, t, more) == Some(more),
+{
+    if let Some(more) = matching(p, t, some) {
+        assert(extends(more, more));
+        matches_with_more(p, t, some, more);
     }
 }
 

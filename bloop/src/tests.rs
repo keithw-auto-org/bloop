@@ -175,7 +175,7 @@ fn collecting_keeps_exactly_what_roots_need() {
         s.add(d);
         roots.push(s.add(k));
     }
-    let moved = s.collect(roots.iter().copied());
+    let moved = s.collect(&roots.to_vec());
     // Nothing is left but the kept terms and their parts...
     let mut fresh = Store::default();
     kept.iter().for_each(|t| _ = fresh.add(t));
@@ -201,7 +201,7 @@ fn the_memo_survives_a_collection() {
     for keep_result in [true, false] {
         let (mut s, mut memo) = (s.clone(), memo.clone());
         let roots = def.into_iter().chain([old]).chain(keep_result.then_some(v));
-        let moved = s.collect(roots);
+        let moved = s.collect(&roots.into_iter().collect());
         memo.update(&moved);
         let def = def.map(|t| moved.get(t).unwrap());
         let result = normalize(&mut s, &[def], &mut memo, moved.get(old).unwrap());
@@ -223,7 +223,7 @@ fn the_memo_forgets_collected_terms() {
     let old = s.add(&term(8));
     assert_eq!(normalize(&mut s, &[def], &mut memo, old), s.add(&normal(8)));
     let v9 = s.var(9);
-    let moved = s.collect(def.into_iter().chain([empty, v9]));
+    let moved = s.collect(&def.into_iter().chain([empty, v9]).collect());
     memo.update(&moved);
     assert_eq!(moved.get(v9), Some(v8), "v9 took over v8's index");
     let new = s.add(&term(9));
@@ -520,7 +520,7 @@ fn leaps_change_nothing() {
             if round % 10 == 9 {
                 // Collect everything but the definitions and the leaps.
                 let roots: Vec<Id> = defs.iter().flatten().copied().collect();
-                let moved = s.collect(roots.into_iter().chain(with.leaps.roots()));
+                let moved = s.collect(&roots.into_iter().chain(with.leaps.roots()).collect());
                 for t in defs.iter_mut().flatten() {
                     *t = moved.get(*t).unwrap();
                 }

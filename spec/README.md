@@ -39,19 +39,23 @@ This is about the code that runs. The contracts and proofs are part of its
 source, and nothing of them is left when it is compiled. `bloop/src/proof.rs` says
 what each Rust value stands for in terms of `language.rs`.
 
-Most of the store of terms, `bloop/src/store.rs`, is proved too. Each id stands
-for one term, as `at` says, and keeps standing for it as the store grows. Adding
-a term, writing one out, looking at its root, moving leading bits, following a
-path, and filling the hole that leaves all do what they should. `bloop/src/words.rs`
-has the arithmetic of bits packed in words.
+The store of terms, `bloop/src/store.rs`, is proved too. Each id stands for one
+term, as `at` says, and keeps standing for it as the store grows. Every operation
+that the rules need does what they say: adding a term and writing one out,
+looking at its root, moving leading bits, following a path and filling the hole
+that leaves, matching, and substitution. What a collection keeps still stands for
+the same terms. `bloop/src/words.rs` has the arithmetic of bits packed in words.
 
-The store finds terms with a hash table that isn't proved. It checks whatever
-the table says, so a mistake there could only make it store a term twice.
+The store finds things with hash tables that aren't proved. It checks whatever
+they say, so a mistake there could only make it store or do something twice.
+
+A few functions of the store aren't proved. `count_calls` and `shares_nothing` only
+help to decide what is fast. `all` and `rebuild` are for checking commands, and
+belong with those.
 
 ## What isn't proved yet
 
-- **That the checker follows the rules.** In the store, matching, substitution and
-  collection are left, and then the evaluator and the commands.
+- **That the checker follows the rules.** The evaluator and the commands are left.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness

@@ -63,12 +63,17 @@ fn the_proofs_assume_nothing() {
     }
     unchecked.sort();
     assert_eq!(unchecked, [
+        // Hash tables, whose answers the store checks: `LinkFinder` and `Finder`.
+        "fn add(&mut self, key: &(Id, Id), keys: &Vec<(Id, Id)>)",
+        "fn clear(&mut self)",
         // The text of an error message.
         "fn error(why: &str) -> String",
-        // The hash table, whose answers the store checks.
+        "fn find(&self, key: &(Id, Id), keys: &Vec<(Id, Id)>) -> Option<u32>",
         "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
+        "fn new() -> LinkFinder",
         // This stops the program.
         "fn too_many_terms() -> !",
         "struct Finder(Index)",
+        "struct LinkFinder(Index)",
     ]);
 }
