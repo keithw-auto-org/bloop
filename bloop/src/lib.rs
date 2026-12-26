@@ -16,6 +16,7 @@ mod leap;
 mod proof;
 mod store;
 mod term;
+mod words;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,12 @@ use vstd::prelude::*;
 #[cfg(verus_only)]
 #[path = "../../spec/language.rs"]
 mod language;
+#[cfg(verus_only)]
+#[path = "../../spec/rules.rs"]
+mod rules;
+#[cfg(verus_only)]
+#[path = "../../spec/soundness.rs"]
+mod soundness;
 #[cfg(verus_only)]
 #[path = "../../spec/unambiguous.rs"]
 mod unambiguous;

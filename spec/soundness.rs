@@ -9,17 +9,17 @@ verus! {
 // ------------------------------------------------------ Values of terms
 
 /// `vars`, but with the value x for the variable n.
-spec fn with(vars: Values, n: u32, x: Bits) -> Values {
+pub open spec fn with(vars: Values, n: u32, x: Bits) -> Values {
     |m: u32| if m == n { x } else { vars(m) }
 }
 
 /// The values that the variables stand for after a substitution.
-spec fn under(fs: Functions, bindings: Bindings, vars: Values) -> Values {
+pub open spec fn under(fs: Functions, bindings: Bindings, vars: Values) -> Values {
     |n: u32| if bindings.dom().contains(n) { value(fs, bindings[n], vars) } else { vars(n) }
 }
 
 /// A term's value depends only on those of its variables.
-proof fn same_vars(fs: Functions, t: Term, vars: Values, others: Values)
+pub proof fn same_vars(fs: Functions, t: Term, vars: Values, others: Values)
     requires forall|n: u32| #[trigger] vars(n) == #[trigger] others(n),
     ensures value(fs, t, vars) == value(fs, t, others),
     decreases t,
@@ -35,7 +35,7 @@ proof fn same_vars(fs: Functions, t: Term, vars: Values, others: Values)
 }
 
 /// Without v0 in a term, the value of v0 doesn't matter.
-proof fn same_but_v0(fs: Functions, t: Term, vars: Values, others: Values)
+pub proof fn same_but_v0(fs: Functions, t: Term, vars: Values, others: Values)
     requires !has_v0(t), forall|n: u32| n != 0 ==> #[trigger] vars(n) == #[trigger] others(n),
     ensures value(fs, t, vars) == value(fs, t, others),
     decreases t,
@@ -51,7 +51,7 @@ proof fn same_but_v0(fs: Functions, t: Term, vars: Values, others: Values)
 }
 
 /// Substituting in a term is the same as changing what its variables stand for.
-proof fn subst_value(fs: Functions, t: Term, bindings: Bindings, vars: Values)
+pub proof fn subst_value(fs: Functions, t: Term, bindings: Bindings, vars: Values)
     ensures value(fs, subst(t, bindings), vars) == value(fs, t, under(fs, bindings, vars)),
     decreases t,
 {
@@ -66,7 +66,7 @@ proof fn subst_value(fs: Functions, t: Term, bindings: Bindings, vars: Values)
 }
 
 /// A part of a definition has the value that it has as a term.
-proof fn body_value(fs: Functions, f: nat, x: Bits, p: Bits, t: Term, step: bool, vars: Values)
+pub proof fn body_value(fs: Functions, f: nat, x: Bits, p: Bits, t: Term, step: bool, vars: Values)
     requires
         valid_body(t, f, step),
         step ==> x.len() > 0 && vars(0) == x.drop_first(),
@@ -87,7 +87,7 @@ proof fn body_value(fs: Functions, f: nat, x: Bits, p: Bits, t: Term, step: bool
 // --------------------------------------------------- Adding a function
 
 /// Another function doesn't change those before it.
-proof fn same_call(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits)
+pub proof fn same_call(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits)
     requires f < fs.len(),
     ensures call(fs.push(d), f, x, p) == call(fs, f, x, p),
     decreases f, x.len(), 1nat, Term::E,
@@ -103,7 +103,7 @@ proof fn same_call(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits)
     }
 }
 
-proof fn same_body(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits, t: Term)
+pub proof fn same_body(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits, t: Term)
     requires f < fs.len(),
     ensures body(fs.push(d), f, x, p, t) == body(fs, f, x, p, t),
     decreases f, x.len(), 0nat, t,
@@ -123,7 +123,7 @@ proof fn same_body(fs: Functions, d: Definition, f: nat, x: Bits, p: Bits, t: Te
     }
 }
 
-proof fn same_value(fs: Functions, d: Definition, t: Term, vars: Values)
+pub proof fn same_value(fs: Functions, d: Definition, t: Term, vars: Values)
     requires valid_term(t, fs.len()),
     ensures value(fs.push(d), t, vars) == value(fs, t, vars),
     decreases t,
@@ -141,13 +141,13 @@ proof fn same_value(fs: Functions, d: Definition, t: Term, vars: Values)
 
 // ------------------------------------------------------------ Matching
 
-spec fn extends(more: Bindings, bindings: Bindings) -> bool {
+pub open spec fn extends(more: Bindings, bindings: Bindings) -> bool {
     forall|n: u32| #[trigger] bindings.dom().contains(n)
         ==> more.dom().contains(n) && more[n] == bindings[n]
 }
 
 /// Matching only adds bindings, and with them the pattern becomes the term.
-proof fn matching_works(pattern: Term, t: Term, bindings: Bindings)
+pub proof fn matching_works(pattern: Term, t: Term, bindings: Bindings)
     requires matching(pattern, t, bindings) is Some,
     ensures
         extends(matching(pattern, t, bindings).unwrap(), bindings),
@@ -173,7 +173,7 @@ proof fn matching_works(pattern: Term, t: Term, bindings: Bindings)
 }
 
 /// What a true equation turns a term into has the same value.
-proof fn apply_value(fs: Functions, eqn: Equation, t: Term, vars: Values)
+pub proof fn apply_value(fs: Functions, eqn: Equation, t: Term, vars: Values)
     requires is_true(fs, eqn.l, eqn.r), apply(eqn, t) is Some,
     ensures value(fs, apply(eqn, t).unwrap(), vars) == value(fs, t, vars),
 {
@@ -193,7 +193,7 @@ proof fn apply_value(fs: Functions, eqn: Equation, t: Term, vars: Values)
 }
 
 /// Replacing a part by one with the same value keeps the value of the whole.
-proof fn replace_value(fs: Functions, t: Term, path: Seq<Step>, new: Term, vars: Values)
+pub proof fn replace_value(fs: Functions, t: Term, path: Seq<Step>, new: Term, vars: Values)
     requires
         part(t, path) is Some,
         value(fs, part(t, path).unwrap(), vars) == value(fs, new, vars),
@@ -213,12 +213,12 @@ proof fn replace_value(fs: Functions, t: Term, path: Seq<Step>, new: Term, vars:
 
 // ----------------------------------------------------------- Unfolding
 
-spec fn valid_functions(fs: Functions) -> bool {
+pub open spec fn valid_functions(fs: Functions) -> bool {
     forall|n: int| 0 <= n < fs.len() ==> valid_definition(#[trigger] fs[n], n as nat)
 }
 
 /// Unfolding a call keeps its value.
-proof fn unfold_value(fs: Functions, t: Term, vars: Values)
+pub proof fn unfold_value(fs: Functions, t: Term, vars: Values)
     requires valid_functions(fs), unfold(fs, t) is Some,
     ensures value(fs, unfold(fs, t).unwrap(), vars) == value(fs, t, vars),
 {
@@ -239,7 +239,7 @@ proof fn unfold_value(fs: Functions, t: Term, vars: Values)
     }
 }
 
-proof fn unfolds_value(fs: Functions, s: Term, t: Term, n: nat, vars: Values)
+pub proof fn unfolds_value(fs: Functions, s: Term, t: Term, n: nat, vars: Values)
     requires valid_functions(fs), unfolds_in(fs, s, t, n),
     ensures value(fs, s, vars) == value(fs, t, vars),
     decreases n,
@@ -262,14 +262,14 @@ proof fn unfolds_value(fs: Functions, s: Term, t: Term, n: nat, vars: Values)
 
 /// The claim of an induction for a string x: f's value for it, and for what p
 /// stands for, is t's, whatever the other variables are.
-spec fn claim(fs: Functions, f: u32, p: Term, t: Term, x: Bits) -> bool {
+pub open spec fn claim(fs: Functions, f: u32, p: Term, t: Term, x: Bits) -> bool {
     forall|vars: Values| call(fs, f as nat, x, #[trigger] value(fs, p, vars))
         == value(fs, t, with(vars, 0, x))
 }
 
 /// With t in place of the recursive calls, a step has the value of f's own, if
 /// the claim holds for the rest of the string.
-proof fn hypothesis_value(
+pub proof fn hypothesis_value(
     fs: Functions, f: u32, p: Term, t: Term, x: Bits, body_: Term, step: bool, vars: Values,
 )
     requires
@@ -309,7 +309,7 @@ proof fn hypothesis_value(
 }
 
 /// The claim holds for every string.
-proof fn induction(fs: Functions, f: u32, p: Term, t: Term, x: Bits)
+pub proof fn induction(fs: Functions, f: u32, p: Term, t: Term, x: Bits)
     requires
         valid_functions(fs),
         (f as int) < fs.len(),
@@ -360,7 +360,7 @@ proof fn induction(fs: Functions, f: u32, p: Term, t: Term, x: Bits)
 }
 
 /// A base doesn't call its own function at all.
-proof fn base_passes_v1(t: Term, n: nat, f: u32)
+pub proof fn base_passes_v1(t: Term, n: nat, f: u32)
     requires valid_body(t, n, false), f as nat == n,
     ensures passes_v1(t, f),
     decreases t,
@@ -378,16 +378,16 @@ proof fn base_passes_v1(t: Term, n: nat, f: u32)
 // ------------------------------------------------------------ The rules
 
 /// Everything known is well-formed and true.
-spec fn good(s: State) -> bool {
+pub open spec fn good(s: State) -> bool {
     &&& valid_functions(s.functions)
     &&& forall|n: int| 0 <= n < s.theorems.len() ==> good_equation(s.functions, #[trigger] s.theorems[n])
 }
 
-spec fn good_equation(fs: Functions, eqn: Equation) -> bool {
+pub open spec fn good_equation(fs: Functions, eqn: Equation) -> bool {
     valid_term(eqn.l, fs.len()) && valid_term(eqn.r, fs.len()) && is_true(fs, eqn.l, eqn.r)
 }
 
-proof fn valid_in_a_term(t: Term, n: nat, step: bool, count: nat)
+pub proof fn valid_in_a_term(t: Term, n: nat, step: bool, count: nat)
     requires valid_body(t, n, step), n < count,
     ensures valid_term(t, count),
     decreases t,
@@ -403,7 +403,7 @@ proof fn valid_in_a_term(t: Term, n: nat, step: bool, count: nat)
 }
 
 /// A function's own equations, and the theorems, are good.
-proof fn lookup_good(s: State, eqn: Eqn)
+pub proof fn lookup_good(s: State, eqn: Eqn)
     requires good(s), lookup(s, eqn) is Some,
     ensures good_equation(s.functions, lookup(s, eqn).unwrap()),
 {
@@ -430,7 +430,7 @@ proof fn lookup_good(s: State, eqn: Eqn)
     }
 }
 
-proof fn says_good(s: State, fact: Fact)
+pub proof fn says_good(s: State, fact: Fact)
     requires good(s), says(s, fact) is Some,
     ensures good_equation(s.functions, says(s, fact).unwrap()),
 {
@@ -441,7 +441,7 @@ proof fn says_good(s: State, fact: Fact)
 
 // Every way of making a term from valid ones gives a valid one.
 
-proof fn subst_valid(t: Term, bindings: Bindings, count: nat)
+pub proof fn subst_valid(t: Term, bindings: Bindings, count: nat)
     requires
         valid_term(t, count),
         forall|n: u32| #[trigger] bindings.dom().contains(n) ==> valid_term(bindings[n], count),
@@ -458,7 +458,7 @@ proof fn subst_valid(t: Term, bindings: Bindings, count: nat)
     }
 }
 
-proof fn matching_valid(pattern: Term, t: Term, bindings: Bindings, count: nat)
+pub proof fn matching_valid(pattern: Term, t: Term, bindings: Bindings, count: nat)
     requires
         valid_term(t, count),
         matching(pattern, t, bindings) is Some,
@@ -478,7 +478,7 @@ proof fn matching_valid(pattern: Term, t: Term, bindings: Bindings, count: nat)
     }
 }
 
-proof fn part_valid(t: Term, path: Seq<Step>, count: nat)
+pub proof fn part_valid(t: Term, path: Seq<Step>, count: nat)
     requires valid_term(t, count), part(t, path) is Some,
     ensures valid_term(part(t, path).unwrap(), count),
     decreases path.len(),
@@ -494,7 +494,7 @@ proof fn part_valid(t: Term, path: Seq<Step>, count: nat)
     }
 }
 
-proof fn replace_valid(t: Term, path: Seq<Step>, new: Term, count: nat)
+pub proof fn replace_valid(t: Term, path: Seq<Step>, new: Term, count: nat)
     requires valid_term(t, count), valid_term(new, count),
     ensures valid_term(replace(t, path, new), count),
     decreases path.len(),
@@ -510,7 +510,7 @@ proof fn replace_valid(t: Term, path: Seq<Step>, new: Term, count: nat)
     }
 }
 
-proof fn unfold_valid(fs: Functions, t: Term)
+pub proof fn unfold_valid(fs: Functions, t: Term)
     requires valid_functions(fs), valid_term(t, fs.len()), unfold(fs, t) is Some,
     ensures valid_term(unfold(fs, t).unwrap(), fs.len()),
 {
@@ -533,7 +533,7 @@ proof fn unfold_valid(fs: Functions, t: Term)
     }
 }
 
-proof fn unfolds_valid(fs: Functions, s: Term, t: Term, n: nat)
+pub proof fn unfolds_valid(fs: Functions, s: Term, t: Term, n: nat)
     requires valid_functions(fs), valid_term(s, fs.len()), unfolds_in(fs, s, t, n),
     ensures valid_term(t, fs.len()),
     decreases n,
@@ -554,7 +554,7 @@ proof fn unfolds_valid(fs: Functions, s: Term, t: Term, n: nat)
 }
 
 /// Rewriting keeps a term valid, and keeps its value.
-proof fn rewritten_good(s: State, term: Term, path: Seq<Step>, how: Option<Eqn>, t: Term)
+pub proof fn rewritten_good(s: State, term: Term, path: Seq<Step>, how: Option<Eqn>, t: Term)
     requires good(s), valid_term(term, s.functions.len()), rewritten(s, term, path, how, t),
     ensures valid_term(t, s.functions.len()), is_true(s.functions, term, t),
 {
@@ -595,7 +595,7 @@ proof fn rewritten_good(s: State, term: Term, path: Seq<Step>, how: Option<Eqn>,
 }
 
 /// Every command keeps all that is known true.
-proof fn allowed_good(s: State, command: Command, t: State)
+pub proof fn allowed_good(s: State, command: Command, t: State)
     requires good(s), allowed(s, command, t),
     ensures good(t),
 {
@@ -656,7 +656,7 @@ proof fn allowed_good(s: State, command: Command, t: State)
     }
 }
 
-proof fn more_functions(t: Term, count: nat, more: nat)
+pub proof fn more_functions(t: Term, count: nat, more: nat)
     requires valid_term(t, count), count <= more,
     ensures valid_term(t, more),
     decreases t,
@@ -672,7 +672,7 @@ proof fn more_functions(t: Term, count: nat, more: nat)
 }
 
 /// What is true stays true when a function is added.
-proof fn still_true(fs: Functions, d: Definition, l: Term, r: Term)
+pub proof fn still_true(fs: Functions, d: Definition, l: Term, r: Term)
     requires valid_term(l, fs.len()), valid_term(r, fs.len()), is_true(fs, l, r),
     ensures is_true(fs.push(d), l, r),
 {
@@ -684,7 +684,7 @@ proof fn still_true(fs: Functions, d: Definition, l: Term, r: Term)
 }
 
 /// What a program states is true, and what was known stays true, to the end.
-proof fn runs_good(s: State, program: Program, end: State)
+pub proof fn runs_good(s: State, program: Program, end: State)
     requires good(s), runs(s, program, end),
     ensures
         good(end),

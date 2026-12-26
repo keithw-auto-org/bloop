@@ -46,21 +46,36 @@ fn verus_accepts_the_proofs() {
 }
 
 /// `--no-cheating` refuses derived code too, so the crate can't use that.
+///
+/// Some code isn't checked, and is marked `external_body`. That is fine as long as
+/// it promises nothing, because then nothing is proved with it.
 #[test]
 fn the_proofs_assume_nothing() {
-    let mut found = Vec::new();
+    let mut unchecked = Vec::new();
     for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
         let path = file.unwrap().path();
         let Ok(text) = fs::read_to_string(&path) else { continue }; // a directory
-        let lines: Vec<&str> = text.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            let cheats =
-                ["assume(", "admit(", "external_body", "assume_specification", "verifier::external]"];
-            if cheats.iter().any(|cheat| line.contains(cheat)) {
-                found.push(format!("{} {}", line.trim(), lines[i + 1].trim()));
+        for cheat in ["assume(", "admit(", "assume_specification", "verifier::external]"] {
+            assert!(!text.contains(cheat), "{cheat} in {path:?}");
+        }
+        for (i, _) in text.match_indices("#[verifier::external_body]") {
+            // What it is, up to its body or its end.
+            let item = text[i..].split(['{', ';']).next().unwrap();
+            for promise in ["ensures", "requires", "proof fn", "spec fn"] {
+                assert!(!item.contains(promise), "a promise that isn't checked: {item}");
             }
+            let name = item.lines().map(str::trim).find(|line| !line.starts_with("#[")).unwrap();
+            unchecked.push(name.to_string());
         }
     }
-    // This makes the text of an error message, and has no contract.
-    assert_eq!(found, ["#[verifier::external_body] fn error(why: &str) -> String {"]);
+    unchecked.sort();
+    assert_eq!(unchecked, [
+        // The text of an error message.
+        "fn error(why: &str) -> String",
+        // The hash table, whose answers the store checks.
+        "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
+        // This stops the program.
+        "fn too_many_terms() -> !",
+        "struct Finder(Index)",
+    ]);
 }
