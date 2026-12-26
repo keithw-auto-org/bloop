@@ -167,7 +167,7 @@ spec fn shape_ok(shape: Shape, count: nat) -> bool {
 spec fn entry_ok(entries: Seq<Entry>, i: int) -> bool {
     let t = entry_term(entries, i as nat);
     &&& shape_ok(entries[i].shape, i as nat)
-    &&& entries[i].closed ==> no_variables(t)
+    &&& entries[i].closed == no_variables(t)
     &&& valid_term(t, entries[i].fns as nat)
 }
 
@@ -309,7 +309,7 @@ impl Store {
             ({
                 let e = self.entries@.last();
                 shape_ok(e.shape, before.len()) && match e.shape {
-                    Shape::E => e.fns == 0,
+                    Shape::E => e.closed && e.fns == 0,
                     Shape::Var(_) => !e.closed && e.fns == 0,
                     Shape::Block(_, rest) => e.closed == before[rest as int].closed
                         && e.fns == before[rest as int].fns,
@@ -510,7 +510,7 @@ impl Store {
     /// Whether `t` has no variables.
     pub fn is_closed(&self, t: Id) -> (closed: bool)
         requires self.ok(), self.has(t),
-        ensures closed ==> no_variables(self.at(t)),
+        ensures closed == no_variables(self.at(t)),
     {
         proof {
             assert(entry_ok(self.entries@, t.entry as int));
@@ -2172,7 +2172,7 @@ proof fn for_each_part(before: Seq<Entry>, now: Seq<Entry>, a: Id, count: nat)
         before[a.entry as int].fns <= count,
     ensures ({
         let t = with_bits(marked(a.bits as nat), entry_term(now, a.entry as nat));
-        valid_term(t, count) && (before[a.entry as int].closed ==> no_variables(t))
+        valid_term(t, count) && before[a.entry as int].closed == no_variables(t)
     }),
 {
     let t = entry_term(now, a.entry as nat);

@@ -53,13 +53,16 @@ A few functions of the store aren't proved. `count_calls` and `shares_nothing` o
 help to decide what is fast. `all` and `rebuild` are for checking commands, and
 belong with those.
 
+The evaluator, `bloop/src/eval.rs`, is proved to give the normal form that the
+rules ask for, if it finishes. It evaluates arguments only when they are needed,
+remembers results, and leaps over several bits at once with what it worked out
+before (`bloop/src/leap.rs`). `eval.rs` says what term everything in its machine stands
+for, and `unfolding.rs` has the facts about the rules that justify the shortcuts.
+When a leap is worth making isn't proved, since that only affects speed.
+
 ## What isn't proved yet
 
-- **That the checker follows the rules.** The evaluator and the commands are left.
-  `bloop/src/unfolding.rs` has the facts that justify the evaluator's shortcuts.
-  `bloop/src/eval.rs` says what everything in the evaluator's machine stands for.
-  Remembered results are proved to be right, and so is evaluating a piece of code.
-  Handing results to the stack, unfolding calls, and leaps are left.
+- **That the commands follow the rules.** That is the last part of the checker.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness

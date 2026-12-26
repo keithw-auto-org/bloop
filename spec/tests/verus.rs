@@ -51,35 +51,42 @@ fn the_proofs_assume_nothing() {
         }
         for (i, _) in text.match_indices("#[verifier::external_body]") {
             // What it is, up to its body or its end.
-            let item = text[i..].split(['{', ';']).next().unwrap();
+            // Those are at the end of a line, unlike the `;` in a type like `[Id; 2]`.
+            let end = text[i..].find("{\n").into_iter().chain(text[i..].find(";\n")).min();
+            let item = &text[i..i + end.unwrap()];
             for promise in ["ensures", "requires", "proof fn", "spec fn"] {
                 assert!(!item.contains(promise), "a promise that isn't checked: {item}");
             }
-            let name = item.lines().map(str::trim).find(|line| !line.starts_with("#[")).unwrap();
+            let name = item.trim_end().lines().map(str::trim).find(|line| !line.starts_with("#[")).unwrap();
             unchecked.push(name.to_string());
         }
     }
     unchecked.sort();
     assert_eq!(unchecked, [
         // Hash tables, whose answers are checked: a `Finder` in `store.rs` and one
-        // in `table.rs`, and a `LinkFinder`.
+        // in `table.rs`, a `LinkFinder`, and a `CallFinder`.
         "fn add(&mut self, key: &(Id, Id), keys: &Vec<(Id, Id)>)",
+        // Whether leaps may help, which only affects speed.
+        "fn calls_itself_once(store: &Store, n: u32, steps: [Id; 2]) -> bool",
+        "fn clear(&mut self)",
         "fn clear(&mut self)",
         "fn clear(&mut self)",
         // The text of an error message.
         "fn error(why: &str) -> String",
         "fn find(&self, key: &(Id, Id), keys: &Vec<(Id, Id)>) -> Option<u32>",
         "fn find<K: Key>(&self, key: &K, keys: &Vec<K>) -> Option<u32>",
+        "fn find_or_add(&mut self, call: &Call, known: &Vec<Known>) -> Option<u32>",
         "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
         "fn find_or_add<K: Key>(&mut self, key: &K, keys: &Vec<K>) -> Option<u32>",
-        // Leaps. Nothing is proved with them yet.
-        "fn limit_leaps(leaps: &mut Leaps)",
         "fn new() -> Finder",
         "fn new() -> LinkFinder",
+        // Whether a leap would repeat work, and whether an argument may be
+        // evaluated early. These only affect speed too.
+        "fn shares_nothing(store: &Store, t: Id) -> bool",
+        "fn strict(store: &Store, n: u32, bodies: [Id; 3]) -> [bool; 2]",
         // This stops the program.
         "fn too_many_terms() -> !",
-        "fn update_leaps(leaps: &mut Leaps, moved: &Moved)",
-        "pub struct ExLeaps(Leaps)",
+        "struct CallFinder(Index)",
         "struct Finder(Index)",
         "struct Finder(Index)",
         "struct LinkFinder(Index)",

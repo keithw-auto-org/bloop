@@ -634,7 +634,7 @@ fn which_steps_need_the_second_argument() {
     let mut memo = Memo::default();
     memo.leaps.plan(&s, &defs);
     for (f, (_, strict)) in functions.iter().enumerate() {
-        assert_eq!(memo.leaps.plan_for(f as u32).strict, *strict, "f{f}");
+        assert_eq!(memo.leaps.plan_of(f as u32).strict, *strict, "f{f}");
     }
 }
 
@@ -786,4 +786,27 @@ fn deep_claims_need_no_stack() {
         assert!(error.contains("doesn't state claim 0"), "{error}");
         assert!(deep(first, 1) == deep(first, 1) && deep(first, 1) != deep(first, 0));
     }
+}
+
+#[test]
+fn leaps_that_need_the_second_argument_are_not_given_up() {
+    // Each bit of f1's input changes its second argument, by looking at that:
+    // `f0 s` is the state after s. So a leap needs the front of it. The state
+    // is what is wanted first, since `f2 s x` looks at s before it gives x.
+    let defs = [
+        [bits("0", e()), bits("1", e()), bits("0", e())],
+        [var(1), call(2, var(1), call(1, var(0), call(0, var(1), e()))),
+            call(1, var(0), var(1))],
+        [var(1), bits("0", var(1)), bits("1", var(1))],
+    ];
+    let mut s = Store::default();
+    let defs: Vec<[Id; 3]> =
+        defs.iter().map(|bodies| bodies.each_ref().map(|t| s.add(t))).collect();
+    let count = 4000;
+    let t = s.add(&call(1, bits(&"0110100110010110".repeat(count / 16), e()), bits("0", e())));
+    let mut memo = Memo::default();
+    normalize(&mut s, &defs, &mut memo, t);
+    // Without leaps, it takes several steps for each bit.
+    let steps = memo.leaps.steps;
+    assert!(steps < count, "{steps} steps for {count} bits");
 }

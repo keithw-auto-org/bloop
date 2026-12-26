@@ -359,4 +359,181 @@ pub proof fn valid_after_bits(bits: Bits, t: Term, count: nat)
     if bits.len() > 0 { valid_after_bits(bits.drop_first(), t, count); }
 }
 
+proof fn subst_only(t: Term, bindings: Bindings)
+    requires
+        only_v0_v1(t),
+        forall|x: u32| #[trigger] bindings.dom().contains(x) ==> only_v0_v1(bindings[x]),
+    ensures only_v0_v1(subst(t, bindings)),
+    decreases t,
+{
+    match t {
+        Term::Bit(_, rest) => subst_only(*rest, bindings),
+        Term::Call(_, a, b) => {
+            subst_only(*a, bindings);
+            subst_only(*b, bindings);
+        }
+        _ => {}
+    }
+}
+
+proof fn part_only(t: Term, path: Seq<Step>, new: Term)
+    requires only_v0_v1(t), part(t, path) is Some,
+    ensures
+        only_v0_v1(part(t, path).unwrap()),
+        only_v0_v1(new) ==> only_v0_v1(replace(t, path, new)),
+    decreases path.len(),
+{
+    if path.len() > 0 {
+        let rest = path.drop_first();
+        match (path[0], t) {
+            (Step::S, Term::Bit(_, u)) => part_only(*u, rest, new),
+            (Step::A, Term::Call(_, a, _)) => part_only(*a, rest, new),
+            (Step::B, Term::Call(_, _, b)) => part_only(*b, rest, new),
+            _ => {}
+        }
+    }
+}
+
+proof fn unfolds_only(fs: Functions, s: Term, t: Term, n: nat)
+    requires crate::soundness::valid_functions(fs), only_v0_v1(s), unfolds_in(fs, s, t, n),
+    ensures only_v0_v1(t),
+    decreases n,
+{
+    if n > 0 {
+        let u = choose|u: Term| #[trigger] unfolds(fs, s, u) && unfolds_in(fs, u, t, (n - 1) as nat);
+        let path = choose|path: Seq<Step>| {
+            &&& #[trigger] part(s, path) is Some
+            &&& unfold(fs, part(s, path).unwrap()) is Some
+            &&& u == replace(s, path, unfold(fs, part(s, path).unwrap()).unwrap())
+        };
+        let old = part(s, path).unwrap();
+        let new = unfold(fs, old).unwrap();
+        part_only(s, path, new);
+        if let Term::Call(f, a, b) = old {
+            let d = fs[f as int];
+            assert(valid_definition(d, f as nat));
+            match *a {
+                Term::Bit(bit, rest) => {
+                    let body = if bit { d.step1 } else { d.step0 };
+                    body_only_v0_v1(body, f as nat, true);
+                    assert(only_v0_v1(*a) && only_v0_v1(*b));
+                    assert(only_v0_v1(Term::Bit(bit, rest)));
+                    assert(only_v0_v1(*rest));
+                    subst_only(body, map![0u32 => *rest, 1u32 => *b]);
+                }
+                _ => {
+                    body_only_v0_v1(d.base, f as nat, false);
+                    subst_only(d.base, map![1u32 => *b]);
+                }
+            }
+        }
+        unfolds_only(fs, u, t, (n - 1) as nat);
+    }
+}
+
+/// Unfolding brings in no new variables, or functions that there aren't.
+pub proof fn reaches_good(fs: Functions, s: Term, t: Term)
+    requires
+        crate::soundness::valid_functions(fs), reaches(fs, s, t),
+        valid_term(s, fs.len()), only_v0_v1(s),
+    ensures valid_term(t, fs.len()), only_v0_v1(t),
+{
+    let n = choose|n: nat| unfolds_in(fs, s, t, n);
+    crate::soundness::unfolds_valid(fs, s, t, n);
+    unfolds_only(fs, s, t, n);
+}
+
+pub proof fn body_is_good(t: Term, n: nat, step: bool, count: nat)
+    requires valid_body(t, n, step), n < count,
+    ensures only_v0_v1(t), valid_term(t, count), !step ==> !has_v0(t),
+{
+    body_only_v0_v1(t, n, step);
+    crate::soundness::valid_in_a_term(t, n, step, count);
+}
+
+/// Without v0, it doesn't matter what stands for it.
+pub proof fn subst_without_v0(t: Term, a: Term, b: Term)
+    requires !has_v0(t),
+    ensures subst(t, map![0u32 => a, 1u32 => b]) == subst(t, map![1u32 => b]),
+    decreases t,
+{
+    match t {
+        Term::Bit(_, rest) => subst_without_v0(*rest, a, b),
+        Term::Call(_, x, y) => {
+            subst_without_v0(*x, a, b);
+            subst_without_v0(*y, a, b);
+        }
+        _ => {}
+    }
+}
+
+/// A function that copies each bit gives what follows them after them.
+pub proof fn copies_bits(fs: Functions, f: u32, bits: Bits, rest: Term, b: Term)
+    requires
+        (f as int) < fs.len(),
+        crate::leap::copies_bit(f, fs[f as int].step0, false),
+        crate::leap::copies_bit(f, fs[f as int].step1, true),
+    ensures
+        reaches(fs, Term::Call(f, Box::new(with_bits(bits, rest)), Box::new(b)),
+            with_bits(bits, Term::Call(f, Box::new(rest), Box::new(b)))),
+    decreases bits.len(),
+{
+    let end = Term::Call(f, Box::new(rest), Box::new(b));
+    if bits.len() == 0 {
+        reaches_itself(fs, end);
+    } else {
+        let more = bits.drop_first();
+        let inner = with_bits(more, rest);
+        let whole = Term::Call(f, Box::new(with_bits(bits, rest)), Box::new(b));
+        let next = Term::Call(f, Box::new(inner), Box::new(b));
+        let d = fs[f as int];
+        let bindings = map![0u32 => inner, 1u32 => b];
+        let copy = Term::Call(f, Box::new(Term::Var(0)), Box::new(Term::Var(1)));
+        reveal_with_fuel(subst, 3);
+        assert(subst(copy, bindings) == next);
+        assert(unfold(fs, whole) == Some(Term::Bit(bits[0], Box::new(next))));
+        reaches_body(fs, whole);
+        copies_bits(fs, f, more, rest, b);
+        reaches_inside(fs, Step::S, Term::Bit(bits[0], Box::new(next)), next, with_bits(more, end));
+        reaches_further(fs, whole, Term::Bit(bits[0], Box::new(next)), with_bits(bits, end));
+    }
+}
+
+/// What `subst` does with v0 and v1, in the shapes that leaps have.
+pub proof fn leap_shapes(bits: Bits, a: Term, b: Term)
+    ensures ({
+        let given = map![0u32 => a, 1u32 => b];
+        &&& subst(with_bits(bits, Term::Var(0)), given) == with_bits(bits, a)
+        &&& subst(with_bits(bits, Term::Var(1)), given) == with_bits(bits, b)
+    }),
+{
+    crate::proof::subst_with_bits(bits, Term::Var(0), map![0u32 => a, 1u32 => b]);
+    crate::proof::subst_with_bits(bits, Term::Var(1), map![0u32 => a, 1u32 => b]);
+}
+
+pub proof fn bits_and_var_are_good(fs: Functions, bits: Bits, x: u32)
+    requires x <= 1,
+    ensures
+        only_v0_v1(with_bits(bits, Term::Var(x))), valid_term(with_bits(bits, Term::Var(x)), fs.len()),
+        settled(fs, with_bits(bits, Term::Var(x))),
+    decreases bits.len(),
+{
+    if bits.len() > 0 { bits_and_var_are_good(fs, bits.drop_first(), x); }
+}
+
+pub proof fn closed_is_good(t: Term)
+    requires crate::store::no_variables(t),
+    ensures only_v0_v1(t),
+    decreases t,
+{
+    match t {
+        Term::Bit(_, rest) => closed_is_good(*rest),
+        Term::Call(_, a, b) => {
+            closed_is_good(*a);
+            closed_is_good(*b);
+        }
+        _ => {}
+    }
+}
+
 } // verus!
