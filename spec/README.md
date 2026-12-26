@@ -56,6 +56,8 @@ belong with those.
 ## What isn't proved yet
 
 - **That the checker follows the rules.** The evaluator and the commands are left.
+  `bloop/src/unfolding.rs` has the facts that justify the evaluator's shortcuts, but
+  nothing about the evaluator itself yet.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness

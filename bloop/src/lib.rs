@@ -16,6 +16,8 @@ mod leap;
 mod proof;
 mod store;
 mod term;
+#[cfg(verus_only)]
+mod unfolding;
 mod words;
 
 #[cfg(test)]
