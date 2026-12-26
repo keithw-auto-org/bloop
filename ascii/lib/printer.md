@@ -77,10 +77,10 @@ Run the following from the repository root.
 
 ```sh
 cargo test --release --workspace
-cargo run --release -p bloop-proofs -- export canonical.bin
-cargo run --release -p bloop-proofs -- check canonical.bin
-cargo run --release -p bloop-proofs -- export canonical.bloop
-cargo run --release -p bloop-proofs -- check canonical.bloop
+cargo run --release -p bloop-proofs -- export canonical canonical.bin
+cargo run --release -p bloop-proofs -- check canonical canonical.bin
+cargo run --release -p bloop-proofs -- export canonical canonical.bloop
+cargo run --release -p bloop-proofs -- check canonical canonical.bloop
 ```
 
 Both commands use ASCII for filenames ending in `.bloop` and packed

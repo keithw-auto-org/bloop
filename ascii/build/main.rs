@@ -32,7 +32,7 @@ fn main() {
     let end = d.list.len();
     let (parser, states) = parser::generate(&mut d, number);
     let parser_end = d.list.len();
-    let meaning = [("MEANING", meaning::generate(&mut d, number("NEXT")))];
+    let meaning = meaning::generate(&mut d, number("NEXT"));
     write("printer.bin", &bloop::pack(&bloop::encode(&d.list[..end])));
     write("parser.bin", &bloop::pack(&bloop::encode(&d.list[..parser_end])));
     write("meaning.bin", &bloop::pack(&bloop::encode(&d.list)));

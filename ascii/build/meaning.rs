@@ -48,8 +48,9 @@ fn rule(mode: Mode, sym: Sym, b: bool) -> (&'static str, Mode) {
 }
 
 /// Adds the definitions, given the number of the printer's `NEXT`, which
-/// follows the stack, and gives the number of the main function.
-pub fn generate(d: &mut Defs, next: u32) -> u32 {
+/// follows the stack, and gives the numbers of its two tables, of the function
+/// that takes a program and a state, and of the main one.
+pub fn generate(d: &mut Defs, next: u32) -> [(&'static str, u32); 4] {
     // The state is the mode, and then the printer's stack. These say what to
     // give for an input bit and then the state, and what the next mode is.
     let row = |key: &str| {
@@ -75,5 +76,6 @@ pub fn generate(d: &mut Defs, next: u32) -> u32 {
         [E, go("0"), go("1")]
     });
     let start = lit(&format!("{}{}", Mode::Drop.code(), stack_code(&[Cmd])), E);
-    d.unary(|x| call(run, x, start.clone()))
+    let main = d.unary(|x| call(run, x, start.clone()));
+    [("MEANING_GIVE", give), ("MEANING_MODE", mode), ("MEANING_FROM", run), ("MEANING", main)]
 }

@@ -38,9 +38,9 @@
 //! matter for whether to believe the theorems.
 
 mod grammar;
-mod numerals;
+pub(crate) mod numerals;
 mod parser;
-mod printer;
+pub(crate) mod printer;
 mod statement;
 
 use crate::inverse::{given, injective_from_left_inverse};
@@ -50,7 +50,7 @@ use bloop_ascii::functions::{EQUAL, NUL_FREE, PARSE, PRINT, READ, TAIL, UNPAIR};
 use bloop_ascii::symbols::INDEX_BITS;
 use bloop_prove::*;
 
-pub use statement::{check, check_text};
+pub use statement::claims;
 use statement::{definitions, injective_statement};
 
 /// The proof: the printer, the NUL test, and the proofs of all five theorems, each
@@ -76,7 +76,7 @@ pub fn prove() -> Vec<Command> {
 
 /// Whether a term is what a number has after `INDEX_BITS` bits, given its top
 /// bit: the tail of the tail, and so on, of the others, which are v's.
-fn is_too_long(mut t: &Tail) -> bool {
+pub(crate) fn is_too_long(mut t: &Tail) -> bool {
     let mut tails = 0;
     while let Tail::Call(TAIL, x, _) = t {
         if !x.bits.is_empty() {

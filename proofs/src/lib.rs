@@ -3,5 +3,6 @@
 //! certificate proves what it should.
 
 pub mod canonical;
+pub mod meaning;
 mod inverse;
 mod strings;

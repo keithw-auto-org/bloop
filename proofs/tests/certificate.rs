@@ -1,14 +1,14 @@
 //! The certificate that `bloop-proofs export` writes, on its own.
 
 use bloop::{Checker, Command, Tail, Term};
-use bloop::{check_bytes, decode, encode, pack, unpad};
-use bloop_proofs::canonical::check;
+use bloop::{check_bytes, check_claims, decode, encode, unpad};
+use bloop_proofs::canonical::claims;
 use std::{fs, path::Path, process::Command as Process};
 
 /// Reject a panic or signal even when the file is supposed to fail.
 fn run(command: &str, path: &Path, expected: i32) {
     let mut process = Process::new(env!("CARGO_BIN_EXE_bloop-proofs"));
-    let output = process.arg(command).arg(path).output().unwrap();
+    let output = process.args([command, "canonical"]).arg(path).output().unwrap();
     assert_eq!(
         output.status.code(), Some(expected),
         "{command} {path:?}: {}", String::from_utf8_lossy(&output.stderr)
@@ -43,7 +43,7 @@ fn an_exported_certificate_stands_alone() {
 
     // A certificate for something else doesn't pass, even if its proof is right.
     let rejected = |program: Vec<Command>, why: &str| {
-        let e = check(&pack(&encode(&program))).unwrap_err();
+        let e = check_claims(&claims(), program).unwrap_err();
         assert!(e.contains(why), "{e}");
     };
     rejected(program[1..].to_vec(), "aren't the ones");
@@ -62,7 +62,7 @@ fn an_exported_certificate_stands_alone() {
     let mut unproved = program;
     let step = unproved.iter().position(|cmd| matches!(cmd, Command::Induct(..))).unwrap();
     unproved.remove(step);
-    assert!(check(&pack(&encode(&unproved))).is_err());
+    assert!(check_claims(&claims(), unproved).is_err());
 
     // A damaged file is an error, not a crash.
     fs::write(&path, &certificate[..certificate.len() / 2]).unwrap();

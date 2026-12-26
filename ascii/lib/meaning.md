@@ -40,6 +40,24 @@ accepted, or doesn't state what was claimed.
 `bloop-proofs check` does the same with the claims in
 `proofs/src/canonical/statement.rs`.
 
+## What is proved about it
+
+A mistake here could go unnoticed, for instance if some `qed`s were left out.
+So there is a second description, which only looks at a program's text and is
+easy to read. A line that starts with `d` stays. A line that starts with `q`
+becomes `qed t0` and what it has from its second space on. Any other line is left
+out. `proofs/src/meaning/filter.rs` makes that a Bloop function, without using
+anything of `MEANING`.
+
+It is proved, for every program, that both say the same. It is also proved
+that what a program claims is followed by what the commands after it claim,
+so `bloop_ascii::claims` can go through a program one command at a time.
+
+```sh
+cargo run --release -p bloop-proofs -- export meaning meaning.bin
+cargo run --release -p bloop-proofs -- check meaning meaning.bin
+```
+
 ## How it works
 
 The function reads a bit at a time, like the printer, and follows the printer's

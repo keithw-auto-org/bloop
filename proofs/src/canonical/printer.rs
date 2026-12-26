@@ -13,10 +13,10 @@ use bloop_prove::*;
 /// the rest of a command; or a rewrite's last two parts; or its last; or
 /// nothing. `DEAD` is for a stack that the printer never has. These are states
 /// of a machine that reads the stack; `define_stack` numbers the others.
-const ANY: &str = "00000";
+pub(crate) const ANY: &str = "00000";
 const JUST: &str = "00001";
 const NL: &str = "00010";
-const END: &str = "00011";
+pub(crate) const END: &str = "00011";
 const DEAD: &str = "00100";
 
 /// What the printer's stack may be.
@@ -48,12 +48,9 @@ fn step(b: &str, q: &Term) -> [Term; 2] {
 
 impl Printer {
     fn new(p: &mut Prover) -> Printer {
-        // An error state ignores the rest and ends with NUL.
-        let dead = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
-        let text = one(NUL_FREE, &call(RUN, &V0, &lit(&Err.code(), &E)));
-        p.both_rule(dead, &V1, &text, &E, &[]);
-
-        let stack = define_stack(p);
+        errors_end_in_nul(p);
+        let list = [(TermF, ANY), (Fact, ANY), (PathS, JUST), (Nl, END)];
+        let stack = define_stack(p, &[(ANY, &list), (JUST, &[(Just, NL)]), (NL, &[(Nl, END)])]);
         let list = call(stack, &V0, &lit(ANY, &E));
         let after_call = p.table(&[(stack_code(&[TermF, TermF]), list.clone())], &E);
         let after_function = p.table(&[(stack_code(&[Case]), list.clone())], &E);
@@ -71,12 +68,20 @@ impl Printer {
     }
 }
 
-/// Defines `stack`, as a machine that reads the stack a bit at a time.
-fn define_stack(p: &mut Prover) -> u32 {
+/// Adds the rule that an error state ignores the rest and ends with NUL.
+pub(crate) fn errors_end_in_nul(p: &mut Prover) {
+    let dead = p.define(|f| [E, one(f, &V0), one(f, &V0)]);
+    let text = one(NUL_FREE, &call(RUN, &V0, &lit(&Err.code(), &E)));
+    p.both_rule(dead, &V1, &text, &E, &[]);
+}
+
+/// Defines whether a stack is what is allowed from a state, as a machine that
+/// reads the stack a bit at a time. `moves` says which symbols may come next in
+/// a state, and the state after each. A stack has to stop in `END`.
+pub(crate) fn define_stack(p: &mut Prover, moves: &[(&str, &[(Sym, &str)])]) -> u32 {
     let mut states = 5; // The constants above are the first five.
     let mut rows: Vec<(String, Term)> = Vec::new();
-    let list = [(TermF, ANY), (Fact, ANY), (PathS, JUST), (Nl, END)];
-    for (from, symbols) in [(ANY, &list[..]), (JUST, &[(Just, NL)]), (NL, &[(Nl, END)])] {
+    for &(from, symbols) in moves {
         // The states within a symbol, and the bits of it that lead to each.
         let mut within = vec![(from.to_string(), String::new())];
         while let Some((state, read)) = within.pop() {
@@ -463,21 +468,27 @@ pub(super) fn domain(p: &mut Prover, accept: u32) -> Thm {
     p.trans(&initial, &back)
 }
 
-/// Proves that a program's text, if it has no NUL, is followed by the text of
-/// whatever comes after the program: `and n (print (x y)) = and n (print x)
-/// (print y)`, where n is whether `print x` has no NUL.
-pub(super) fn joining(p: &mut Prover, s: Strings) -> Thm {
-    // `ends x q`: with the stack q, the printer is between commands after x.
-    // That is the same as printing no NUL, by cases on the printer's symbols.
-    let start = lit(&Cmd.code(), &E);
+/// Defines `ends x q`: with the stack q, the printer is between commands after
+/// x. Also proves that this is the same as printing no NUL, by cases on the
+/// printer's symbols.
+pub(crate) fn ends(p: &mut Prover) -> (u32, Thm) {
     let at = |sym: Sym| call(EQUAL, &V1, &lit(&sym.code(), &E));
     let ends = p.define(|f| {
         let go = |b| call(f, &V0, &step(b, &V1)[1]);
         [app(&at(Cmd), &at(Nl)), go("0"), go("1")]
     });
     let clean = one(NUL_FREE, &call(RUN, &V0, &V1));
+    let ends_clean = p.induct(ends, &V1, &clean, &[(1, (SYMBOL_BITS + 2) as u32)]);
+    (ends, ends_clean)
+}
+
+/// Proves that a program's text, if it has no NUL, is followed by the text of
+/// whatever comes after the program: `and n (print (x y)) = and n (print x)
+/// (print y)`, where n is whether `print x` has no NUL.
+pub(super) fn joining(p: &mut Prover, s: Strings) -> Thm {
+    let (ends, ends_clean) = ends(p);
+    let start = lit(&Cmd.code(), &E);
     let depth = (SYMBOL_BITS + 2) as u32;
-    let ends_clean = p.induct(ends, &V1, &clean, &[(1, depth)]);
 
     // Between commands, it goes on as it started, but for a line feed. Here
     // the stack is v0, and v1 is what comes after x.

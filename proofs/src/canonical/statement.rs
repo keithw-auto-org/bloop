@@ -2,9 +2,8 @@
 //! not depend on the proof generator or its simplifier.
 
 use super::grammar;
-use bloop::{Command, Eqn, Result, Term};
+use bloop::{Command, Eqn, Term};
 use bloop_ascii::functions::{AND, APPEND, EQUAL, NUL_FREE, PARSE, PRINT, TAIL};
-use bloop_ascii::parse;
 
 const E: Term = Term::e();
 const V0: Term = Term::var(0);
@@ -82,15 +81,4 @@ pub fn claims() -> Vec<Command> {
     // Which theorem has each statement is up to the certificate.
     claims.extend(theorems.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims
-}
-
-/// Checks a certificate, as packed bytes. It must be about the printer and
-/// parser in the `bloop_ascii` crate, and prove the five theorems.
-pub fn check(certificate: &[u8]) -> Result<()> {
-    bloop::check_claims(&claims(), bloop::decode(&bloop::unpad(certificate)?)?)
-}
-
-/// Check the same certificate in the ASCII syntax used by `export`.
-pub fn check_text(text: &str) -> Result<()> {
-    bloop::check_claims(&claims(), parse(text)?)
 }

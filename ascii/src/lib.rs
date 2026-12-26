@@ -124,10 +124,17 @@ pub fn check(text: &str) -> Result<()> {
 
 /// What a program defines and claims, without its proof: the same `define`s and
 /// `qed`s, where each `qed` cites t0 instead of the theorem that states it.
-/// This runs the Bloop function that defines what canonical ASCII means.
+/// This runs the Bloop function that defines what canonical ASCII means, on one
+/// command at a time. It's proved that this gives the same (see the `meaning`
+/// module in the `proofs` crate).
 pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
     let mut bloop = Runner::new(&meaning_definitions());
-    bloop::decode(&bloop.call(MEANING, bloop::encode(program)))
+    let mut claims = Vec::new();
+    for command in program {
+        let claim = bloop.call(MEANING, bloop::encode(std::slice::from_ref(command)));
+        claims.extend(bloop::decode(&claim)?);
+    }
+    Ok(claims)
 }
 
 /// Checks that `program` proves what `source` claims, in canonical ASCII, and
