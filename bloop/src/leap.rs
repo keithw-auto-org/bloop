@@ -13,9 +13,29 @@ use std::borrow::Borrow;
 /// The lengths of leaps, in bits. A long one is made from short ones.
 pub const LENGTHS: [u32; 2] = [1, 8];
 
-/// How much a leap takes of the call's second argument: nothing, its first
-/// eight bits, or everything.
-pub const PARTS: u8 = 3;
+/// How much a leap takes of the call's second argument.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    Nothing,
+    /// Its first eight bits.
+    Front,
+    /// Everything, which has to be without variables.
+    Whole,
+}
+
+impl Part {
+    /// This and those that take more.
+    pub fn or_more(self) -> impl Iterator<Item = Part> {
+        [Part::Nothing, Part::Front, Part::Whole].into_iter().filter(move |part| *part >= self)
+    }
+
+    /// How often a leap has to be wanted before it's made. One that takes
+    /// everything is less likely to be of use again: to print a number for
+    /// the second time, say.
+    pub fn enough(self) -> u32 {
+        if self == Part::Whole { 5 } else { 2 }
+    }
+}
 
 /// The call `fN a b`, where a is bits and then v0. And b is v1, or bits and
 /// then v1, or a term without variables.
@@ -58,12 +78,15 @@ pub struct Plan {
     /// The first of `LENGTHS` to use, or none if this is their number.
     pub shortest: usize,
     /// The least that leaps of each length take of the second argument.
-    pub part: [u8; LENGTHS.len()],
+    pub part: [Part; LENGTHS.len()],
     /// How many short leaps were made, and how much work they save together.
     short: (u32, u32),
     /// Each bit of its first argument is in front of its value: `append` is
     /// like this. So all leading bits can be copied at once.
     pub copies: bool,
+    /// Whether the base, the step for 0 and the step for 1 are certain to need
+    /// the second argument. Only then may it be evaluated early.
+    pub strict: [bool; 3],
 }
 
 /// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
@@ -101,6 +124,9 @@ pub struct Leaps {
     pub off: bool,
     #[cfg(test)]
     pub used: usize,
+    /// For tests: count the evaluator's steps, including those to make leaps.
+    #[cfg(test)]
+    pub steps: usize,
 }
 
 impl Leaps {
@@ -118,8 +144,43 @@ impl Leaps {
             #[cfg(test)]
             let (shortest, copies) =
                 if self.off { (LENGTHS.len(), false) } else { (shortest, copies) };
-            let part = [0; LENGTHS.len()];
-            self.plans.push(Plan { shortest, part, short: (0, 0), copies });
+            let part = [Part::Nothing; LENGTHS.len()];
+            let strict = self.strict(store, n as u32, &defs[n]);
+            self.plans.push(Plan { shortest, part, short: (0, 0), copies, strict });
+        }
+    }
+
+    /// `Plan::strict` for `fN`, given the plans for the functions before it.
+    fn strict(&self, store: &Store, n: u32, bodies: &[Id; 3]) -> [bool; 3] {
+        // By induction on the first argument, a recursive call needs its second
+        // argument if every body does. So suppose that, and see if it holds.
+        let suppose = |own: bool| {
+            bodies.map(|body| {
+                // Everything in `todo` is certain to be evaluated.
+                let mut todo = vec![body];
+                while let Some(t) = todo.pop() {
+                    match store.node(store.skip_bits(t)) {
+                        Node::Var(x) if x == 1 => return true,
+                        Node::Call(f, a, b) => {
+                            let strict =
+                                if f == n { [own; 3] } else { self.plans[f as usize].strict };
+                            let needs_b = match store.node(a) {
+                                Node::E => strict[0],
+                                Node::Bit(bit, _) => strict[1 + usize::from(bit)],
+                                Node::Var(_) | Node::Call(..) => strict == [true; 3],
+                            };
+                            todo.push(a);
+                            todo.extend(needs_b.then_some(b));
+                        }
+                        _ => {}
+                    }
+                }
+                false
+            })
+        };
+        match suppose(true) {
+            [true, true, true] => [true; 3],
+            _ => suppose(false),
         }
     }
 

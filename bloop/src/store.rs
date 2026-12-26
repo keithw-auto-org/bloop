@@ -366,8 +366,7 @@ impl Store {
     pub fn count_calls(&self, t: Id, n: u32) -> usize {
         let (mut count, mut todo) = (0, vec![t]);
         while let Some(t) = todo.pop() {
-            let (_, head) = self.split_bits(t);
-            if let Node::Call(f, a, b) = self.node(head) {
+            if let Node::Call(f, a, b) = self.node(self.skip_bits(t)) {
                 count += usize::from(f == n);
                 todo.extend([a, b]);
             }
@@ -375,20 +374,20 @@ impl Store {
         count
     }
 
-    /// Whether `t`, written out in full, has at least `n` calls.
-    pub fn has_calls(&self, t: Id, n: usize) -> bool {
-        let (mut calls, mut todo) = (0, vec![t]);
+    /// Whether no call is in `t` twice, so that it shares no work that would be
+    /// done again for each copy.
+    pub fn shares_nothing(&self, t: Id) -> bool {
+        let (mut seen, mut todo) = (HashSet::default(), vec![t]);
         while let Some(t) = todo.pop() {
-            let (_, head) = self.split_bits(t);
+            let head = self.skip_bits(t);
             if let Node::Call(_, a, b) = self.node(head) {
-                calls += 1;
-                if calls >= n {
-                    return true;
+                if !seen.insert(head) {
+                    return false;
                 }
                 todo.extend([a, b]);
             }
         }
-        false
+        true
     }
 
     /// Splits off the first `n` leading bits of `t`, if it has that many, for

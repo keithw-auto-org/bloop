@@ -497,6 +497,7 @@ fn leaps_change_nothing() {
             .collect();
         let (mut with, mut without) = (Memo::default(), Memo::default());
         without.leaps.off = true;
+        let mut steps_without = 0;
         for round in 0..40 {
             // A call whose arguments are long, repeat themselves, and may have
             // variables, among them the ones that leaps use.
@@ -523,12 +524,109 @@ fn leaps_change_nothing() {
                     *t = moved.get(*t).unwrap();
                 }
                 with.update(&moved);
+                steps_without += without.leaps.steps;
                 without = Memo::default();
                 without.leaps.off = true;
             }
         }
         assert_eq!(without.leaps.used, 0);
         used += with.leaps.used;
+        // Even with those to make them, leaps save steps, or nearly so: each
+        // function may waste one attempt before the evaluator gives up on it.
+        let (with, without) = (with.leaps.steps, steps_without + without.leaps.steps);
+        assert!(4 * with < 5 * without, "{with} steps instead of {without}");
     }
     assert!(used > 5000 && differ > 5000, "{used} leaps, {differ} unfolded");
+}
+
+/// The evaluator's steps to normalize each of some terms in turn, with leaps
+/// and without, and checks that the normal forms are the same.
+fn steps(defs: &[[Term; 3]], terms: &[Term]) -> [Vec<usize>; 2] {
+    let mut s = Store::default();
+    let defs: Vec<[Id; 3]> =
+        defs.iter().map(|bodies| bodies.each_ref().map(|t| s.add(t))).collect();
+    let mut run = |off| {
+        let mut memo = Memo::default();
+        memo.leaps.off = off;
+        let normalize = |t| {
+            let (before, t) = (memo.leaps.steps, s.add(t));
+            let v = normalize(&mut s, &defs, &mut memo, t);
+            (memo.leaps.steps - before, v)
+        };
+        terms.iter().map(normalize).unzip::<_, _, Vec<_>, Vec<_>>()
+    };
+    let ((with, a), (without, b)) = (run(false), run(true));
+    assert_eq!(a, b);
+    [with, without]
+}
+
+#[test]
+fn a_leap_does_not_repeat_shared_work() {
+    // f2's steps call it once each. But over eight bits, `f0 v1 v1` has made
+    // two calls of it from the one that they share.
+    let again = call(2, var(0), call(0, var(0), e()));
+    let defs = [
+        [var(1), var(1), var(1)],
+        [call(0, var(1), var(1)), e(), e()],
+        [e(), again.clone(), call(1, e(), again)],
+    ];
+    let word = |n: usize, p| call(2, bits(&"00000001".repeat(n), e()), p);
+    let mut terms = vec![word(1, bits("1", e())); 6];
+    terms.extend([10, 20, 40].map(|n| word(n, e())));
+    let [with, without] = steps(&defs, &terms);
+    for n in 6..9 {
+        assert!(with[n] < 2 * without[n], "{} steps instead of {}", with[n], without[n]);
+    }
+}
+
+#[test]
+fn a_leap_does_not_evaluate_an_unused_argument() {
+    // f1's step for 0 is e, whatever its second argument is. Its step for 1
+    // needs that, and leaps for it are made first. f2 takes 2^n steps.
+    let twice = call(2, var(0), call(2, var(0), var(1)));
+    let defs = [
+        [bits("1", e()), e(), e()],
+        [e(), e(), call(0, var(1), call(1, var(0), var(1)))],
+        [var(1), twice.clone(), twice],
+    ];
+    let mut terms = Vec::new();
+    for x in ["1", "11", "111", "11111111", "111111111", "0", "10"] {
+        terms.extend(vec![call(1, bits(x, e()), bits("1", e())); 6]);
+    }
+    let slow = call(2, bits(&"0".repeat(20), e()), e());
+    terms.extend(["0", "00000000", "01111111"].map(|x| call(1, bits(x, e()), slow.clone())));
+    let [with, without] = steps(&defs, &terms);
+    let last = terms.len() - 3;
+    assert!(with[last..].iter().chain(&without[last..]).all(|&n| n < 100), "{with:?}");
+}
+
+#[test]
+fn which_bodies_need_the_second_argument() {
+    let one = |t| bits("1", t);
+    let zero = |t| bits("0", t);
+    let functions = [
+        // Append: always, since its base does.
+        ([var(1), zero(call(0, var(0), var(1))), one(call(0, var(0), var(1)))], [true; 3]),
+        ([e(), var(1), var(1)], [false, true, true]),
+        ([var(1), e(), var(1)], [true, false, true]),
+        // Calls of that, whose first argument says which body it will be, or not.
+        ([call(2, e(), var(1)), call(2, zero(var(0)), var(1)), call(2, one(var(0)), var(1))],
+            [true, false, true]),
+        ([call(1, var(1), e()), call(2, var(0), var(1)), call(0, var(0), var(1))],
+            [true, false, true]),
+        // Recursive calls need it if every body does.
+        ([var(1), call(5, var(0), var(1)), call(5, var(0), one(var(1)))], [true; 3]),
+        ([var(1), call(6, var(0), var(1)), e()], [true, false, false]),
+        ([var(1), call(7, var(0), e()), call(7, var(0), var(1))], [true, false, false]),
+        // In an argument that isn't needed.
+        ([call(1, e(), var(1)), call(1, one(e()), var(1)), zero(var(0))], [false, true, false]),
+    ];
+    let mut s = Store::default();
+    let defs: Vec<[Id; 3]> =
+        functions.iter().map(|(bodies, _)| bodies.each_ref().map(|t| s.add(t))).collect();
+    let mut memo = Memo::default();
+    memo.leaps.plan(&s, &defs);
+    for (f, (_, strict)) in functions.iter().enumerate() {
+        assert_eq!(memo.leaps.plan_for(f as u32).strict, *strict, "f{f}");
+    }
 }
