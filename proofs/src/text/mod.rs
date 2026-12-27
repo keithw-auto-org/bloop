@@ -34,7 +34,7 @@
 //! text. `parse` prints what it reads and compares that with its input.
 //!
 //! The code here generates the proof, and none of it is trusted. `check` says
-//! what a certificate has to be, and only it, the checker, and the printer
+//! what the proof has to be, and only it, the checker, and the printer
 //! matter for whether to believe the theorems.
 
 mod grammar;

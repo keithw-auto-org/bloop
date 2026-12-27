@@ -41,7 +41,7 @@ are the functions that they are about, and equations:
 So to believe a claim, it's enough to read the claims and `language.rs`. Nothing
 about the program has to be read, or the rules.
 
-`Certified::verify` in `bloop/src/certified.rs` does this for claims written as
+`ProvedLayer::verify` in `bloop/src/proved.rs` does this for claims written as
 text, and says something about the text itself:
 
 > If it accepts a program for a source, the source is the printed text of some
@@ -58,7 +58,7 @@ from its second space on, and any other line goes. So those are the claims that 
 person sees. This promise doesn't mention how text is parsed, or in what parts.
 
 That rests on six equations about the printer, the parser, and the rule, which are
-proved in Bloop. `Certified::new` checks those proofs, with the checker that is
+proved in Bloop. `ProvedLayer::new` checks those proofs, with the checker that is
 proved here, for exactly these equations. What they mean is worked out in Verus.
 Nothing is taken on trust in between. To use it:
 
@@ -70,9 +70,9 @@ Most of the time, about two seconds, goes to making the proofs. With exported on
 it only checks them:
 
 ```sh
-cargo run --release -p bloop-proofs -- export canonical canonical.bin
+cargo run --release -p bloop-proofs -- export text text.bin
 cargo run --release -p bloop-proofs -- export meaning meaning.bin
-cargo run --release -p bloop-proofs -- verify claims.bloop program.bin canonical.bin meaning.bin
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin text.bin meaning.bin
 ```
 
 `bloop-ascii verify` runs the same code to find the claims and check the program,
@@ -95,7 +95,7 @@ of `language.rs`.
 | `check.rs` | Every command that is accepted is one that the rules allow |
 | `claims.rs` | A program that is accepted proves the claims |
 | `layer.rs` | Bloop functions are run right, and a source's claims are found by them |
-| `certified.rs` | What the proofs about a layer mean for the text of a source |
+| `proved.rs` | What the proofs about a layer mean for the text of a source |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
@@ -148,7 +148,7 @@ reject them. To use a newer one, change it there, the version of its macro in
   when the crate is compiled. Nothing else of Verus is needed for that, and the
   crate isn't linked with anything of it.
 - **The code around it:** what reads the files, and what says which numbers the
-  layer's functions have. `Certified::new` rejects wrong numbers, but the rule and the
+  layer's functions have. `ProvedLayer::new` rejects wrong numbers, but the rule and the
   printer are the ones that it's told.
 
 About 25 functions in the crate aren't checked by Verus, and are marked

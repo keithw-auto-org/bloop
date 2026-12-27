@@ -115,7 +115,7 @@ pub(super) fn append_to(program: &mut Vec<Command>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canonical::statement::definitions;
+    use crate::text::statement::definitions;
     use bloop::{Checker, Tail, decode, encode};
 
     /// Runs the grammar, by having a checker normalize calls of it.

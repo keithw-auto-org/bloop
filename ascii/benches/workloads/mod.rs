@@ -2,7 +2,7 @@
 //! that only that is measured, from decoding on.
 
 use bloop::{Command, Eqn, Fact, Step, Term};
-use bloop_ascii::{PRINTER, certificate, parse};
+use bloop_ascii::{PRINTER, parse, print_proof};
 use std::fmt::Write;
 
 pub struct Workload {
@@ -18,8 +18,8 @@ pub fn checks() -> Vec<Workload> {
         // A small hand-written proof: the cost of getting started.
         ("small_proof", encode(REVERSE_TWICE)),
         // One large normalization: the printer run on a program's bits.
-        ("certify_small_proof", certify(REVERSE_TWICE)),
-        ("certify_printer", certify(PRINTER)),
+        ("print_proof_small", proof_of(REVERSE_TWICE)),
+        ("print_proof_printer", proof_of(PRINTER)),
         // Many small normalizations over a library, with and without repeats.
         ("distinct_rewrites", rewrites(2000, 2000)),
         ("repeated_rewrites", rewrites(2000, 100)),
@@ -125,9 +125,9 @@ fn encode(text: &str) -> Vec<bool> {
     bloop::encode(&parse(text).unwrap())
 }
 
-/// The certificate that `text` is what the Bloop printer prints for its program.
-fn certify(text: &str) -> Vec<bool> {
-    certificate(&encode(text), text.as_bytes()).unwrap()
+/// The proof that `text` is what the Bloop printer prints for its program.
+fn proof_of(text: &str) -> Vec<bool> {
+    print_proof(&encode(text), text.as_bytes()).unwrap()
 }
 
 /// `n` proofs that a numeral prints in decimal as it should, for numbers below `distinct`.

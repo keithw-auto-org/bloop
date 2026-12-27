@@ -4,12 +4,12 @@
 #[path = "../../ascii/benches/peak/mod.rs"]
 mod peak;
 
-use bloop_proofs::{canonical, certified_ascii_by, meaning};
+use bloop_proofs::{meaning, proved_ascii_by, text};
 use std::cell::RefCell;
 
 fn main() {
     println!("{:<22} {:>12} {:>12}", "workload", "input", "peak heap");
-    let proofs = [canonical::prove(), meaning::prove()];
+    let proofs = [text::prove(), meaning::prove()];
     let packed = proofs.each_ref().map(|proof| bloop::pack(&bloop::encode(proof)));
     // The proof about MEANING, whose text is over a megabyte.
     let text = bloop_ascii::spell(&bloop::encode(&proofs[1])).unwrap();
@@ -20,8 +20,8 @@ fn main() {
     let ascii = RefCell::new(None);
     let size = |files: &[&[u8]]| 8 * files.iter().map(|file| file.len()).sum::<usize>();
     peak::report([("load", size(&[&packed[0], &packed[1]]), ())], |()| {
-        let [canonical, meaning] = packed.each_ref().map(|file| bloop::decode_bytes(file).unwrap());
-        *ascii.borrow_mut() = Some(certified_ascii_by(canonical, meaning).unwrap());
+        let [text, meaning] = packed.each_ref().map(|file| bloop::decode_bytes(file).unwrap());
+        *ascii.borrow_mut() = Some(proved_ascii_by(text, meaning).unwrap());
     });
     // The first check after that, as from the command line, and one more. By then
     // it remembers how to read each kind of line.

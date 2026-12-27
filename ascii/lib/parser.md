@@ -2,8 +2,8 @@
 
 `PARSE` is a Bloop function that reads canonical ASCII. For the canonical
 text of a program it gives a 1 and then the program's bits, and for anything
-else it gives nothing. That is proved, for every bitstring (see "What the
-certificate proves" in `printer.md`):
+else it gives nothing. That is proved, for every bitstring (see "What is
+proved about it" in `printer.md`):
 
 1. It accepts every text that the printer prints without NUL, and gives the
    program that was printed.

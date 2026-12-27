@@ -1,27 +1,27 @@
 //! How long the complete check of a text takes, and its parts.
 
 use bloop::Command;
-use bloop_proofs::{canonical, certified_ascii, certified_ascii_by, meaning};
+use bloop_proofs::{meaning, proved_ascii, proved_ascii_by, text};
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 
 const SMALL: &str = include_str!("../../ascii/tests/examples/append_associative.txt");
 
-fn certified(c: &mut Criterion) {
-    let mut group = c.benchmark_group("certified");
+fn proved(c: &mut Criterion) {
+    let mut group = c.benchmark_group("proved");
     group.sample_size(10);
     // To make the two proofs and check them, and only to check them.
-    group.bench_function("build", |b| b.iter(|| certified_ascii().unwrap()));
-    let proofs = [canonical::prove(), meaning::prove()];
+    group.bench_function("build", |b| b.iter(|| proved_ascii().unwrap()));
+    let proofs = [text::prove(), meaning::prove()];
     group.bench_function("load", |b| {
         b.iter_batched(
             || proofs.clone(),
-            |[canonical, meaning]| certified_ascii_by(canonical, meaning).unwrap(),
+            |[text, meaning]| proved_ascii_by(text, meaning).unwrap(),
             BatchSize::LargeInput,
         );
     });
 
     // Then to verify a source.
-    let mut ascii = certified_ascii().unwrap();
+    let mut ascii = proved_ascii().unwrap();
     let mut verify = |name: &str, source: &str, program: Vec<Command>, accepted: bool| {
         group.bench_function(name, |b| {
             b.iter_batched(
@@ -40,7 +40,7 @@ fn certified(c: &mut Criterion) {
     let malformed = format!("qed {} e e\n", "1".repeat(5000));
     verify("malformed", &malformed, Vec::new(), false);
     // The same large source, from the bytes of both files.
-    let mut ascii = certified_ascii().unwrap();
+    let mut ascii = proved_ascii().unwrap();
     let bits = bloop::encode(&bloop_ascii::parse(&text).unwrap());
     let binary = bloop::pack(&bits);
     group.bench_function("large_bytes", |b| {
@@ -52,5 +52,5 @@ fn certified(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, certified);
+criterion_group!(benches, proved);
 criterion_main!(benches);

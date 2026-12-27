@@ -162,17 +162,17 @@ pub fn spell(program: &[bool]) -> Result<String> {
 /// Checks that the Bloop printer prints the bits of `program`, which need
 /// not be a well-formed program, as exactly `text`.
 pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
-    bloop::check_bits(&certificate(program, text)?)
+    bloop::check_bits(&print_proof(program, text)?)
 }
 
 /// The Bloop program that `check_printed` checks: the printer, then a
 /// normalizing rewrite of `print program e` and a `qed` confirming the text.
-pub fn certificate(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
+pub fn print_proof(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
     let program = Term::literal(program.to_vec());
     let printed = Term::literal(text_bits(text));
     let print = |x: &Term| Term::call(PRINT, x.clone(), Term::e());
-    let mut certificate = printer_definitions();
-    certificate.push(Command::Rewrite(Fact::Term(print(&program)), vec![Step::B], None));
-    certificate.push(Command::Qed(Eqn::Thm(0), print(&program), printed));
-    Ok(bloop::encode(&certificate))
+    let mut proof = printer_definitions();
+    proof.push(Command::Rewrite(Fact::Term(print(&program)), vec![Step::B], None));
+    proof.push(Command::Qed(Eqn::Thm(0), print(&program), printed));
+    Ok(bloop::encode(&proof))
 }

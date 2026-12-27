@@ -41,12 +41,13 @@ one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
 claim must restrict the domain, for example to inputs whose output is
 NUL-free.
 
-## What the certificate proves
+## What is proved about it
 
 Write P for the printer and N for the aligned NUL-free test. The parser gives
 a 1 and then a program for some texts, and nothing for the others.
 
-The certificate contains six `qed` commands, in order.
+The proof is a Bloop program like any other. It starts with the definitions of the
+printer and the parser, and states these six theorems about them with `qed`:
 
 1. **The parser is complete.** If N(P(x)), then it gives x for P(x).
 2. **The parser is sound.** If it gives x for a text t, any text at all,
@@ -61,7 +62,7 @@ So the parser accepts exactly the canonical texts, and reads them right.
 `parser.md` explains how it works.
 
 The fourth result concerns syntax before storage padding. The grammar in
-`proofs/src/canonical/grammar.rs` shares stack symbols and bitstring
+`proofs/src/text/grammar.rs` shares stack symbols and bitstring
 operations with the printer. It specifies its own productions, including
 the index and path restrictions, without emitting or inspecting text.
 The proof inducts on the input from an arbitrary stack, then specializes
@@ -71,23 +72,22 @@ lengths.
 The last two results are what let `bloop-ascii` run the printer and the parser on
 one command at a time.
 
-`proofs/src/canonical/statement.rs` says what a certificate has to have: the
+`proofs/src/text/statement.rs` says what the proof has to have: the
 exact printer, parser and grammar, and these six statements.
 
 Run the following from the repository root.
 
 ```sh
 cargo test --release --workspace
-cargo run --release -p bloop-proofs -- export canonical canonical.bin
-cargo run --release -p bloop-proofs -- check canonical canonical.bin
-cargo run --release -p bloop-proofs -- export canonical canonical.bloop
-cargo run --release -p bloop-proofs -- check canonical canonical.bloop
+cargo run --release -p bloop-proofs -- export text text.bin
+cargo run --release -p bloop-proofs -- check text text.bin
+cargo run --release -p bloop-proofs -- export text text.bloop
+cargo run --release -p bloop-proofs -- check text text.bloop
 ```
 
 Both commands use ASCII for filenames ending in `.bloop` and packed
-bytes otherwise. The ordinary `bloop` command checks any packed derivation, including
-older certificates with fewer statements. Regenerate those files for
-the six statements that `bloop-proofs check` needs.
+bytes otherwise. The ordinary `bloop` command also checks the file, as it does any
+program, but only `bloop-proofs check` makes sure that it states these theorems.
 
 `bloop-ascii` converts programs between the two forms, with the printer and
 the parser. It doesn't check the proofs in them; `bloop` does that.

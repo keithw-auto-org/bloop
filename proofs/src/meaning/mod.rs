@@ -26,8 +26,8 @@
 mod filter;
 mod steps;
 
-use crate::canonical::is_too_long;
-use crate::canonical::numerals::{self, Numerals};
+use crate::text::is_too_long;
+use crate::text::numerals::{self, Numerals};
 use crate::inverse::given;
 use crate::strings::{Strings, and, app};
 use bloop::{Command, Eqn, Term};
@@ -51,7 +51,7 @@ pub(crate) fn definitions() -> (Vec<Command>, u32) {
     (definitions, whole)
 }
 
-/// What a certificate has to prove.
+/// What the proof about meaning has to prove.
 pub fn claims() -> Vec<Command> {
     let (mut claims, [_, filter]) = all_definitions();
     claims.extend(

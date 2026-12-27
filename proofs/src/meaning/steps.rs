@@ -2,8 +2,8 @@
 //! program together, and stay in step.
 
 use super::filter::{At, between};
-use crate::canonical::numerals::{self, Numerals};
-use crate::canonical::printer::{ANY, END, define_stack, ends, errors_end_in_nul};
+use crate::text::numerals::{self, Numerals};
+use crate::text::printer::{ANY, END, define_stack, ends, errors_end_in_nul};
 use crate::strings::*;
 use bloop::Term;
 use bloop_ascii::functions::*;

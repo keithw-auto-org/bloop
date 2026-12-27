@@ -15,16 +15,16 @@ jobs:
       - run: cargo test --release --locked
       # A debug build collects terms much more often, which tests that harder.
       - run: cargo test --locked
-      - name: Export both certificates and check them
+      - name: Export the proofs about text and meaning, and check them
         run: |
-          for name in canonical meaning; do
+          for name in text meaning; do
             cargo run --release --locked -p bloop-proofs -- export $name $name.bin
             cargo run --release --locked -p bloop -- $name.bin
             cargo run --release --locked -p bloop-proofs -- check $name $name.bin
           done
       - name: Verify claims with them, from the binary format and from text
         run: |
-          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" canonical.bin meaning.bin; }
+          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" text.bin meaning.bin; }
           ascii() { cargo run --release --locked -p bloop-ascii -- "$@"; }
           cp ascii/tests/examples/append_associative.txt program.bloop
           ascii to-binary program.bloop program.bin

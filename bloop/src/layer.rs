@@ -143,7 +143,7 @@ pub open spec fn means_in_parts(
 }
 
 /// Whether a source can be parsed a part at a time. For canonical ASCII, this is
-/// a statement that a certificate of the `proofs` crate proves in Bloop:
+/// a statement that the `proofs` crate proves in Bloop:
 /// `parse_joining_statement`.
 pub open spec fn parse_joins(fs: Functions, parse: u32) -> bool {
     forall|a: Bits, b: Bits, p: Bits, q: Bits| #[trigger] parses_in_parts(fs, parse, a, b, p, q)

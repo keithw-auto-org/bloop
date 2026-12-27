@@ -3,7 +3,7 @@
 //! `verify_source` promises that every claim is true, and that the claims are what
 //! a layer's `parse` and `meaning` give for a source. But are those the claims
 //! that a person sees in the source? For canonical ASCII, that is proved in
-//! Bloop, by certificates. This checks the certificates, works out what the
+//! Bloop. This checks those proofs, works out what the
 //! equations that they state mean, and promises something about the text itself.
 
 use crate::claims::{check_claims, has_answers, said};
@@ -499,12 +499,12 @@ pub enum VerifyError {
 }
 
 /// A layer that is proved right.
-pub struct Certified {
+pub struct ProvedLayer {
     runner: Runner,
     layer: Layer,
 }
 
-impl Certified {
+impl ProvedLayer {
     pub closed spec fn ok(self) -> bool {
         self.runner.ok() && is_right(self.runner.functions(), self.layer)
     }
@@ -523,7 +523,7 @@ impl Certified {
     pub fn new(
         layer: Layer, some: Vec<Command>, all: Vec<Command>,
         about_text: Vec<Command>, about_meaning: Vec<Command>,
-    ) -> (r: Result<Certified>)
+    ) -> (r: Result<ProvedLayer>)
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(all@)),
     {
@@ -575,7 +575,7 @@ impl Certified {
             assert(states(p, stays_clean(n).0, stays_clean(n).1));
             assert(states(p, meaning_joining(n).0, meaning_joining(n).1));
         }
-        Ok(Certified { runner, layer })
+        Ok(ProvedLayer { runner, layer })
     }
 
     /// Checks that a program proves what a source claims, and gives the claims.

@@ -7,7 +7,6 @@
 
 #![forbid(unsafe_code)]
 
-mod certified;
 mod check;
 mod claims;
 mod decode;
@@ -18,6 +17,7 @@ mod layer;
 mod leap;
 #[cfg(verus_only)]
 mod proof;
+mod proved;
 mod store;
 mod table;
 mod term;
@@ -28,7 +28,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use certified::{Certified, Layer, VerifyError};
+pub use proved::{ProvedLayer, Layer, VerifyError};
 pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, decode_bytes, split_first, unpad};

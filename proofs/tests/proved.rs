@@ -1,14 +1,14 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{Certified, Command, Layer, VerifyError, Wrong};
+use bloop::{ProvedLayer, Command, Layer, VerifyError, Wrong};
 use bloop_ascii::{functions as f, parse};
-use bloop_proofs::{canonical, certified_ascii, meaning};
+use bloop_proofs::{meaning, proved_ascii, text};
 
 const ASSOCIATIVE: &str = include_str!("../../ascii/tests/examples/append_associative.txt");
 
 #[test]
 fn claims_are_verified_by_a_layer_that_is_proved_right() {
-    let mut ascii = certified_ascii().unwrap();
+    let mut ascii = proved_ascii().unwrap();
     let program = || parse(ASSOCIATIVE).unwrap();
     let claims = "define v1 0.f0 v0 v1 1.f0 v0 v1\nqed t0 f0 f0 v0 v1 v2 f0 v0 f0 v1 v2\n";
     let claimed = ascii.verify(claims.as_bytes(), program()).unwrap();
@@ -78,12 +78,12 @@ fn is_accepted(change: impl Fn(&mut Layer), proofs: [Vec<Command>; 2]) -> bool {
     };
     change(&mut layer);
     let [text, meaning] = proofs;
-    Certified::new(layer, bloop_ascii::parser_definitions(), definitions, text, meaning).is_ok()
+    ProvedLayer::new(layer, bloop_ascii::parser_definitions(), definitions, text, meaning).is_ok()
 }
 
 #[test]
 fn only_the_right_functions_and_proofs_make_a_layer() {
-    let made = [canonical::prove(), meaning::prove()];
+    let made = [text::prove(), meaning::prove()];
     let proofs = || made.clone();
     assert!(is_accepted(|_| {}, proofs()));
     // Other functions, for which nothing like that is proved.

@@ -38,7 +38,7 @@ It doesn't matter where the program comes from. If it is wrong, it isn't
 accepted, or doesn't state what was claimed.
 
 `bloop-proofs check` does the same with the claims in
-`proofs/src/canonical/statement.rs`.
+`proofs/src/text/statement.rs`.
 
 ## What is proved about it
 

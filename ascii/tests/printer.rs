@@ -63,7 +63,7 @@ fn malformed_programs_print_an_error_byte() {
 }
 
 #[test]
-fn a_wrong_text_is_not_certified() {
+fn a_wrong_text_is_not_proved() {
     let program = encode(&parse("define e e e\n").unwrap());
     assert!(check_printed(&program, b"define e e e\n").is_ok());
     assert!(check_printed(&program, b"define e e 0\n").is_err());

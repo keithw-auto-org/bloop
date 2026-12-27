@@ -1,4 +1,4 @@
-//! The certificate policy. This module builds terms directly and does
+//! What the proof about text has to say. This module builds terms directly and does
 //! not depend on the proof generator or its simplifier.
 
 use super::grammar;
@@ -47,7 +47,7 @@ pub(super) fn injective_statement() -> [Term; 2] {
     [and(&nul_free, &call(EQUAL, &x, &y)), and(&nul_free, &call(EQUAL, &V0, &V1))]
 }
 
-/// What every certificate starts with: the printer, the parser, and the binary
+/// What it starts with: the printer, the parser, and the binary
 /// grammar.
 pub(super) fn definitions() -> (Vec<Command>, u32) {
     let mut prefix = bloop_ascii::parser_definitions();
@@ -77,7 +77,7 @@ pub(super) fn parse_joining_statement() -> [Term; 2] {
     [both(&parsed(&call(APPEND, &V0, &V1))), both(&programs)]
 }
 
-/// What a certificate has to prove: the definitions, and the six theorems.
+/// What it has to prove: the definitions, and the six theorems.
 pub fn claims() -> Vec<Command> {
     let (mut claims, accept) = definitions();
     let theorems = [
@@ -88,7 +88,7 @@ pub fn claims() -> Vec<Command> {
         joining_statement(),
         parse_joining_statement(),
     ];
-    // Which theorem has each statement is up to the certificate.
+    // Which theorem has each statement is up to the proof.
     claims.extend(theorems.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims
 }
