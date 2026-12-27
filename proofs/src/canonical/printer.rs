@@ -172,7 +172,7 @@ fn begins_with(p: &mut Prover, characters: &str) -> u32 {
 }
 
 /// Proves the rules for catching up in every state where that can happen.
-fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, printer: &Printer) {
+fn catch_up(p: &mut Prover, s: Strings, printer: &Printer) {
     let mut begins = |separators| begins_with(p, separators);
     let (space, line, at) = (begins(" "), begins("\n"), begins("@"));
     let (space_or_line, any) = (begins(" \n"), begins(" \n@"));
@@ -185,7 +185,7 @@ fn catch_up(p: &mut Prover, s: Strings, n: &Numerals, printer: &Printer) {
         let r = and(&begins, &tagged(&app(&out, &now)));
         p.prove_rule(&l, &r, &[(1, 12)]);
     };
-    let index = |digits: &Term| s.pair(&one(n.value, digits), &E);
+    let index = |digits: &Term| s.pair(&one(VALUE, digits), &E);
     let [digits, below] = parts(&V0);
     let number = index(&digits);
     let nl = lit(&stack_code(&[Nl]), &V0);
@@ -408,12 +408,13 @@ impl Follow {
 pub fn parsing_undoes_printing(
     p: &mut Prover,
     s: Strings,
-    n: &Numerals,
+    n: &Numerals, short: [Thm; 2],
 ) -> (Thm, Term) {
     n.read_digits(p, |t, data| read_from(t, &lit(READING_NUMBER, data)));
     n.read_digits(p, |t, data| read_from(t, &lit(READING_FUNCTION, data)));
     let printer = Printer::new(p);
-    catch_up(p, s, n, &printer);
+    catch_up(p, s, &printer);
+    short.into_iter().for_each(|t| p.rule(t));
     let follow = Follow::new(s, &printer);
     let [read, state, possible] = follow.define_states(p);
     let [out, next] = follow.define_moves(p);

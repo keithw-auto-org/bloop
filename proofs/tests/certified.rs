@@ -20,9 +20,9 @@ fn claims_are_verified_by_a_layer_that_is_proved_right() {
     let spaced = claims.replace("qed ", "qed  ");
     assert!(matches!(ascii.verify(spaced.as_bytes(), program()), Err(Wrong::Line(1))));
     assert!(ascii.verify(&[0, 255, 10], program()).is_err());
-    // A line that takes too long to read isn't said to be wrong.
+    // Not a number, though it has the digits for one.
     let long = format!("define e e e\nqed {} e e\n", "1".repeat(5000));
-    assert!(matches!(ascii.verify(long.as_bytes(), program()), Err(Wrong::Limit(1))));
+    assert!(matches!(ascii.verify(long.as_bytes(), program()), Err(Wrong::Line(1))));
 
     // The same from the bytes of both files.
     let bytes = bloop::pack(&bloop::encode(&program()));

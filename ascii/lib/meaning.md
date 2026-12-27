@@ -1,7 +1,7 @@
 # What a program claims
 
 `MEANING` is a Bloop function that says what a program in canonical ASCII
-means: what it defines and what it claims, without its proof. `f656 x e` is a
+means: what it defines and what it claims, without its proof. `f657 x e` is a
 Bloop program again, with the same commands as the program x, except that
 
 | Command | Becomes |

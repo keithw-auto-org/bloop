@@ -200,23 +200,19 @@ impl Checker {
     }
 
     /// The normal form of a term, which may use the functions defined so far.
-    /// This proves nothing, and is for running functions. It gives `None` if that
-    /// takes more steps than a limit, if there is one.
-    pub fn normalize(&mut self, t: &Term, limit: Option<usize>) -> (r: Result<Option<Term>>)
+    /// This proves nothing, and is for running functions.
+    pub fn normalize(&mut self, t: &Term) -> (r: Result<Term>)
         requires old(self).ok(),
         ensures
             final(self).ok(), final(self).state() == old(self).state(),
-            r matches Ok(Some(v)) ==> rules::normal_form(
+            r matches Ok(v) ==> rules::normal_form(
                 old(self).state().functions, proof::term(*t), proof::term(v)),
     {
         let t = self.term(t)?;
         let ghost before = *self;
-        let v = normalize(&mut self.store, &self.defs, &mut self.memo, t, limit);
+        let v = normalize(&mut self.store, &self.defs, &mut self.memo, t);
         proof { self.grew_ok(before); }
-        let v = match v {
-            Some(v) => Some(self.store.term(v)),
-            None => None,
-        };
+        let v = self.store.term(v);
         self.tidy();
         Ok(v)
     }
@@ -517,7 +513,7 @@ impl Checker {
         proof { soundness::part_valid(self.store.at(side), steps, self.defs@.len()); }
         let ghost (whole, old_part) = (self.store.at(side), self.store.at(part));
         let new = match how {
-            None => normalize(&mut self.store, &self.defs, &mut self.memo, part, None).unwrap(),
+            None => normalize(&mut self.store, &self.defs, &mut self.memo, part),
             Some(eqn) => {
                 let (p, q) = self.equation(eqn)?;
                 proof { self.store.still(middle.store, part); }

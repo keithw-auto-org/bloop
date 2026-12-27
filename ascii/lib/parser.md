@@ -9,11 +9,14 @@ certificate proves" in `printer.md`):
    program that was printed.
 2. Whatever it accepts, the printer prints as that text again.
 
-`bloop_ascii::parse` runs it, one line at a time. First it rejects lines with
-an atom longer than any canonical one, because the parser would work out a
-number of any length before rejecting it. Its definitions come after
-the printer's, and `build/parser.rs` generates them. They aren't meant to be
-read as Bloop: the two theorems say all that matters about them.
+`bloop_ascii::parse` runs it, one line at a time. Its definitions come after the
+printer's, and `build/parser.rs` generates them. They aren't meant to be read as
+Bloop: the two theorems say all that matters about them.
+
+The parser is careless: it guesses what a text says, prints that, and compares. So
+it may take something for a number that isn't one, or that is far too large. It
+only ever keeps the lowest 32 bits of a number, as many as an index can have, so
+that such a guess takes little time. If there were more, the comparison fails.
 
 ## How it works
 
@@ -43,9 +46,10 @@ same two theorems, and then take this one's place.
 | `f132 x e` | `TWICE` | twice the numeral x |
 | `f133 x p` | `PLUS` | the numeral p plus the length of x |
 | `f134 x e` | `TEN` | ten times the numeral x |
-| `f135 x e` | `VALUE` | the numeral for a list of decimal digits |
-| `f552 t s` | `READ_FROM` | the bits for the text t, from the state s |
-| `f553 t e` | `READ` | the bits for the text t, if it is canonical |
-| `f554 t e` | `PARSE` | 1 and then the program for the text t, or e |
+| `f135 x p` | `CUT` | the numeral for the first bits of x, as many as p has |
+| `f136 x e` | `VALUE` | the numeral for a list of decimal digits, cut to 32 bits |
+| `f553 t s` | `READ_FROM` | the bits for the text t, from the state s |
+| `f554 t e` | `READ` | the bits for the text t, if it is canonical |
+| `f555 t e` | `PARSE` | 1 and then the program for the text t, or e |
 
 The functions in between are the tables of `READ_FROM`.

@@ -6,9 +6,9 @@
 //! bits it needs to tell what comes next. The parser prints what it read, and
 //! compares that with its input.
 
-use crate::decimal::{DROP, NONEMPTY, SUCC};
+use crate::decimal::{DROP, NONEMPTY, SUCC, TAIL};
 use crate::define::*;
-use crate::symbols::{Sym, Sym::*, stack_code};
+use crate::symbols::{INDEX_BITS, Sym, Sym::*, stack_code};
 use bloop::Term;
 
 /// What to do on reading some text: the bits to output, and the next state.
@@ -277,9 +277,19 @@ pub fn generate(d: &mut Defs, printer: impl Fn(&str) -> u32) -> (Vec<(&'static s
         let twice = || one(double, one(n, V0));
         [E, twice(), call(plus, lit("1111111111", E), twice())]
     });
+    // cut: the numeral for the first bits of x, as many as p has. Like all
+    // numerals, it has no 0 at its end.
+    let cut = d.define_rec(|n| {
+        let rest = || call(n, V0, one(TAIL, V1));
+        [E, one(double, rest()), and(V1, lit("1", rest()))]
+    });
     // value: the numeral for a list of digits, lowest first, each as that many
-    // ones and then a 0.
-    let value = d.define_rec(|n| [E, one(ten, one(n, V0)), one(SUCC, one(n, V0))]);
+    // ones and then a 0. No index has more than INDEX_BITS bits, so this only
+    // keeps those, and doesn't work out a number with thousands of digits.
+    let value = d.define_rec(|n| {
+        let kept = |x| call(cut, x, lit(&"1".repeat(INDEX_BITS), E));
+        [E, kept(one(ten, one(n, V0))), kept(one(SUCC, one(n, V0)))]
+    });
 
     let uses = Uses { unpair: printer("UNPAIR"), after: printer("AFTER"), code, value };
     let (read_from, states) = define_reader(d, &uses);
@@ -297,7 +307,7 @@ pub fn generate(d: &mut Defs, printer: impl Fn(&str) -> u32) -> (Vec<(&'static s
 
     let functions = vec![
         ("NUL_FREE", nul_free), ("CODE", code), ("TWICE", double), ("PLUS", plus), ("TEN", ten),
-        ("VALUE", value), ("READ_FROM", read_from), ("READ", read), ("PARSE", parse),
+        ("CUT", cut), ("VALUE", value), ("READ_FROM", read_from), ("READ", read), ("PARSE", parse),
     ];
     (functions, states)
 }

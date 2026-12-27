@@ -158,13 +158,13 @@ fn long_atoms() {
         assert_eq!(print(&parse(&text).unwrap()), text);
     }
     // Numbers of thousands of digits, in one piece or not, are rejected without
-    // working them out, which would take all memory. Some only look like bits,
-    // until the parser expects a number there.
-    let nines = "9".repeat(5000);
-    let ones = "1".repeat(5000);
+    // working them out, which would take all time and memory. Some only look like
+    // bits, until the parser expects a number there.
+    let nines = "9".repeat(20_000);
+    let ones = "1".repeat(20_000);
     for line in [
         format!("define v{nines} e e"),
-        format!("define {} e e", "v1234567890x".repeat(500)),
+        format!("define {} e e", "v1234567890x".repeat(2000)),
         format!("define {nines} e e"),
         format!("qed {ones} e e"),
         format!("induct {ones} e e e e e"),
@@ -173,6 +173,13 @@ fn long_atoms() {
         let start = std::time::Instant::now();
         let error = parse(&format!("define e e e\n{line}\n")).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
-        assert!(start.elapsed().as_secs() < 20, "{:?} for {}", start.elapsed(), &line[..12]);
+        assert!(start.elapsed().as_secs() < 5, "{:?} for {}", start.elapsed(), &line[..12]);
+    }
+    // The largest index is a number, and the next one isn't, though its lowest 32
+    // bits are another one.
+    let line = |n: &str| format!("define v{n} e e\n");
+    assert_eq!(print(&parse(&line("4294967295")).unwrap()), line("4294967295"));
+    for n in ["4294967296", "4294967301", "42949672960", "18446744073709551616"] {
+        assert!(parse(&line(n)).is_err(), "{n}");
     }
 }

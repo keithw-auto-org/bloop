@@ -73,7 +73,7 @@ fn an_exported_certificate_stands_alone() {
 fn run_parser(checker: &mut Checker, parse: u32, text: &str) -> Vec<bool> {
     let bits = text.bytes().flat_map(|b| (0..8).map(move |i| (b >> i) & 1 == 1));
     let call = Term::call(parse, Term::literal(bits.collect()), Term::e());
-    checker.normalize(&call, None).unwrap().unwrap().bits.clone()
+    checker.normalize(&call).unwrap().bits.clone()
 }
 
 /// Use just the definitions of the finished proof, with its final numbering.
@@ -101,7 +101,7 @@ fn exercise_parser_and_grammar(program: &[Command]) {
         assert_eq!(run_parser(&mut checker, parse, text), [], "{text:?}");
     }
     let mut test = |t: Term, ok: bool| {
-        let result = checker.normalize(&t, None).unwrap().unwrap();
+        let result = checker.normalize(&t).unwrap();
         assert_eq!(result, Term::literal(vec![true; usize::from(ok)]), "{t:?}");
     };
     let mut binary = |bits: Vec<bool>, ok| {

@@ -6,6 +6,7 @@
 use crate::strings::*;
 use bloop::Term;
 use bloop_ascii::functions::*;
+use bloop_ascii::symbols::INDEX_BITS;
 use bloop_prove::*;
 
 /// Functions on digit lists that the proof defines. A digit is that many ones
@@ -16,8 +17,8 @@ pub struct Numerals {
     digit: u32,
     /// Every digit of D is one, given that p of the first were already read.
     valid: u32,
-    /// The numeral with D's value.
-    pub value: u32,
+    /// The numeral with D’s value, all of it.
+    value: u32,
     s: Strings,
 }
 
@@ -31,9 +32,11 @@ fn digits(t: &Term) -> Term {
 
 impl Numerals {
     pub fn new(p: &mut Prover, s: Strings) -> Numerals {
-        // The parser's functions: twice m, m plus k's length, ten times m, and
-        // the numeral for a list of digits.
-        let (double, plus, ten, value) = (TWICE, PLUS, TEN, VALUE);
+        // The parser's functions: twice m, m plus k's length, and ten times m. Also
+        // the numeral for a list of digits, all of it. The parser only keeps what
+        // an index can have: see `keeps_enough`.
+        let (double, plus, ten) = (TWICE, PLUS, TEN);
+        let value = p.define(|f| [E, one(ten, &one(f, &V0)), succ(&one(f, &V0))]);
         let plus_ten = |t: &Term| call(plus, &lit("1111111111", &E), t);
         let ten_double = one(ten, &one(double, &V0));
         p.prove_rule(&ten_double, &one(double, &one(ten, &V0)), &[(0, 1)]);
@@ -244,6 +247,213 @@ impl Numerals {
         let t = p.simplify(&t);
         let t = p.unprefix(TAIL, &t);
         p.rule(t);
+    }
+
+    /// Proves that the parser's value of a list of digits is right for any index,
+    /// though it only keeps the first `INDEX_BITS` bits at each step.
+    ///
+    /// Adds rules for that. Also gives two that say of an index, and of its digits,
+    /// that they are safe if it's short. Those are for undoing the printer.
+    pub fn keeps_enough(&self, p: &mut Prover) -> [Thm; 2] {
+        let cut = |x: &Term, m: &Term| call(CUT, x, m);
+        let tail = |t: &Term| one(TAIL, t);
+        let twice = |t: &Term| one(TWICE, t);
+        let rest = tail(&V1);
+        // Nothing is left of a string that is cut to no length.
+        let f = p.define(|f| [E, twice(&one(f, &V0)), E]);
+        p.both_rule(f, &V1, &cut(&V0, &E), &E, &[]);
+        // Twice something is cut like a string that starts with a 0.
+        for b in ["0", "1"] {
+            let l = cut(&twice(&V0), &lit(b, &V1));
+            p.prove_rule(&l, &twice(&cut(&V0, &V1)), &[(0, 1)]);
+        }
+        let one_more = |t: &Term| lit("1", t);
+        p.prove_rule(&succ(&twice(&V0)), &one_more(&V0), &[(0, 1)]);
+
+        // Cutting twice is cutting once.
+        let f = p.define(|f| {
+            let rest = call(f, &V0, &rest);
+            [E, and(&V1, &twice(&rest)), and(&V1, &one_more(&rest))]
+        });
+        p.both_rule(f, &V1, &cut(&cut(&V0, &V1), &V1), &cut(&V0, &V1), &[(1, 1)]);
+
+        // What is left of a sum or a product only depends on what is left of its
+        // parts: first when adding 1, and then up to 10.
+        let f = p.define(|f| {
+            let next = and(&V1, &twice(&call(f, &V0, &rest)));
+            [cut(&yes(), &V1), and(&V1, &one_more(&cut(&V0, &rest))), next]
+        });
+        let kept = cut(&V0, &V1);
+        let by_one = p.both(f, &V1, &cut(&succ(&kept), &V1), &cut(&succ(&V0), &V1), &[(1, 1)]);
+        p.rule(by_one.clone());
+        let mut before = by_one.clone();
+        let (mut sum, mut sum_kept) = (succ(&V0), succ(&kept));
+        for _ in 2..=10 {
+            // Adding 1 to what was left before, and to all of it.
+            let from = p.inst(&by_one, &[(0, sum_kept.clone())]);
+            let from = p.sym(&from);
+            let between = p.within(&cut(&succ(&HOLE), &V1), &before);
+            let to = p.inst(&by_one, &[(0, sum.clone())]);
+            let t = p.trans(&from, &between);
+            before = p.trans(&t, &to);
+            (sum, sum_kept) = (succ(&sum), succ(&sum_kept));
+            let t = p.simplify(&before);
+            if t.l != t.r {
+                p.rule(t);
+            }
+        }
+        let f = p.define(|f| {
+            let twice = twice(&call(f, &V0, &rest));
+            let sum = (0..10).fold(twice.clone(), |t, _| succ(&t));
+            [E, and(&V1, &twice), cut(&sum, &V1)]
+        });
+        let l = cut(&one(TEN, &kept), &V1);
+        p.both_rule(f, &V1, &l, &cut(&one(TEN, &V0), &V1), &[(1, 1)]);
+
+        // So cutting at each step is the same as cutting once, at the end.
+        let all = lit(&"1".repeat(INDEX_BITS), &E);
+        let t = p.induct(VALUE, &V1, &cut(&one(self.value, &V0), &all), &[]);
+        let t = p.inst(&t, &[(1, E)]);
+        p.rule(t);
+
+        // And that leaves `x 1` as it is, if x has fewer bits.
+        let tagged_after = [twice(&V0), one_more(&V0)].map(|t| {
+            let after = p.define(|_| [E, E, t.after([true])]);
+            distribute(p, |z| one(after, z));
+            after
+        });
+        let fits = and(&V1, &not(&call(DROP, &tail(&V1), &V0)));
+        let whole = app(&V0, &yes());
+        let when = |t: &Term| and(&fits, &t.clone().after([true]));
+        let (l, r) = (when(&cut(&whole, &V1)), when(&whole));
+        let base = subst(&r, &[(0, E)]);
+        let f = p.define(|f| {
+            let go = |after| and(&tail(&V1), &one(after, &call(f, &V0, &tail(&V1))));
+            [base, go(tagged_after[0]), go(tagged_after[1])]
+        });
+        let t = p.both(f, &V1, &l, &r, &[(1, 2)]);
+        let t = p.inst(&t, &[(1, all.clone())]);
+        let t = p.simplify(&t);
+        let same = p.unprefix(TAIL, &t);
+        let same = p.simplify(&same);
+
+        // The printer has the bits of an index in reverse, and looks at the length
+        // of that. So say this for the reverse of x, which is as long as x.
+        let reversed = |x: &Term| one(self.s.rev, x);
+        let long = |t: &Term| (1..INDEX_BITS).fold(t.clone(), |t, _| tail(&t));
+        let same_length = self.as_long_as_its_reverse(p);
+        let same = p.inst(&same, &[(0, reversed(&V0))]);
+        let whole = app(&reversed(&V0), &yes());
+        let kept = cut(&whole, &all);
+        let short = not(&long(&V0));
+        let [l, r] = [&kept, &whole].map(|t| {
+            let t = p.within(&and(&HOLE, t), &same_length);
+            p.simplify(&t)
+        });
+        let l = p.sym(&l);
+        let t = p.trans(&l, &same);
+        let same = p.trans(&t, &r);
+
+        // So it is right for the reverse of x if x is short, and otherwise nothing:
+        // that always is an index. Call that `safe x`.
+        let given = and(&short, &reversed(&V0));
+        let index = |x: &Term| app(x, &yes());
+        let split = app(&and(&V1, &cut(&index(&V0), &all)), &and(&not(&V1), &yes()));
+        let t = p.prove(&cut(&index(&and(&V1, &V0)), &all), &split, &[(1, 1)]);
+        let t = p.inst(&t, &[(0, reversed(&V0)), (1, short.clone())]);
+        let right = p.within(&app(&HOLE, &and(&not(&short), &yes())), &same);
+        let joined = app(&and(&V1, &index(&V0)), &and(&not(&V1), &yes()));
+        let whole = p.prove(&joined, &index(&and(&V1, &V0)), &[(1, 1)]);
+        let whole = p.inst(&whole, &[(0, reversed(&V0)), (1, short.clone())]);
+        let t = p.trans(&t, &right);
+        let kept = p.trans(&t, &whole);
+
+        // Names for things about x, which the prover then takes as they are.
+        let name = |p: &mut Prover, t: &Term| {
+            let shapes = [E, lit("0", &V0), lit("1", &V0)];
+            let f = p.define(|_| shapes.map(|x| subst(t, &[(0, x)])));
+            (f, p.prove(&one(f, &V0), t, &[(0, 1)]))
+        };
+        let (safe, is_safe) = name(p, &given);
+        let (safe_digits, are_digits) = name(p, &digits(&index(&given)));
+        let t = p.within(&one(VALUE, &HOLE), &are_digits);
+        let t = p.simplify(&t);
+        let kept = p.simplify(&kept);
+        let t = p.trans(&t, &kept);
+        let back = p.within(&index(&HOLE), &is_safe);
+        let back = p.simplify(&back);
+        let back = p.sym(&back);
+        let t = p.trans(&t, &back);
+        p.rule(t);
+
+        // An index is on the printer's stack as pairs of bits, and so are its digits
+        // on the parser's. Say of both that they are the safe ones if x is short.
+        let whole = |t: &Term| t.clone();
+        let its_digits = |t: &Term| digits(&index(t));
+        let of: [(&dyn Fn(&Term) -> Term, u32, Thm); 2] =
+            [(&whole, safe, is_safe), (&its_digits, safe_digits, are_digits)];
+        let [index, digits] = of.map(|(of, safe, is_safe)| {
+            let code = |t: &Term| one(CODE, t);
+            let all = code(&of(&reversed(&V0)));
+            let (_, is_other) = name(p, &all);
+            let either = p.prove(&app(&and(&not(&V1), &V0), &and(&V1, &V0)), &V0, &[(1, 1)]);
+            let either = p.inst(&either, &[(0, all.clone()), (1, long(&V0))]);
+            let either = p.sym(&either);
+            // If x is short, the safe one is the same.
+            let [l, r] = [&and(&V1, &V0), &V0].map(|t| and(&V1, &code(&of(t))));
+            let same = p.prove(&r, &l, &[(1, 1)]);
+            let same = p.inst(&same, &[(0, reversed(&V0)), (1, short.clone())]);
+            let named = p.sym(&is_safe);
+            let named = p.within(&and(&short, &code(&HOLE)), &named);
+            let same = p.trans(&same, &named);
+            let first = p.within(&app(&HOLE, &and(&long(&V0), &all)), &same);
+            let short_one = and(&short, &code(&one(safe, &V0)));
+            let is_other = p.sym(&is_other);
+            let last = p.within(&app(&short_one, &and(&long(&V0), &HOLE)), &is_other);
+            let t = p.trans(&either, &first);
+            let t = p.trans(&t, &last);
+            p.inst(&t, &[(0, one(UNPAIR, &V0))])
+        });
+        // The index only once its highest bit is known, which x is without.
+        [p.within(&app(&HOLE, &lit("11", &V1)), &index), digits]
+    }
+
+    /// Whether x has at least `INDEX_BITS` bits is the same for its reverse: proves
+    /// that for their negations.
+    fn as_long_as_its_reverse(&self, p: &mut Prover) -> Thm {
+        let tail = |t: &Term| one(TAIL, t);
+        // As many ones as x has bits.
+        let ones = p.define(|f| {
+            let more = lit("1", &one(f, &V0));
+            [E, more.clone(), more]
+        });
+        let long = |t: &Term, k: &Term| not(&call(DROP, k, t));
+        let k = lit(&"1".repeat(INDEX_BITS - 1), &E);
+        // Only its length matters for how many bits can be dropped.
+        p.with_local_rules(|p| {
+            p.prove_rule(&tail(&one(ones, &V0)), &one(ones, &tail(&V0)), &[(0, 1)]);
+            let f = p.define(|f| {
+                let next = call(f, &V0, &tail(&V1));
+                [not(&V1), next.clone(), next]
+            });
+            let t = p.both(f, &V1, &long(&V1, &V0), &long(&one(ones, &V1), &V0), &[(1, 1)]);
+            let by_length = p.inst(&t, &[(0, k), (1, V0)]);
+            for b in ["0", "1"] {
+                let l = one(ones, &app(&V0, &lit(b, &E)));
+                let g = p.define(|g| {
+                    let more = lit("1", &one(g, &V0));
+                    [yes(), more.clone(), more]
+                });
+                p.both_rule(g, &V1, &l, &lit("1", &one(ones, &V0)), &[]);
+            }
+            let rev = self.s.rev;
+            p.both_rule(ones, &V1, &one(ones, &one(rev, &V0)), &one(ones, &V0), &[]);
+            let reversed = p.inst(&by_length, &[(0, one(rev, &V0))]);
+            let reversed = p.simplify(&reversed);
+            let back = p.simplify(&by_length);
+            let back = p.sym(&back);
+            p.trans(&reversed, &back)
+        })
     }
 
     /// Adds the rule that `copy (decimal text of n, t) = decimal text of n, copy

@@ -36,7 +36,7 @@ fn certified(c: &mut Criterion) {
     let [_, large] = proofs;
     let text = bloop_ascii::spell(&bloop::encode(&large)).unwrap();
     verify("large", &text, large, true);
-    // This looks like a number with thousands of digits, up to the limit.
+    // This looks like a number with thousands of digits.
     let malformed = format!("qed {} e e\n", "1".repeat(5000));
     verify("malformed", &malformed, Vec::new(), false);
     group.finish();

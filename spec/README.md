@@ -104,10 +104,7 @@ that only affect speed and memory, such as when a leap is worth making.
 ## What isn't proved yet
 
 - **That checking always ends.** Soundness doesn't need that.
-- **That good input is accepted.** Tests cover that. To run a function on a source
-  may take a limited number of steps, more than twice what canonical ASCII needs.
-  If that isn't enough, the error says so. It's a rule of thumb, not a bound on
-  memory, and there is no limit when a program is checked.
+- **That good input is accepted.** Tests cover that.
 - **Anything in the other crates.** That is reading files, printing the answer, and
   making proofs, which are checked whoever makes them.
 - **That normal forms are unique.** The rules say that a rewrite without an

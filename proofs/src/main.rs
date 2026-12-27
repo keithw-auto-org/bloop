@@ -88,7 +88,6 @@ fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, Stri
     };
     let claimed = claimed.map_err(|wrong| match wrong {
         Wrong::Line(i) => named(claims, format!("line {}: not canonical ASCII", i + 1)),
-        Wrong::Limit(i) => named(claims, format!("line {}: it takes too long to read this", i + 1)),
         Wrong::Other(why) => why,
     })?;
     let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
