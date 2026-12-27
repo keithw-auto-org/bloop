@@ -5,6 +5,9 @@
 //! with `eval`. The checker's terms are hash-consed, in a `store`. `encode`
 //! is the inverse of `decode`.
 
+#![forbid(unsafe_code)]
+
+mod certified;
 mod check;
 mod claims;
 mod decode;
@@ -25,6 +28,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use certified::{Certified, Layer};
 pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, split_first, unpad};

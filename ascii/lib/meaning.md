@@ -53,6 +53,9 @@ It is proved, for every program, that both say the same. It is also proved
 that what a program claims is followed by what the commands after it claim,
 so `bloop_ascii::claims` can go through a program one command at a time.
 
+`bloop-proofs verify` checks these proofs and those about the printer and parser,
+and then some claims. That is the complete check: see `spec/README.md`.
+
 ```sh
 cargo run --release -p bloop-proofs -- export meaning meaning.bin
 cargo run --release -p bloop-proofs -- check meaning meaning.bin

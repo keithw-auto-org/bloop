@@ -23,17 +23,17 @@ use vstd::prelude::*;
 verus! {
 
 /// What a program defines and states, in some store.
-struct Said {
-    functions: Vec<[Id; 3]>,
-    statements: Vec<Pair>,
+pub struct Said {
+    pub functions: Vec<[Id; 3]>,
+    pub statements: Vec<Pair>,
     /// Whether each statement only calls functions defined before it.
-    can_be_understood: bool,
+    pub can_be_understood: bool,
     /// Whether there are commands that only a proof has.
-    has_a_proof: bool,
+    pub has_a_proof: bool,
 }
 
 impl Said {
-    spec fn ok(self, store: Store, program: language::Program) -> bool {
+    pub open spec fn ok(self, store: Store, program: language::Program) -> bool {
         &&& self.functions_ok(store, program)
         &&& forall|i: int| 0 <= i < self.statements@.len()
             ==> self.statement_ok(store, program, #[trigger] self.statements@[i])
@@ -43,7 +43,7 @@ impl Said {
             ==> self.has(store, l, r)
     }
 
-    spec fn functions_ok(self, store: Store, program: language::Program) -> bool {
+    pub open spec fn functions_ok(self, store: Store, program: language::Program) -> bool {
         &&& functions(store, self.functions@) == functions_of(program)
         &&& forall|n: int| 0 <= n < self.functions@.len() ==> {
             let d = #[trigger] self.functions@[n];
@@ -51,7 +51,7 @@ impl Said {
         }
     }
 
-    spec fn statement_ok(self, store: Store, program: language::Program, sides: Pair) -> bool {
+    pub open spec fn statement_ok(self, store: Store, program: language::Program, sides: Pair) -> bool {
         let (l, r) = (store.at(sides.0), store.at(sides.1));
         &&& store.has(sides.0) && store.has(sides.1)
         &&& states(program, l, r)
@@ -59,7 +59,7 @@ impl Said {
             && valid_term(r, self.functions@.len())
     }
 
-    spec fn has(self, store: Store, l: language::Term, r: language::Term) -> bool {
+    pub open spec fn has(self, store: Store, l: language::Term, r: language::Term) -> bool {
         exists|i: int| 0 <= i < self.statements@.len()
             && store.at((#[trigger] self.statements@[i]).0) == l && store.at(self.statements@[i].1) == r
     }
@@ -123,7 +123,7 @@ pub open spec fn answers(program: language::Program, claims: language::Program) 
 }
 
 /// A program with one more command states what it did, and what that does.
-proof fn states_push(program: language::Program, c: language::Command)
+pub proof fn states_push(program: language::Program, c: language::Command)
     ensures forall|l: language::Term, r: language::Term| #[trigger] states(program.push(c), l, r)
         <==> states(program, l, r) || (c matches language::Command::Qed(_, a, b) && a == l && b == r),
 {
@@ -148,7 +148,7 @@ proof fn states_push(program: language::Program, c: language::Command)
 }
 
 /// Collects what a program defines and states, adding its terms to a store.
-fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
+pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
     requires old(store).ok(),
     ensures
         final(store).ok(), final(store).grew(*old(store)),
@@ -323,7 +323,7 @@ pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>
 
 /// Checks that a program states every claim, about the same functions. What this
 /// uses is gone by the time that the program is checked.
-fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>)
+pub fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>)
     ensures r is Ok ==> answers(proof::program(program@), proof::program(claims@)),
 {
     // In a store, the same ids are the same terms.

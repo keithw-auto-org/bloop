@@ -21,7 +21,9 @@ two of three are joined first.
 
 The checker is written in Rust, and proved right with
 [Verus](https://github.com/verus-lang/verus): if it accepts a program, every
-equation that the program states is true. To know what that means, read
+equation that the program states is true. And if it accepts a program for some
+claims in a text file, the claims that you see in the file are true. To know what
+that means, read
 [`spec/language.rs`](spec/language.rs), about 250 lines. [`spec/README.md`](spec/README.md)
 says what is proved, what isn't, and what has to be trusted.
 
@@ -40,6 +42,9 @@ cargo run --release -p bloop-ascii -- claims program.bloop
 
 # Check that a program proves some claims, whoever made it.
 cargo run --release -p bloop-ascii -- verify claims.bloop program.bin
+
+# The same, after also checking the proofs that text is read right.
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
 ```
 
 ## What is here

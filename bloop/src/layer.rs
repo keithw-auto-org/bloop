@@ -206,6 +206,8 @@ proof fn one_more_line(
 }
 
 /// What went wrong with a source.
+#[derive(Debug)]
+#[verifier::external_derive]
 pub enum Wrong {
     /// The parser doesn't accept this line. The first is 0.
     Line(usize),

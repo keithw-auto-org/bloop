@@ -795,6 +795,17 @@ pub proof fn true_without_more(fs: Functions, more: Functions, l: Term, r: Term)
     }
 }
 
+pub proof fn true_with_more(fs: Functions, more: Functions, l: Term, r: Term)
+    requires valid_term(l, fs.len()), valid_term(r, fs.len()), is_true(fs, l, r),
+    ensures is_true(fs + more, l, r),
+{
+    assert forall|vars: Values| #[trigger] value(fs + more, l, vars) == value(fs + more, r, vars) by {
+        same_value_with_more(fs, more, l, vars);
+        same_value_with_more(fs, more, r, vars);
+        assert(value(fs, l, vars) == value(fs, r, vars));
+    }
+}
+
 /// A command at the end adds its function, if it defines one.
 pub proof fn functions_push(program: Program, command: Command)
     ensures functions_of(program.push(command)) == functions_of(program) + match command {

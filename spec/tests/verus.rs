@@ -36,6 +36,19 @@ fn verus_accepts_the_proofs() {
     }
 }
 
+/// Every source file of the crate.
+fn sources() -> Vec<std::path::PathBuf> {
+    let mut sources = Vec::new();
+    let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../bloop/src")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { folders.push(path) } else { sources.push(path) }
+        }
+    }
+    sources
+}
+
 /// `--no-cheating` refuses derived code too, so the crate can't use that.
 ///
 /// Some code isn't checked, and is marked `external_body`. That is fine as long as
@@ -43,9 +56,8 @@ fn verus_accepts_the_proofs() {
 #[test]
 fn the_proofs_assume_nothing() {
     let mut unchecked = Vec::new();
-    for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../bloop/src")).unwrap() {
-        let path = file.unwrap().path();
-        let Ok(text) = fs::read_to_string(&path) else { continue }; // a directory
+    for path in sources() {
+        let text = fs::read_to_string(&path).unwrap();
         for cheat in ["assume(", "admit(", "assume_specification", "verifier::external]"] {
             assert!(!text.contains(cheat), "{cheat} in {path:?}");
         }
@@ -82,7 +94,7 @@ fn the_proofs_assume_nothing() {
         "fn new() -> Finder",
         // Which theorems to forget, and which terms to keep. If these were wrong,
         // a later command would fail, or the program would stop.
-        "fn no_longer_cited(commands: &Vec<Command>) -> Vec<Vec<u32>>",
+        "fn no_longer_cited(commands: &Vec<Command>) -> Vec<(usize, u32)>",
         "fn no_such_claim(i: usize) -> String", // The text of an error message.
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
         // Whether a leap would repeat work, and whether an argument may be
@@ -96,4 +108,27 @@ fn the_proofs_assume_nothing() {
         "struct Finder(Index)",
         "struct Finder(Index)",
     ]);
+}
+
+/// Cargo and Verus have to see the same program. They only differ in where the
+/// `verus!` macro is from, and in what the proofs alone need.
+#[test]
+fn verus_sees_the_code_that_cargo_compiles() {
+    for path in sources() {
+        let text = fs::read_to_string(&path).unwrap();
+        let mut lines = text.lines().map(str::trim).peekable();
+        while let Some(line) = lines.next() {
+            let next = lines.peek().copied().unwrap_or_default();
+            if line.contains("not(verus_only)") {
+                // Cargo's own code: only the macro that leaves out the proofs.
+                assert_eq!(line, "#[cfg(not(verus_only))]", "{path:?}");
+                assert_eq!(next, "use verus_builtin_macros::verus;", "{path:?}");
+            } else if line.contains("verus_only") {
+                // Verus's own: imports, modules, and what only proofs can use.
+                let ghost = ["use ", "#[path", "mod ", "struct Known {", "#[verifier"];
+                let ghost = ghost.iter().any(|start| next.starts_with(start));
+                assert!(ghost || next.contains("Ghost"), "{path:?}: {line} {next}");
+            }
+        }
+    }
 }

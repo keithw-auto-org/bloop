@@ -766,8 +766,7 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
     let done = no_longer_cited(&commands);
     let ghost (all, program) = (commands@, proof::program(commands@));
     let count = commands.len();
-    // From the last to the first, so that each can be dropped once it's checked.
-    let mut todo = reversed(commands);
+    let mut todo = commands;
     let mut checker = Checker::new();
     let ghost start = checker.state();
     let (mut i, mut forgotten) = (0, 0);
@@ -775,15 +774,16 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
     while i < count
         invariant
             i <= count, count == all.len(), checker.ok(), program == proof::program(all),
-            todo@.len() == count - i,
-            forall|k: int| 0 <= k < todo@.len() ==> #[trigger] todo@[k] == all[count - 1 - k],
+            todo@.len() == count, forall|k: int| i <= k < count ==> #[trigger] todo@[k] == all[k],
             start == (State { functions: seq![], theorems: seq![] }),
             rules::runs(start, program.take(i as int), checker.state()),
         decreases count - i,
     {
-        let ghost (before, was) = (checker.state(), todo@);
-        let command = todo.pop().unwrap();
-        proof { assert(was[count - 1 - i] == all[i as int]); }
+        let ghost before = checker.state();
+        // Take it out of the list, so that it's gone once it's checked.
+        let mut command = nothing();
+        std::mem::swap(&mut todo[i], &mut command);
+        proof { assert(command == all[i as int]); }
         match checker.run(&command) {
             Ok(()) => {}
             Err(why) => return Err(at_command(i, why)),
@@ -811,26 +811,10 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
     Ok(())
 }
 
-fn reversed(commands: Vec<Command>) -> (r: Vec<Command>)
-    ensures
-        r@.len() == commands@.len(),
-        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == commands@[commands@.len() - 1 - k],
-{
-    let ghost all = commands@;
-    let mut left = commands;
-    let mut r: Vec<Command> = Vec::with_capacity(left.len());
-    while left.len() > 0
-        invariant
-            left@.len() + r@.len() == all.len(), left@ == all.take(left@.len() as int),
-            forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == all[all.len() - 1 - k],
-        decreases left.len(),
-    {
-        let ghost was = left@;
-        let command = left.pop().unwrap();
-        r.push(command);
-        proof { assert(left@ =~= all.take(left@.len() as int)); }
-    }
-    r
+/// A command that takes no memory of its own.
+fn nothing() -> Command {
+    let e = || Term { bits: Vec::new(), tail: crate::Tail::E };
+    Command::Define([e(), e(), e()])
 }
 
 /// Whether the rules allow every command of a program.

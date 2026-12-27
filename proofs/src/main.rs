@@ -15,10 +15,21 @@
 //! right. `check` also says that it proves what it should, about the functions
 //! in this repository.
 //!
+//! There is also a complete check of some claims in canonical ASCII:
+//!
+//! ```text
+//! cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+//! ```
+//!
+//! That checks both proofs first, and only then the claims. So if it accepts the
+//! program, the claims that a person sees in the file are true: see
+//! `Certified::verify` in `bloop/src/certified.rs`, which is what is proved.
+//! `bloop-ascii verify` does the same without checking those proofs again.
+//!
 //! `export` writes canonical ASCII instead if the file's name ends in `.bloop`,
 //! and `check` reads that.
 
-use bloop::Command;
+use bloop::{Command, Wrong};
 use bloop_proofs::{canonical, meaning};
 use std::{env, fs, process::ExitCode};
 
@@ -45,10 +56,40 @@ fn certificate(name: &str) -> Result<Certificate, String> {
     }
 }
 
+/// Reads a program, in the binary format or as text.
+fn read_program(path: &str) -> Result<Vec<Command>, String> {
+    let named = |e: String| format!("{path}: {e}");
+    let bytes = fs::read(path).map_err(|e| named(e.to_string()))?;
+    let program = if path.ends_with(".bloop") {
+        let text = String::from_utf8(bytes).map_err(|e| e.to_string());
+        text.and_then(|text| bloop_ascii::parse(&text))
+    } else {
+        bloop::unpad(&bytes).and_then(|bits| bloop::decode(&bits))
+    };
+    program.map_err(named)
+}
+
+fn verify(claims: &str, program: &str) -> Result<String, String> {
+    let named = |e: String| format!("{claims}: {e}");
+    let source = fs::read(claims).map_err(|e| named(e.to_string()))?;
+    let program = read_program(program)?;
+    let mut ascii = bloop_proofs::certified_ascii()?;
+    let claimed = ascii.verify(&source, program).map_err(|wrong| match wrong {
+        Wrong::Line(i) => named(format!("line {}: not canonical ASCII", i + 1)),
+        Wrong::Other(why) => named(why),
+    })?;
+    let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
+    Ok(format!("statements proved: {count}"))
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     let [command, name, path] = args else {
-        return Err("usage: bloop-proofs (export | check) (canonical | meaning) FILE".into());
+        return Err("usage: bloop-proofs (export | check) (canonical | meaning) FILE\n       \
+            bloop-proofs verify CLAIMS PROGRAM".into());
     };
+    if command == "verify" {
+        return verify(name, path);
+    }
     let certificate = certificate(name)?;
     let in_ascii = path.ends_with(".bloop");
     let named = |e: String| format!("{path}: {e}");
@@ -62,14 +103,8 @@ fn run(args: &[String]) -> Result<String, String> {
             Ok(format!("{path}: {} commands, {} bytes", proof.len(), bytes.len()))
         }
         "check" => {
-            let bytes = fs::read(path).map_err(|e| named(e.to_string()))?;
-            let program = if in_ascii {
-                let text = String::from_utf8(bytes).map_err(|e| e.to_string());
-                text.and_then(|text| bloop_ascii::parse(&text))
-            } else {
-                bloop::unpad(&bytes).and_then(|bits| bloop::decode(&bits))
-            };
-            bloop::check_claims(&(certificate.claims)(), program.map_err(named)?).map_err(named)?;
+            let program = read_program(path)?;
+            bloop::check_claims(&(certificate.claims)(), program).map_err(named)?;
             Ok(format!("{path}: verified {}", certificate.about))
         }
         _ => Err(format!("there is no command {command}, but export and check")),

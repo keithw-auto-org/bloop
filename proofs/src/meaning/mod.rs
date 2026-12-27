@@ -39,15 +39,21 @@ use bloop_prove::*;
 
 /// The functions that the theorem is about: the printer, the parser, `MEANING`,
 /// and the rule for text. Also the numbers of the last one's two functions.
-fn definitions() -> (Vec<Command>, [u32; 2]) {
+fn all_definitions() -> (Vec<Command>, [u32; 2]) {
     let mut definitions = bloop_ascii::meaning_definitions();
     let filter = filter::append_to(&mut definitions);
     (definitions, filter)
 }
 
+/// The same definitions, and the number of the rule for text.
+pub(crate) fn definitions() -> (Vec<Command>, u32) {
+    let (definitions, [_, whole]) = all_definitions();
+    (definitions, whole)
+}
+
 /// What a certificate has to prove.
 pub fn claims() -> Vec<Command> {
-    let (mut claims, [_, filter]) = definitions();
+    let (mut claims, [_, filter]) = all_definitions();
     claims.extend(
         [rule_statement(filter), joining_statement(), source_joining_statement()]
             .map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)),
@@ -74,7 +80,7 @@ fn joining_statement() -> [Term; 2] {
 
 /// The proof.
 pub fn prove() -> Vec<Command> {
-    let (definitions, [filter, whole]) = definitions();
+    let (definitions, [filter, whole]) = all_definitions();
     let count = definitions.len();
     let mut p = Prover::new(definitions);
     let s = Strings::new(&mut p);

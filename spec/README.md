@@ -41,15 +41,31 @@ are the functions that they are about, and equations:
 So to believe a claim, it's enough to read the claims and `language.rs`. Nothing
 about the program has to be read, or the rules.
 
-`verify_source` in `bloop/src/layer.rs` does this for claims written in canonical
-ASCII, or in any other layer. It runs the layer's Bloop functions, and gets their
-values. If it accepts a program, every claim is true, and the claims are what the
-layer's `meaning` gives for the program that its `parse` gives for the source.
+`Certified::verify` in `bloop/src/certified.rs` does this for claims written as
+text, and says something about the text itself:
 
-That last part has a condition, `joins`, because the source is read a line at a
-time: reading it in parts has to give the same as reading it whole. For canonical
-ASCII, that is two statements, which the certificates of the `proofs` crate prove
-in Bloop. Verus takes them from there, and a test compares the two ways of reading.
+> If it accepts a program for a source, the source is the printed text of some
+> program. The claims, when printed, are what a simple rule makes of the source.
+> And every claim is true.
+
+For canonical ASCII, the rule is in `proofs/src/meaning/filter.rs`: a line that
+starts with `d` stays, a line that starts with `q` becomes `qed t0` and what it has
+from its second space on, and any other line goes. So those are the claims that a
+person sees. This promise doesn't mention how text is parsed, or in what parts.
+
+That rests on five equations about the printer, the parser, and the rule, which are
+proved in Bloop. `Certified::new` checks those proofs, with the checker that is
+proved here, for exactly these equations. What they mean is worked out in Verus.
+Nothing is taken on trust in between. To use it:
+
+```sh
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+```
+
+`bloop-ascii verify` runs the same code to find the claims and check the program,
+but doesn't check those proofs again. Its promise, `verify_source` in `layer.rs`, is
+that every claim is true, and that the claims are what `PARSE` and `MEANING` give, if
+the two equations about reading a source in parts are.
 
 A file holds only one program, by `unambiguous.rs`. This is about the code that runs.
 The contracts and proofs are part of its source, and nothing of them is left when
@@ -66,6 +82,7 @@ of `language.rs`.
 | `check.rs` | Every command that is accepted is one that the rules allow |
 | `claims.rs` | A program that is accepted proves the claims |
 | `layer.rs` | Bloop functions are run right, and a source's claims are found by them |
+| `certified.rs` | What the proofs about a layer mean for the text of a source |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
@@ -75,9 +92,10 @@ that only affect speed and memory, such as when a leap is worth making.
 ## What isn't proved yet
 
 - **That checking always ends.** Soundness doesn't need that.
-- **Anything in the other crates.** For `bloop-ascii verify`, that is reading the
-  files, and the constants that say which Bloop functions to run. Other commands
-  of `bloop-ascii` only convert between formats.
+- **That good input is accepted.** Tests cover that. To run a function on a source
+  may take a limited number of steps, far more than canonical ASCII needs.
+- **Anything in the other crates.** That is reading files, printing the answer, and
+  making proofs, which are checked whoever makes them.
 - **That normal forms are unique.** The rules say that a rewrite without an
   equation unfolds calls until there are none left, in any order. It isn't
   proved that this always ends, or that the order doesn't matter. Soundness
@@ -109,9 +127,25 @@ reject them. To use a newer one, change it there, the version of its macro in
 
 ## What has to be trusted
 
-Verus itself, its library `vstd`, the Z3 solver, and the Rust compiler. The proofs
-assume nothing: a test makes sure of that. One function isn't checked, which
-makes the text of an error message, and nothing is said about it.
+- **What the promises say.** That is `language.rs`, and for claims written as text
+  also the printer and the rule, which are Bloop functions. The rules in `rules.rs`
+  don't have to be trusted, since they are proved sound.
+- **Verus, its library `vstd`, and the Z3 solver.** That includes what `vstd` says of
+  Rust's own vectors, slices and sorted map.
+- **The Rust compiler, and Verus's macro,** which leaves out the contracts and proofs
+  when the crate is compiled. Nothing else of Verus is needed for that, and the
+  crate isn't linked with anything of it.
+- **The code around it:** what reads the files, and what says which numbers the
+  layer's functions have. `Certified::new` rejects wrong numbers, but the rule and the
+  printer are the ones that it's told.
 
-To compile the crate, only a macro of Verus is needed, which leaves out
-the contracts and proofs. The crate isn't linked with anything of it.
+About 25 functions in the crate aren't checked by Verus, and are marked
+`external_body`. Most belong to hash tables, and whatever those say is checked. The
+others decide when to collect terms or make a leap, make the text of errors, or stop
+the program. None has a contract, so nothing is proved with them, but they do have
+to be safe Rust: the crate forbids unsafe code.
+
+Tests in `tests/verus.rs` make sure of all this: that there is no `assume` or
+`admit`, which functions aren't checked, that those promise nothing, and that Cargo
+and Verus see the same code. They look at the source as text, so they catch mistakes
+rather than ill will.

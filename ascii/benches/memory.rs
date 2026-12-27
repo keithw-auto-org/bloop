@@ -56,4 +56,9 @@ fn main() {
     let large = workloads::large();
     let bits = bloop::encode(&large).len();
     report([("claims_large", bits, large)], |program| drop(bloop_ascii::claims(program).unwrap()));
+    let many = workloads::many_claims(100_000);
+    let bits = bloop::encode(&many[1]).len();
+    report([("many_claims", bits, many)], |[claims, program]| {
+        bloop::check_claims(claims, program.clone()).unwrap();
+    });
 }

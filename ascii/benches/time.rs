@@ -6,7 +6,7 @@
 
 mod workloads;
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 
 fn check(c: &mut Criterion) {
     let mut group = c.benchmark_group("check");
@@ -41,8 +41,13 @@ fn claims(c: &mut Criterion) {
     let large = workloads::large();
     group.bench_function("claims_large", |b| b.iter(|| bloop_ascii::claims(&large).unwrap()));
     let [claims, program] = workloads::many_claims(10_000);
+    // Not the time to copy the program.
     group.bench_function("many_claims", |b| {
-        b.iter(|| bloop::check_claims(&claims, program.clone()).unwrap());
+        b.iter_batched(
+            || program.clone(),
+            |program| bloop::check_claims(&claims, program).unwrap(),
+            BatchSize::LargeInput,
+        );
     });
     group.finish();
 }
