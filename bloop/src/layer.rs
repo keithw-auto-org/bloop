@@ -151,12 +151,17 @@ pub open spec fn means_in_parts(
     call(fs, parse as nat, a, seq![]) == seq![true] + p ==> of(p + q) == of(p) + of(q)
 }
 
-/// Whether a source can be read a part at a time. For canonical ASCII, these are
-/// two statements that the certificates of the `proofs` crate prove in Bloop:
-/// `parse_joining_statement` and `source_joining_statement`. Verus takes them
-/// from there.
+/// Whether a source can be parsed a part at a time. For canonical ASCII, this is
+/// a statement that a certificate of the `proofs` crate proves in Bloop:
+/// `parse_joining_statement`.
+pub open spec fn parse_joins(fs: Functions, parse: u32) -> bool {
+    forall|a: Bits, b: Bits, p: Bits, q: Bits| #[trigger] parses_in_parts(fs, parse, a, b, p, q)
+}
+
+/// Whether what a source claims can be found a part at a time too. That is
+/// `source_joining_statement`.
 pub open spec fn joins(fs: Functions, parse: u32, meaning: u32) -> bool {
-    &&& forall|a: Bits, b: Bits, p: Bits, q: Bits| #[trigger] parses_in_parts(fs, parse, a, b, p, q)
+    &&& parse_joins(fs, parse)
     &&& forall|a: Bits, p: Bits, q: Bits| #[trigger] means_in_parts(fs, parse, meaning, a, p, q)
 }
 
@@ -165,6 +170,20 @@ pub open spec fn joins(fs: Functions, parse: u32, meaning: u32) -> bool {
 pub open spec fn says(fs: Functions, parse: u32, meaning: u32, source: Seq<u8>, claims: Program) -> bool {
     exists|program: Program| #[trigger] parses(fs, parse, bits_in(source), program)
         && means(fs, meaning, program, claims)
+}
+
+/// One more line can be parsed after those before it.
+proof fn one_more_parsed(
+    fs: Functions, parse: u32, before: Bits, p: Program, line: Bits, q: Program,
+)
+    requires
+        parse_joins(fs, parse), parses(fs, parse, before, p),
+        call(fs, parse as nat, line, seq![]) == seq![true] + encode(q),
+    ensures parses(fs, parse, before + line, p + q),
+{
+    assert(parses_in_parts(fs, parse, before, line, encode(p), encode(q)));
+    proof::encode_in_two(p, q);
+    assert(seq![true] + encode(p) + encode(q) =~= seq![true] + encode(p + q));
 }
 
 /// One more line can be added to those before it.
@@ -203,11 +222,13 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         r matches Ok(read) ==> match meaning {
             Some(meaning) => joins(old(runner).functions(), parse, meaning)
                 ==> says(old(runner).functions(), parse, meaning, source@, proof::program(read@)),
-            None => true,
+            None => parse_joins(old(runner).functions(), parse)
+                ==> parses(old(runner).functions(), parse, bits_in(source@), proof::program(read@)),
         },
 {
     // These are only used by way of the facts about them.
     hide(joins);
+    hide(parse_joins);
     hide(parses);
     hide(means);
     hide(encode);
@@ -235,7 +256,9 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
                 Some(meaning) => joins(fs, parse, meaning)
                     ==> parses(fs, parse, bits_in(source@.take(start as int)), program)
                         && means(fs, meaning, program, proof::program(read@)),
-                None => true,
+                None => program == proof::program(read@)
+                    && (parse_joins(fs, parse)
+                        ==> parses(fs, parse, bits_in(source@.take(start as int)), program)),
             },
         decreases count - start,
     {
@@ -288,6 +311,10 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         append(&mut read, new);
         proof {
             assert(proof::program(read@) =~= was + added);
+            if meaning is None && parse_joins(fs, parse) {
+                let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
+                one_more_parsed(fs, parse, bits_in(a), program, bits_in(b), here);
+            }
             if let Some(meaning) = meaning {
                 if joins(fs, parse, meaning) {
                     let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));

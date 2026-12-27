@@ -1,5 +1,7 @@
 //! Whether a program proves some claims, whoever made it, and however.
 
+#[cfg(verus_only)]
+use crate::check::follows_rules;
 use crate::check::check_commands;
 use crate::decode::error;
 use crate::store::{Id, Pair, Store};
@@ -10,8 +12,8 @@ use crate::{
     eval::functions,
     language::{self, all_true, functions_of, is_true, states},
     proof,
-    rules::valid_term,
-    soundness,
+    rules::{valid_definition, valid_term},
+    soundness, unfolding,
 };
 #[cfg(not(verus_only))]
 use verus_builtin_macros::verus;
@@ -35,6 +37,7 @@ impl Said {
         &&& self.functions_ok(store, program)
         &&& forall|i: int| 0 <= i < self.statements@.len()
             ==> self.statement_ok(store, program, #[trigger] self.statements@[i])
+        &&& !self.has_a_proof ==> only_claims(program)
         // And none is missing.
         &&& forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
             ==> self.has(store, l, r)
@@ -95,6 +98,28 @@ impl Said {
             store.still(before, self.statements@[i].1);
         }
     }
+}
+
+/// Whether a program has nothing that is only for proofs.
+pub open spec fn only_claims(program: language::Program) -> bool {
+    forall|i: int| 0 <= i < program.len()
+        ==> #[trigger] program[i] is Define || program[i] is Qed
+}
+
+/// Whether every statement only calls functions that the program defines.
+pub open spec fn understood(program: language::Program) -> bool {
+    forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
+        ==> valid_term(l, functions_of(program).len()) && valid_term(r, functions_of(program).len())
+}
+
+/// Whether a program has everything that some claims ask for.
+pub open spec fn answers(program: language::Program, claims: language::Program) -> bool {
+    &&& only_claims(claims)
+    &&& understood(claims)
+    // It starts with the same functions.
+    &&& unfolding::has_more(functions_of(program), functions_of(claims))
+    &&& forall|l: language::Term, r: language::Term| #[trigger] states(claims, l, r)
+        ==> states(program, l, r)
 }
 
 /// A program with one more command states what it did, and what that does.
@@ -219,6 +244,7 @@ impl Said {
         requires
             before.ok(store, some),
             self.functions_ok(store, more),
+            !self.has_a_proof ==> only_claims(more),
             before.functions@.len() <= self.functions@.len(),
             self.can_be_understood ==> before.can_be_understood,
             self.statements@ == before.statements@
@@ -279,7 +305,26 @@ fn no_such_claim(i: usize) -> String {
 /// If this accepts it, every claim is true of the functions that the claims
 /// themselves define. So nobody has to look at the program.
 pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>)
-    ensures r is Ok ==> all_true(proof::program(claims@)),
+    ensures r is Ok ==> {
+        let (claims, program) = (proof::program(claims@), proof::program(program@));
+        &&& all_true(claims)
+        // Its functions are well defined, and what it says is about those.
+        &&& soundness::valid_functions(functions_of(claims))
+        &&& answers(program, claims)
+        &&& follows_rules(program)
+    },
+{
+    has_answers(claims, &program)?;
+    let ghost (wanted, given) = (proof::program(claims@), proof::program(program@));
+    check_commands(program)?;
+    proof { answered(given, wanted); }
+    Ok(())
+}
+
+/// Checks that a program states every claim, about the same functions. What this
+/// uses is gone by the time that the program is checked.
+fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>)
+    ensures r is Ok ==> answers(proof::program(program@), proof::program(claims@)),
 {
     // In a store, the same ids are the same terms.
     let mut store = Store::new();
@@ -327,18 +372,16 @@ pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>
         }
         i += 1;
     }
-    check_commands(program)?;
-    proof { claims_are_true(store, claimed, wanted, proved, given); }
+    proof { found_answers(store, claimed, wanted, proved, given); }
     Ok(())
 }
 
-/// If a program starts with the claims' functions and states every claim, and all
-/// that it states is true of its functions, then the claims are of theirs.
-proof fn claims_are_true(
+proof fn found_answers(
     store: Store, claimed: Said, wanted: language::Program, proved: Said, given: language::Program,
 )
     requires
-        claimed.ok(store, wanted), claimed.can_be_understood, proved.ok(store, given),
+        claimed.ok(store, wanted), claimed.can_be_understood, !claimed.has_a_proof,
+        proved.ok(store, given),
         claimed.functions@.len() <= proved.functions@.len(),
         forall|n: int| 0 <= n < claimed.functions@.len()
             ==> #[trigger] claimed.functions@[n] == proved.functions@[n],
@@ -346,26 +389,47 @@ proof fn claims_are_true(
             let s = #[trigger] claimed.statements@[k];
             states(given, store.at(s.0), store.at(s.1))
         },
-        all_true(given),
-    ensures all_true(wanted),
+    ensures answers(given, wanted),
 {
     let (fs, all) = (functions_of(wanted), functions_of(given));
-    let more = all.skip(fs.len() as int);
     assert forall|n: int| 0 <= n < fs.len() implies fs[n] == all[n] by {
         assert(claimed.functions@[n] == proved.functions@[n]);
         assert(fs[n] == functions(store, claimed.functions@)[n]);
         assert(all[n] == functions(store, proved.functions@)[n]);
     }
-    assert(all =~= fs + more);
+    assert(all.take(fs.len() as int) =~= fs);
     assert forall|l: language::Term, r: language::Term| #[trigger] states(wanted, l, r)
-        implies is_true(fs, l, r) by {
+        implies states(given, l, r) && valid_term(l, fs.len()) && valid_term(r, fs.len()) by {
         assert(claimed.has(store, l, r));
         let k = choose|k: int| 0 <= k < claimed.statements@.len()
             && store.at((#[trigger] claimed.statements@[k]).0) == l
             && store.at(claimed.statements@[k].1) == r;
         assert(claimed.statement_ok(store, wanted, claimed.statements@[k]));
-        assert(states(given, l, r));
-        assert(is_true(all, l, r));
+    }
+}
+
+/// If a program has what some claims ask for, and all that it states is true of
+/// its functions, then the claims are of theirs.
+proof fn answered(program: language::Program, claims: language::Program)
+    requires
+        answers(program, claims), all_true(program),
+        soundness::valid_functions(functions_of(program)),
+    ensures all_true(claims), soundness::valid_functions(functions_of(claims)),
+{
+    let (fs, all) = (functions_of(claims), functions_of(program));
+    let more = all.skip(fs.len() as int);
+    assert(all =~= fs + more) by {
+        assert forall|n: int| 0 <= n < fs.len() implies fs[n] == all[n] by {
+            assert(all.take(fs.len() as int)[n] == all[n]);
+        }
+    }
+    assert forall|n: int| 0 <= n < fs.len()
+        implies valid_definition(#[trigger] fs[n], n as nat) by {
+        assert(valid_definition(all[n], n as nat));
+    }
+    assert forall|l: language::Term, r: language::Term| #[trigger] states(claims, l, r)
+        implies is_true(fs, l, r) by {
+        assert(states(program, l, r));
         soundness::true_without_more(fs, more, l, r);
     }
 }

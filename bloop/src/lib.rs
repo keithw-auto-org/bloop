@@ -116,14 +116,12 @@ fn last_uses(commands: &[Command]) -> Vec<usize> {
     last
 }
 
-/// For each command, the theorems that it's the last to cite, or that it makes
-/// for no use.
-fn last_cited(commands: &[Command]) -> Vec<Vec<u32>> {
-    let mut done: Vec<Vec<u32>> = commands.iter().map(|_| Vec::new()).collect();
-    for (n, i) in last_uses(commands).into_iter().enumerate() {
-        done[i].push(n as u32);
-    }
-    done
+/// Every theorem with the last command that cites it, or that makes it if none
+/// does, in order of those commands.
+fn last_cited(commands: &[Command]) -> Vec<(usize, u32)> {
+    let mut last: Vec<(usize, u32)> = last_uses(commands).into_iter().zip(0..).collect();
+    last.sort_unstable();
+    last
 }
 
 impl Command {

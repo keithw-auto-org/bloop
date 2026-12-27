@@ -742,10 +742,10 @@ impl Checker {
     }
 }
 
-/// The theorems to forget after each command, since none after it cites them.
-/// Forgetting one can only make a later command fail.
+/// Theorems to forget, each with the command after which none cites it, in order
+/// of those. Forgetting one can only make a later command fail.
 #[verifier::external_body]
-fn no_longer_cited(commands: &Vec<Command>) -> Vec<Vec<u32>> {
+fn no_longer_cited(commands: &Vec<Command>) -> Vec<(usize, u32)> {
     crate::last_cited(commands)
 }
 
@@ -757,23 +757,34 @@ fn at_command(i: usize, why: String) -> String {
 /// Checks a program given as its commands. If this accepts it, it follows the
 /// rules, and so every equation that it states is true.
 pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
-    ensures r is Ok ==> follows_rules(proof::program(commands@)) && all_true(proof::program(commands@)),
+    ensures r is Ok ==> {
+        let program = proof::program(commands@);
+        follows_rules(program) && all_true(program)
+            && soundness::valid_functions(language::functions_of(program))
+    },
 {
     let done = no_longer_cited(&commands);
+    let ghost (all, program) = (commands@, proof::program(commands@));
+    let count = commands.len();
+    // From the last to the first, so that each can be dropped once it's checked.
+    let mut todo = reversed(commands);
     let mut checker = Checker::new();
     let ghost start = checker.state();
-    let ghost program = proof::program(commands@);
-    let mut i = 0;
+    let (mut i, mut forgotten) = (0, 0);
     proof { assert(program.take(0) =~= seq![]); }
-    while i < commands.len()
+    while i < count
         invariant
-            i <= commands@.len(), checker.ok(), program == proof::program(commands@),
+            i <= count, count == all.len(), checker.ok(), program == proof::program(all),
+            todo@.len() == count - i,
+            forall|k: int| 0 <= k < todo@.len() ==> #[trigger] todo@[k] == all[count - 1 - k],
             start == (State { functions: seq![], theorems: seq![] }),
             rules::runs(start, program.take(i as int), checker.state()),
-        decreases commands@.len() - i,
+        decreases count - i,
     {
-        let ghost before = checker.state();
-        match checker.run(&commands[i]) {
+        let ghost (before, was) = (checker.state(), todo@);
+        let command = todo.pop().unwrap();
+        proof { assert(was[count - 1 - i] == all[i as int]); }
+        match checker.run(&command) {
             Ok(()) => {}
             Err(why) => return Err(at_command(i, why)),
         }
@@ -781,17 +792,13 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
             runs_further(start, program.take(i as int), before, program[i as int], checker.state());
             assert(program.take(i as int).push(program[i as int]) =~= program.take(i + 1));
         }
-        if i < done.len() {
-            let mut k = 0;
-            while k < done[i].len()
-                invariant
-                    i < done@.len(), k <= done@[i as int]@.len(), checker.ok(),
-                    rules::runs(start, program.take(i + 1), checker.state()),
-                decreases done@[i as int]@.len() - k,
-            {
-                checker.forget(done[i][k]);
-                k += 1;
-            }
+        while forgotten < done.len() && done[forgotten].0 <= i
+            invariant
+                checker.ok(), rules::runs(start, program.take(i + 1), checker.state()),
+            decreases done@.len() - forgotten,
+        {
+            checker.forget(done[forgotten].1);
+            forgotten += 1;
         }
         i += 1;
     }
@@ -799,8 +806,31 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
         assert(program.take(i as int) =~= program);
         assert(rules::accepted(program, checker.state()));
         soundness::all_is_true(program, checker.state());
+        checker.has_valid_functions();
     }
     Ok(())
+}
+
+fn reversed(commands: Vec<Command>) -> (r: Vec<Command>)
+    ensures
+        r@.len() == commands@.len(),
+        forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == commands@[commands@.len() - 1 - k],
+{
+    let ghost all = commands@;
+    let mut left = commands;
+    let mut r: Vec<Command> = Vec::with_capacity(left.len());
+    while left.len() > 0
+        invariant
+            left@.len() + r@.len() == all.len(), left@ == all.take(left@.len() as int),
+            forall|k: int| 0 <= k < r@.len() ==> #[trigger] r@[k] == all[all.len() - 1 - k],
+        decreases left.len(),
+    {
+        let ghost was = left@;
+        let command = left.pop().unwrap();
+        r.push(command);
+        proof { assert(left@ =~= all.take(left@.len() as int)); }
+    }
+    r
 }
 
 /// Whether the rules allow every command of a program.
@@ -844,12 +874,25 @@ pub fn check_bits(bits: &[bool]) -> (r: Result<()>)
 /// If this accepts them, they hold the encoding of a program, only one by
 /// `unambiguous`, and every equation that it states is true.
 pub fn check_bytes(bytes: &[u8]) -> (r: Result<()>)
-    ensures r is Ok ==> exists|program: language::Program|
-        language::holds(bytes@, #[trigger] language::encode(program))
-            && follows_rules(program) && all_true(program),
+    ensures r is Ok ==> exists|program: language::Program| {
+        &&& language::holds(bytes@, #[trigger] language::encode(program))
+        // There is no other that it could be.
+        &&& forall|other: language::Program|
+            language::holds(bytes@, #[trigger] language::encode(other)) ==> other == program
+        &&& follows_rules(program) && all_true(program)
+    },
 {
     let bits = unpad(bytes)?;
-    check_bits(&bits)
+    check_bits(&bits)?;
+    proof {
+        let program = choose|program: language::Program|
+            #[trigger] language::encode(program) == bits@ && follows_rules(program) && all_true(program);
+        assert forall|other: language::Program|
+            language::holds(bytes@, #[trigger] language::encode(other)) implies other == program by {
+            crate::unambiguous::holds_one_program(bytes@, program, other);
+        }
+    }
+    Ok(())
 }
 
 } // verus!

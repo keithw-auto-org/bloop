@@ -109,6 +109,8 @@ pub proof fn case_unique(c: Case, d: Case, x: Bits, y: Bits)
     same_start(encode_case(c), x, encode_case(d), y);
 }
 
+#[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 pub proof fn eqn_unique(e: Eqn, d: Eqn, x: Bits, y: Bits)
     requires encode_eqn(e) + x == encode_eqn(d) + y,
     ensures e == d, x == y,
@@ -381,6 +383,33 @@ pub proof fn unambiguous(p: Program, q: Program)
         if q.len() > 0 { assert(encode(q).len() >= 2); }
         assert(p =~= q);
     }
+}
+
+/// A file holds only one string of bits: what comes before its last 1.
+pub proof fn holds_one(bytes: Seq<u8>, x: Bits, y: Bits)
+    requires holds(bytes, x), holds(bytes, y),
+    ensures x == y,
+    decreases x.len(),
+{
+    let all = bits_in(bytes);
+    let m = choose|m: nat| m < 8 && all == x + seq![true] + #[trigger] zeros(m);
+    let n = choose|n: nat| n < 8 && all == y + seq![true] + #[trigger] zeros(n);
+    assert(all[x.len() as int] && all[y.len() as int]);
+    if x.len() < y.len() {
+        assert((x + seq![true] + zeros(m))[y.len() as int] == zeros(m)[y.len() - x.len() - 1]);
+    } else if y.len() < x.len() {
+        holds_one(bytes, y, x);
+    }
+    assert(x =~= all.take(x.len() as int) && y =~= all.take(y.len() as int));
+}
+
+/// So it holds only one program.
+pub proof fn holds_one_program(bytes: Seq<u8>, p: Program, q: Program)
+    requires holds(bytes, encode(p)), holds(bytes, encode(q)),
+    ensures p == q,
+{
+    holds_one(bytes, encode(p), encode(q));
+    unambiguous(p, q);
 }
 
 } // verus!
