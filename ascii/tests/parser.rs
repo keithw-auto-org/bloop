@@ -159,7 +159,7 @@ fn long_atoms() {
     }
     // Numbers of thousands of digits, in one piece or not, are rejected without
     // working them out, which would take all time and memory. Some only look like
-    // bits, until the parser expects a number there.
+    // bits, until the parser expects a number there. The benchmarks measure this.
     let nines = "9".repeat(20_000);
     let ones = "1".repeat(20_000);
     for line in [
@@ -170,10 +170,8 @@ fn long_atoms() {
         format!("induct {ones} e e e e e"),
         format!("rewrite e B {ones}"),
     ] {
-        let start = std::time::Instant::now();
         let error = parse(&format!("define e e e\n{line}\n")).unwrap_err();
         assert!(error.contains("line 2"), "{error}");
-        assert!(start.elapsed().as_secs() < 5, "{:?} for {}", start.elapsed(), &line[..12]);
     }
     // The largest index is a number, and the next one isn't, though its lowest 32
     // bits are another one.

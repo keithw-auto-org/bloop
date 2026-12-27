@@ -106,6 +106,21 @@ pub fn parses() -> Vec<(&'static str, String)> {
         .into()
 }
 
+/// Lines that look like they have a number with 20,000 digits. With the same digit
+/// each time, much of the arithmetic would be the same, so one has random ones.
+pub fn long_numbers() -> [(&'static str, String); 2] {
+    let line = |digits: String| format!("define v{digits} e e\n");
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut digit = |_| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        char::from(b'1' + (seed % 9) as u8)
+    };
+    let random = (0..20_000).map(&mut digit).collect();
+    [("same_digits", line("9".repeat(20_000))), ("random_digits", line(random))]
+}
+
 fn encode(text: &str) -> Vec<bool> {
     bloop::encode(&parse(text).unwrap())
 }

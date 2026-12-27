@@ -35,6 +35,15 @@ fn parse(c: &mut Criterion) {
     group.finish();
 }
 
+fn long_numbers(c: &mut Criterion) {
+    let mut group = c.benchmark_group("long_numbers");
+    group.sample_size(10);
+    for (name, text) in workloads::long_numbers() {
+        group.bench_function(name, |b| b.iter(|| bloop_ascii::parse(&text).unwrap_err()));
+    }
+    group.finish();
+}
+
 fn claims(c: &mut Criterion) {
     let mut group = c.benchmark_group("claims");
     group.sample_size(10);
@@ -52,5 +61,5 @@ fn claims(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, check, print, parse, claims);
+criterion_group!(benches, check, print, parse, long_numbers, claims);
 criterion_main!(benches);

@@ -1,6 +1,7 @@
 //! Parsing undoes printing: an induction over the program being printed, for
 //! every state that the printer can be in.
 
+use super::bounded::index_value;
 use super::numerals::Numerals;
 use super::parser::{ascii, read_from};
 use crate::strings::*;
@@ -185,7 +186,7 @@ fn catch_up(p: &mut Prover, s: Strings, printer: &Printer) {
         let r = and(&begins, &tagged(&app(&out, &now)));
         p.prove_rule(&l, &r, &[(1, 12)]);
     };
-    let index = |digits: &Term| s.pair(&one(VALUE, digits), &E);
+    let index = |digits: &Term| s.pair(&index_value(digits), &E);
     let [digits, below] = parts(&V0);
     let number = index(&digits);
     let nl = lit(&stack_code(&[Nl]), &V0);

@@ -1,6 +1,6 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{Certified, Command, InWhich, Layer, Wrong};
+use bloop::{Certified, Command, Layer, VerifyError, Wrong};
 use bloop_ascii::{functions as f, parse};
 use bloop_proofs::{canonical, certified_ascii, meaning};
 
@@ -36,12 +36,18 @@ fn claims_are_verified_by_a_layer_that_is_proved_right() {
     let spaced_proof = ASSOCIATIVE.replacen("induct ", "induct  ", 1);
     assert!(matches!(
         ascii.verify_text(claims.as_bytes(), spaced_proof.as_bytes()),
-        Err((InWhich::Program, Wrong::Line(4)))
+        Err(VerifyError::ProgramLine(4))
     ));
     assert!(matches!(
         ascii.verify_text(spaced.as_bytes(), text),
-        Err((InWhich::Source, Wrong::Line(1)))
+        Err(VerifyError::SourceLine(1))
     ));
+
+    // An error that isn't about how either is written is about neither.
+    for (source, program) in [("", "qed t0 e e\n"), (claims, "define e e e\n")] {
+        let result = ascii.verify_text(source.as_bytes(), program.as_bytes());
+        assert!(matches!(result, Err(VerifyError::Other(_))), "{result:?}");
+    }
 
     // A claim about a function that is only defined after it isn't understood.
     let early = "qed t0 f0 e e e\ndefine e e e\n";

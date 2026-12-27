@@ -22,6 +22,18 @@ jobs:
             cargo run --release --locked -p bloop -- $name.bin
             cargo run --release --locked -p bloop-proofs -- check $name $name.bin
           done
+      - name: Verify claims with them, from the binary format and from text
+        run: |
+          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" canonical.bin meaning.bin; }
+          ascii() { cargo run --release --locked -p bloop-ascii -- "$@"; }
+          cp ascii/tests/examples/append_associative.txt program.bloop
+          ascii to-binary program.bloop program.bin
+          ascii claims program.bloop claims.bloop
+          verify claims.bloop program.bin
+          verify claims.bloop program.bloop
+          # The same claim, but with two variables the wrong way round.
+          sed 's/v1 v2$/v2 v1/' claims.bloop > wrong.bloop
+          if verify wrong.bloop program.bin; then exit 1; fi
 
   verus:
     runs-on: ubuntu-latest

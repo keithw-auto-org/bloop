@@ -15,8 +15,9 @@ Bloop: the two theorems say all that matters about them.
 
 The parser is careless: it guesses what a text says, prints that, and compares. So
 it may take something for a number that isn't one, or that is far too large. It
-only ever keeps the lowest 32 bits of a number, as many as an index can have, so
-that such a guess takes little time. If there were more, the comparison fails.
+only ever works out the lowest 32 bits of a number, as many as an index can have,
+and those only depend on its last 32 digits. So such a guess takes little time. If
+there was more to the number, the comparison fails.
 
 ## How it works
 
@@ -47,7 +48,7 @@ same two theorems, and then take this one's place.
 | `f133 x p` | `PLUS` | the numeral p plus the length of x |
 | `f134 x e` | `TEN` | ten times the numeral x |
 | `f135 x p` | `CUT` | the numeral for the first bits of x, as many as p has |
-| `f136 x e` | `VALUE` | the numeral for a list of decimal digits, cut to 32 bits |
+| `f136 x p` | `VALUE` | the numeral for a list of decimal digits, cut like that |
 | `f553 t s` | `READ_FROM` | the bits for the text t, from the state s |
 | `f554 t e` | `READ` | the bits for the text t, if it is canonical |
 | `f555 t e` | `PARSE` | 1 and then the program for the text t, or e |

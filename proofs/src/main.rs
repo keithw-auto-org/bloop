@@ -31,7 +31,7 @@
 //! `export` writes canonical ASCII instead if the file's name ends in `.bloop`,
 //! and `check` reads that.
 
-use bloop::{Command, InWhich, Wrong};
+use bloop::{Command, VerifyError, Wrong};
 use bloop_proofs::{canonical, meaning};
 use std::{env, fs, process::ExitCode};
 
@@ -66,13 +66,9 @@ fn read_program(path: &str) -> Result<Vec<Command>, String> {
         let text = String::from_utf8(bytes).map_err(|e| e.to_string());
         text.and_then(|text| bloop_ascii::parse(&text))
     } else {
-        bloop::unpad(&bytes).and_then(|bits| bloop::decode(&bits))
+        bloop::decode_bytes(&bytes)
     };
     program.map_err(named)
-}
-
-fn not_canonical(line: usize) -> String {
-    format!("line {}: not canonical ASCII", line + 1)
 }
 
 fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, String> {
@@ -88,12 +84,16 @@ fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, Stri
     let claimed = if program.ends_with(".bloop") {
         ascii.verify_text(&source, &proof)
     } else {
-        ascii.verify_bytes(&source, &proof).map_err(|why| (InWhich::Source, why))
+        ascii.verify_bytes(&source, &proof).map_err(|wrong| match wrong {
+            Wrong::Line(i) => VerifyError::SourceLine(i),
+            Wrong::Other(why) => VerifyError::Other(why),
+        })
     };
-    let claimed = claimed.map_err(|(which, wrong)| match (wrong, which) {
-        (Wrong::Other(why), _) => why,
-        (Wrong::Line(i), InWhich::Source) => named(claims, not_canonical(i)),
-        (Wrong::Line(i), InWhich::Program) => named(program, not_canonical(i)),
+    let not_canonical = |path, i| named(path, format!("line {}: not canonical ASCII", i + 1));
+    let claimed = claimed.map_err(|error| match error {
+        VerifyError::SourceLine(i) => not_canonical(claims, i),
+        VerifyError::ProgramLine(i) => not_canonical(program, i),
+        VerifyError::Other(why) => why,
     })?;
     let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
     Ok(format!("statements proved: {count}"))

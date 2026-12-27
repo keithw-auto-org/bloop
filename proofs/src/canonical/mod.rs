@@ -38,6 +38,7 @@
 //! matter for whether to believe the theorems.
 
 mod grammar;
+mod bounded;
 pub(crate) mod numerals;
 mod parser;
 pub(crate) mod printer;
@@ -98,7 +99,7 @@ pub(crate) fn is_too_long(mut t: &Tail) -> bool {
 fn prove_printer_laws(p: &mut Prover, s: Strings, accept: u32) -> (Thm, Thm, Thm, Thm) {
     p.split_on(is_too_long);
     let n = numerals::Numerals::new(p, s);
-    let short = n.keeps_enough(p);
+    let short = bounded::keeps_enough(p, &n);
     n.read_digits(p, |t, _| one(NUL_FREE, t));
     numerals::decimal_is_nul_free(p);
     let (undone, start) = printer::parsing_undoes_printing(p, s, &n, short);

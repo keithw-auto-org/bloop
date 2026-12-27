@@ -485,12 +485,17 @@ fn is_defined(store: &mut Store, d: [Id; 3], base: Term, step0: Term, step1: Ter
     a.same(&d[0]) && b.same(&d[1]) && c.same(&d[2])
 }
 
-/// Which of two texts an error is about.
+/// What went wrong with two texts, a source and a program.
 #[derive(Debug, PartialEq, Eq)]
 #[verifier::external_derive]
-pub enum InWhich {
-    Source,
-    Program,
+pub enum VerifyError {
+    /// The parser doesn't accept this line of the source. The first is 0.
+    SourceLine(usize),
+    /// The same for the program.
+    ProgramLine(usize),
+    /// Something else, such as that the program isn't a proof, or not of these
+    /// claims.
+    Other(String),
 }
 
 /// A layer that is proved right.
@@ -627,7 +632,7 @@ impl Certified {
 
     /// The same for two texts: a source, and a program written in this layer.
     pub fn verify_text(&mut self, source: &[u8], program: &[u8])
-        -> (r: std::result::Result<Vec<Command>, (InWhich, Wrong)>)
+        -> (r: std::result::Result<Vec<Command>, VerifyError>)
         requires old(self).ok(),
         ensures
             final(self).ok(), final(self).functions() == old(self).functions(),
@@ -642,7 +647,8 @@ impl Certified {
         let ghost fs = self.runner.functions();
         let commands = match read_source(&mut self.runner, n.parse, None, program) {
             Ok(commands) => commands,
-            Err(why) => return Err((InWhich::Program, why)),
+            Err(Wrong::Line(i)) => return Err(VerifyError::ProgramLine(i)),
+            Err(Wrong::Other(why)) => return Err(VerifyError::Other(why)),
         };
         proof {
             it_joins(fs, n);
@@ -650,7 +656,8 @@ impl Certified {
         }
         match self.verify(source, commands) {
             Ok(claims) => Ok(claims),
-            Err(why) => Err((InWhich::Source, why)),
+            Err(Wrong::Line(i)) => Err(VerifyError::SourceLine(i)),
+            Err(Wrong::Other(why)) => Err(VerifyError::Other(why)),
         }
     }
 }

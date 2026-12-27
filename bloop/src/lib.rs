@@ -28,10 +28,10 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use certified::{Certified, InWhich, Layer};
+pub use certified::{Certified, Layer, VerifyError};
 pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
-pub use decode::{decode, split_first, unpad};
+pub use decode::{decode, decode_bytes, split_first, unpad};
 pub use encode::{encode, pack};
 pub use layer::{Runner, Wrong, read_source, verify_source};
 pub use term::{Atom, Head, Step, Tail, Term};

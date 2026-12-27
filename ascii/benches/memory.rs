@@ -19,6 +19,8 @@ fn main() {
     peak::report(programs(workloads::prints()), |program| drop(bloop_ascii::spell(program)));
     let texts = workloads::parses().into_iter().map(|(name, text)| (name, 8 * text.len(), text));
     peak::report(texts, |text| drop(bloop_ascii::parse(text).unwrap()));
+    let long = workloads::long_numbers().map(|(name, text)| (name, 8 * text.len(), text));
+    peak::report(long, |text| drop(bloop_ascii::parse(text).unwrap_err()));
     let large = workloads::large();
     let bits = bloop::encode(&large).len();
     peak::report([("claims_large", bits, large)], |program| drop(bloop_ascii::claims(program).unwrap()));

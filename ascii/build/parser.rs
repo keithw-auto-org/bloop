@@ -212,7 +212,7 @@ fn define_reader(d: &mut Defs, f: &Uses) -> (u32, Names) {
     s.add(&skip, &path, 0, options);
     // In a number, the data is its digit list so far, then the stack.
     let code = |out: &str| {
-        let numeral = call(f.value, call(f.unpair, V0, E), E);
+        let numeral = call(f.value, call(f.unpair, V0, E), lit(&"1".repeat(INDEX_BITS), E));
         lit(out, append(call(f.code, numeral, E), lit("0", E)))
     };
     let below = |names: &[Sym]| lit(&stack_code(names), call(f.after, V0, E));
@@ -284,11 +284,12 @@ pub fn generate(d: &mut Defs, printer: impl Fn(&str) -> u32) -> (Vec<(&'static s
         [E, one(double, rest()), and(V1, lit("1", rest()))]
     });
     // value: the numeral for a list of digits, lowest first, each as that many
-    // ones and then a 0. No index has more than INDEX_BITS bits, so this only
-    // keeps those, and doesn't work out a number with thousands of digits.
+    // ones and then a 0. But only its first bits, as many as p has. Ten times
+    // something ends with a 0 bit, so each digit needs one bit less of the rest,
+    // and all but the lowest digits don't matter.
     let value = d.define_rec(|n| {
-        let kept = |x| call(cut, x, lit(&"1".repeat(INDEX_BITS), E));
-        [E, kept(one(ten, one(n, V0))), kept(one(SUCC, one(n, V0)))]
+        let kept = |x| and(V1, call(cut, x, V1));
+        [E, kept(one(ten, call(n, V0, one(TAIL, V1)))), kept(one(SUCC, call(n, V0, V1)))]
     });
 
     let uses = Uses { unpair: printer("UNPAIR"), after: printer("AFTER"), code, value };
