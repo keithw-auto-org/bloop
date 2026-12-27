@@ -5,8 +5,10 @@
 //!   has from its second space on: the statement, without the theorem cited;
 //! - any other line is left out.
 //!
-//! This file makes a Bloop function that does that to any text. It uses nothing
-//! of `MEANING` or the printer, and never looks at a program's bits.
+//! This file makes a Bloop function that does that to the text of any program. It
+//! uses nothing of `MEANING` or the printer, and never looks at a program's bits. It
+//! only does this for canonical text, whose lines all have what it looks for: of an
+//! empty line, say, it takes the next one to be a part.
 
 use bloop::{Command, Term};
 use bloop_ascii::functions::APPEND;

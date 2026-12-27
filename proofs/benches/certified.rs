@@ -39,6 +39,16 @@ fn certified(c: &mut Criterion) {
     // This looks like a number with thousands of digits.
     let malformed = format!("qed {} e e\n", "1".repeat(5000));
     verify("malformed", &malformed, Vec::new(), false);
+    // The same large source, from the bytes of both files.
+    let mut ascii = certified_ascii().unwrap();
+    let bits = bloop::encode(&bloop_ascii::parse(&text).unwrap());
+    let binary = bloop::pack(&bits);
+    group.bench_function("large_bytes", |b| {
+        b.iter(|| ascii.verify_bytes(text.as_bytes(), &binary).unwrap());
+    });
+    group.bench_function("large_text", |b| {
+        b.iter(|| ascii.verify_text(text.as_bytes(), text.as_bytes()).unwrap());
+    });
     group.finish();
 }
 

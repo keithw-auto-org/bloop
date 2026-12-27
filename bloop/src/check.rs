@@ -1,10 +1,10 @@
 //! Validating and checking commands against the table of facts.
 
-use crate::decode::error;
+use crate::decode::{decode_bytes, error};
 use crate::eval::{Def, Memo, normalize};
 use crate::store::{Check, Id, Moved, Store, Subst};
 use crate::table::Key;
-use crate::{Case, Command, Eqn, Fact, Result, Step, Term, decode, unpad};
+use crate::{Case, Command, Eqn, Fact, Result, Step, Term, decode};
 #[cfg(verus_only)]
 use crate::{
     eval::{defs_ok, functions, same_functions},
@@ -862,11 +862,10 @@ pub fn check_bytes(bytes: &[u8]) -> (r: Result<()>)
         &&& follows_rules(program) && all_true(program)
     },
 {
-    let bits = unpad(bytes)?;
-    check_bits(&bits)?;
+    let commands = decode_bytes(bytes)?;
+    let ghost program = proof::program(commands@);
+    check_commands(commands)?;
     proof {
-        let program = choose|program: language::Program|
-            #[trigger] language::encode(program) == bits@ && follows_rules(program) && all_true(program);
         assert forall|other: language::Program|
             language::holds(bytes@, #[trigger] language::encode(other)) implies other == program by {
             crate::unambiguous::holds_one_program(bytes@, program, other);

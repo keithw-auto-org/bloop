@@ -28,7 +28,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use certified::{Certified, Layer};
+pub use certified::{Certified, InWhich, Layer};
 pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, split_first, unpad};

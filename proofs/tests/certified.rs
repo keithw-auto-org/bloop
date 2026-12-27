@@ -1,6 +1,6 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{Certified, Command, Layer, Wrong};
+use bloop::{Certified, Command, InWhich, Layer, Wrong};
 use bloop_ascii::{functions as f, parse};
 use bloop_proofs::{canonical, certified_ascii, meaning};
 
@@ -29,6 +29,19 @@ fn claims_are_verified_by_a_layer_that_is_proved_right() {
     assert_eq!(ascii.verify_bytes(claims.as_bytes(), &bytes).unwrap(), claimed);
     assert!(ascii.verify_bytes(claims.as_bytes(), &bytes[1..]).is_err());
     assert!(ascii.verify_bytes(claims.as_bytes(), &[]).is_err());
+
+    // And from two texts, where an error says which of them it's about.
+    let text = ASSOCIATIVE.as_bytes();
+    assert_eq!(ascii.verify_text(claims.as_bytes(), text).unwrap(), claimed);
+    let spaced_proof = ASSOCIATIVE.replacen("induct ", "induct  ", 1);
+    assert!(matches!(
+        ascii.verify_text(claims.as_bytes(), spaced_proof.as_bytes()),
+        Err((InWhich::Program, Wrong::Line(4)))
+    ));
+    assert!(matches!(
+        ascii.verify_text(spaced.as_bytes(), text),
+        Err((InWhich::Source, Wrong::Line(1)))
+    ));
 
     // A claim about a function that is only defined after it isn't understood.
     let early = "qed t0 f0 e e e\ndefine e e e\n";
@@ -64,7 +77,8 @@ fn is_accepted(change: impl Fn(&mut Layer), proofs: [Vec<Command>; 2]) -> bool {
 
 #[test]
 fn only_the_right_functions_and_proofs_make_a_layer() {
-    let proofs = || [canonical::prove(), meaning::prove()];
+    let made = [canonical::prove(), meaning::prove()];
+    let proofs = || made.clone();
     assert!(is_accepted(|_| {}, proofs()));
     // Other functions, for which nothing like that is proved.
     assert!(!is_accepted(|layer| layer.parse = f::READ, proofs()));
@@ -73,7 +87,21 @@ fn only_the_right_functions_and_proofs_make_a_layer() {
     assert!(!is_accepted(|layer| layer.print = f::PARSE, proofs()));
     assert!(!is_accepted(|layer| layer.and = f::APPEND, proofs()));
     assert!(!is_accepted(|layer| layer.tail = 1_000_000, proofs()));
-    // Proofs that are missing a statement, or are in the wrong order.
+    // A proof that is right, and only lacks one of the statements.
+    for (which, count) in [(0, 6), (1, 4)] {
+        for missing in 0..count {
+            let mut proofs = proofs();
+            let statements = |command: &Command| matches!(command, Command::Qed(..));
+            assert_eq!(proofs[which].iter().filter(|c| statements(c)).count(), count);
+            let mut n = 0..;
+            proofs[which].retain(|c| !statements(c) || n.next() != Some(missing));
+            bloop::check_commands(proofs[which].clone()).unwrap();
+            // These are true of the layer too, but it doesn't need them.
+            let extra = [(0, 2), (0, 3), (0, 4), (1, 2)].contains(&(which, missing));
+            assert_eq!(is_accepted(|_| {}, proofs), extra, "{which} {missing}");
+        }
+    }
+    // Proofs that have no statements, or are in the wrong order.
     let [mut text, meaning] = proofs();
     text.retain(|command| !matches!(command, Command::Qed(..)));
     assert!(!is_accepted(|_| {}, [text, meaning]));

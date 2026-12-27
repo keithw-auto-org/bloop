@@ -101,6 +101,15 @@ pub fn unpad(bytes: &[u8]) -> (r: Result<Vec<bool>>)
     Ok(bits)
 }
 
+/// Decodes a program stored in bytes. Its bits, which take eight times as much
+/// memory, are gone once this returns.
+pub fn decode_bytes(bytes: &[u8]) -> (r: Result<Vec<Command>>)
+    ensures r matches Ok(p) ==> holds(bytes@, encode(proof::program(p@))),
+{
+    let bits = unpad(bytes)?;
+    decode(bits.as_slice())
+}
+
 /// Splits off the bits of a program's first command.
 pub fn split_first(bits: &[bool]) -> (r: Result<(&[bool], &[bool])>)
     ensures match r {

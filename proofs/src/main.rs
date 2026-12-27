@@ -31,7 +31,7 @@
 //! `export` writes canonical ASCII instead if the file's name ends in `.bloop`,
 //! and `check` reads that.
 
-use bloop::{Command, Wrong};
+use bloop::{Command, InWhich, Wrong};
 use bloop_proofs::{canonical, meaning};
 use std::{env, fs, process::ExitCode};
 
@@ -71,6 +71,10 @@ fn read_program(path: &str) -> Result<Vec<Command>, String> {
     program.map_err(named)
 }
 
+fn not_canonical(line: usize) -> String {
+    format!("line {}: not canonical ASCII", line + 1)
+}
+
 fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, String> {
     let named = |path: &str, e: String| format!("{path}: {e}");
     let read = |path: &str| fs::read(path).map_err(|e| named(path, e.to_string()));
@@ -80,15 +84,16 @@ fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, Stri
         }
         _ => bloop_proofs::certified_ascii()?,
     };
-    let source = read(claims)?;
+    let [source, proof] = [read(claims)?, read(program)?];
     let claimed = if program.ends_with(".bloop") {
-        ascii.verify(&source, read_program(program)?)
+        ascii.verify_text(&source, &proof)
     } else {
-        ascii.verify_bytes(&source, &read(program)?)
+        ascii.verify_bytes(&source, &proof).map_err(|why| (InWhich::Source, why))
     };
-    let claimed = claimed.map_err(|wrong| match wrong {
-        Wrong::Line(i) => named(claims, format!("line {}: not canonical ASCII", i + 1)),
-        Wrong::Other(why) => why,
+    let claimed = claimed.map_err(|(which, wrong)| match (wrong, which) {
+        (Wrong::Other(why), _) => why,
+        (Wrong::Line(i), InWhich::Source) => named(claims, not_canonical(i)),
+        (Wrong::Line(i), InWhich::Program) => named(program, not_canonical(i)),
     })?;
     let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
     Ok(format!("statements proved: {count}"))

@@ -45,11 +45,12 @@ about the program has to be read, or the rules.
 text, and says something about the text itself:
 
 > If it accepts a program for a source, the source is the printed text of some
-> program. The claims, when printed, are what a simple rule makes of the source, and
-> no other program is printed like that. And every claim is true.
+> program. A program is printed as what a simple rule makes of the source exactly if
+> it's the claims that were checked. And every claim is true.
 
-So whatever program a person takes the visible claims to be, all that it states is
-true. `verify_bytes` says the same about the bytes of two files.
+So whatever program a person takes the visible claims to be, it's the one that was
+checked, and all that it states is true. `verify_bytes` says the same for the bytes of
+two files, and `verify_text` for two texts, where the program is one too.
 
 For canonical ASCII, the rule is in `proofs/src/meaning/filter.rs`: a line that
 starts with `d` stays, a line that starts with `q` becomes `qed t0` and what it has

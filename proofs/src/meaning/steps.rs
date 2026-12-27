@@ -174,11 +174,14 @@ pub fn prove(p: &mut Prover, s: Strings, n: &Numerals, filter: u32) -> (Thm, Thm
     let l = when(&run(&call(MEANING_FROM, &V0, &one(mode, &V1)), &one(claims_stack, &V1)));
     let r = when(&call(filter, &run(&V0, &q), &one(at, &V1)));
     let base = subst(&r, &[(0, E)]);
+    // Where the three are after a bit, in both inductions.
+    let next = ["0", "1"].map(|bit| {
+        let b = usize::from(bit == "1");
+        app(&one(places[b], &V1), &one(NEXT, &lit(bit, &q)))
+    });
     let f = p.define(|f| {
         let go = |b: usize| {
-            let bit = ["0", "1"][b];
-            let next = app(&one(places[b], &V1), &one(NEXT, &lit(bit, &q)));
-            let rest = call(s.then, &call(f, &V0, &next), &one(given[b], &V1));
+            let rest = call(s.then, &call(f, &V0, &next[b]), &one(given[b], &V1));
             and(&one(possible, &V1), &rest)
         };
         [base, go(0), go(1)]
@@ -200,11 +203,7 @@ pub fn prove(p: &mut Prover, s: Strings, n: &Numerals, filter: u32) -> (Thm, Thm
     let r = and(&one(possible, &V1), &clean);
     let base = subst(&r, &[(0, E)]);
     let f = p.define(|f| {
-        let go = |b: usize| {
-            let bit = ["0", "1"][b];
-            let next = app(&one(places[b], &V1), &one(NEXT, &lit(bit, &q)));
-            and(&one(possible, &V1), &call(f, &V0, &next))
-        };
+        let go = |b: usize| and(&one(possible, &V1), &call(f, &V0, &next[b]));
         [base, go(0), go(1)]
     });
     let t = p.both(f, &V1, &l, &r, &[(1, depth + 2 * SYMBOL_BITS as u32)]);

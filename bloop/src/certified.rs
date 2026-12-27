@@ -7,7 +7,7 @@
 //! equations that they state mean, and promises something about the text itself.
 
 use crate::claims::{check_claims, has_answers, said};
-use crate::decode::{decode, error, unpad};
+use crate::decode::{decode_bytes, error};
 use crate::layer::{Runner, Wrong, read_source};
 use crate::store::{Id, Store};
 use crate::table::Key;
@@ -264,12 +264,19 @@ proof fn text_is_parsed(fs: Functions, n: Layer, text: Bits, p: Program)
     and_is(fs, n, call(fs, n.nul_free as nat, text, seq![]), seq![true] + encode(p));
 }
 
-/// So a source shows only one program's claims.
-proof fn shows_one(fs: Functions, n: Layer, source: Bits, c: Program, d: Program)
-    requires is_right(fs, n), shows(fs, n, source, c), shows(fs, n, source, d),
-    ensures c == d,
+/// So only one program has the text of a source's claims. This needn't say that the
+/// text has no zero byte, since it's known of the claims, and it's the same text.
+proof fn shows_only_these(fs: Functions, n: Layer, source: Bits, claims: Program)
+    requires is_right(fs, n), shows(fs, n, source, claims),
+    ensures only_these(fs, n, source, claims),
 {
-    text_of_one(fs, n, call(fs, n.filter as nat, source, seq![]), c, d);
+    let text = call(fs, n.filter as nat, source, seq![]);
+    assert forall|other: Program| #[trigger] call(fs, n.print as nat, encode(other), seq![]) == text
+        <==> other == claims by {
+        if call(fs, n.print as nat, encode(other), seq![]) == text {
+            text_of_one(fs, n, text, other, claims);
+        }
+    }
 }
 
 /// A source can be read a part at a time.
@@ -478,6 +485,14 @@ fn is_defined(store: &mut Store, d: [Id; 3], base: Term, step0: Term, step1: Ter
     a.same(&d[0]) && b.same(&d[1]) && c.same(&d[2])
 }
 
+/// Which of two texts an error is about.
+#[derive(Debug, PartialEq, Eq)]
+#[verifier::external_derive]
+pub enum InWhich {
+    Source,
+    Program,
+}
+
 /// A layer that is proved right.
 pub struct Certified {
     runner: Runner,
@@ -583,10 +598,7 @@ impl Certified {
                 && means(fs, n.meaning, p, asked);
             parsed_is_text(fs, n, text, read);
             meaning_is_filter(fs, n, text, read, asked);
-            assert forall|other: Program| #[trigger] shows(fs, n, text, other)
-                implies other == asked by {
-                shows_one(fs, n, text, other, asked);
-            }
+            shows_only_these(fs, n, text, asked);
         }
         match check_claims(claims.as_slice(), program) {
             Ok(()) => Ok(claims),
@@ -607,29 +619,59 @@ impl Certified {
                 && exists|p: Program| language::holds(program@, #[trigger] encode(p))
                     && proves(p, proof::program(claims@)),
     {
-        let bits = match unpad(program) {
-            Ok(bits) => bits,
-            Err(why) => return Err(Wrong::Other(why)),
-        };
-        match decode(bits.as_slice()) {
+        match decode_bytes(program) {
             Ok(program) => self.verify(source, program),
             Err(why) => Err(Wrong::Other(why)),
+        }
+    }
+
+    /// The same for two texts: a source, and a program written in this layer.
+    pub fn verify_text(&mut self, source: &[u8], program: &[u8])
+        -> (r: std::result::Result<Vec<Command>, (InWhich, Wrong)>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), final(self).functions() == old(self).functions(),
+            final(self).layer() == old(self).layer(),
+            r matches Ok(claims) ==> verified(old(self).functions(), old(self).layer(),
+                source@, proof::program(claims@))
+                && exists|p: Program|
+                    #[trigger] is_text_of(old(self).functions(), old(self).layer(), bits_in(program@), p)
+                    && proves(p, proof::program(claims@)),
+    {
+        let n = self.layer;
+        let ghost fs = self.runner.functions();
+        let commands = match read_source(&mut self.runner, n.parse, None, program) {
+            Ok(commands) => commands,
+            Err(why) => return Err((InWhich::Program, why)),
+        };
+        proof {
+            it_joins(fs, n);
+            parsed_is_text(fs, n, bits_in(program@), proof::program(commands@));
+        }
+        match self.verify(source, commands) {
+            Ok(claims) => Ok(claims),
+            Err(why) => Err((InWhich::Source, why)),
         }
     }
 }
 
 /// What it means that the claims of a source are verified.
-///
-/// They are what the source shows, and nothing else is. So whatever program a
-/// person takes the visible claims to be, all that it states is true.
 pub open spec fn verified(fs: Functions, layer: Layer, source: Seq<u8>, claims: Program) -> bool {
     &&& shows(fs, layer, bits_in(source), claims)
-    &&& forall|other: Program| #[trigger] shows(fs, layer, bits_in(source), other) ==> other == claims
+    &&& only_these(fs, layer, bits_in(source), claims)
     &&& all_true(claims)
     // They are well-formed: their functions are well defined, and each only calls
     // functions defined before it.
     &&& soundness::valid_functions(functions_of(claims))
     &&& crate::claims::only_claims(claims) && crate::claims::understood(claims)
+}
+
+/// Whether a program has the text that a person sees as the claims of a source
+/// exactly if it's these claims. So whatever program a person takes that text for,
+/// it's the one that was verified.
+pub open spec fn only_these(fs: Functions, layer: Layer, source: Bits, claims: Program) -> bool {
+    forall|other: Program| #[trigger] call(fs, layer.print as nat, encode(other), seq![])
+        == call(fs, layer.filter as nat, source, seq![]) <==> other == claims
 }
 
 /// What it means that a program proves some claims.
