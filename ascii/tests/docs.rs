@@ -46,7 +46,7 @@ fn look_up(f: u32, b: bool, sym: Sym) -> Term {
     printer_definitions().iter().for_each(|cmd| checker.run(cmd).unwrap());
     let stack = Term::var(0).after(sym.code().bytes().map(|b| b == b'1'));
     let call = Term::call(f, stack.after([b]), Term::e());
-    checker.normalize(&call).unwrap()
+    checker.normalize(&call, None).unwrap()
 }
 
 /// A rule as the table shows it: the text in backticks, then the symbols that

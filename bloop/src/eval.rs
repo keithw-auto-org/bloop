@@ -2664,19 +2664,23 @@ fn run_call(
     }
 }
 
-/// The normal form of `t`, unfolding calls of the functions in `defs`.
+/// The normal form of `t`, unfolding calls of the functions in `defs`. This gives
+/// up if there is a limit to the steps that it may take, and it isn't enough.
 #[verifier::exec_allows_no_decreases_clause]
-pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> (r: Id)
+pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id, limit: Option<usize>)
+    -> (r: Option<Id>)
     requires
         old(store).ok(), defs_ok(*old(store), defs@), defs@.len() < u32::MAX,
         old(memo).ok(*old(store), functions(*old(store), defs@)),
         old(store).has(t), valid_term(old(store).at(t), defs@.len()),
     ensures
-        final(store).ok(), final(store).grew(*old(store)), final(store).has(r),
+        final(store).ok(), final(store).grew(*old(store)),
         defs_ok(*final(store), defs@),
         functions(*final(store), defs@) == functions(*old(store), defs@),
         final(memo).ok(*final(store), functions(*final(store), defs@)),
-        normal_form(functions(*final(store), defs@), old(store).at(t), final(store).at(r)),
+        r matches Some(r) ==> final(store).has(r)
+            && normal_form(functions(*final(store), defs@), old(store).at(t), final(store).at(r)),
+        limit is None ==> r is Some,
 {
     let ghost first = *store;
     memo.leaps.plan(store, defs);
@@ -2700,8 +2704,10 @@ pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> (r:
     }
     let ghost start = m;
     let mut done: Option<Id> = None;
-    while done.is_none()
+    let mut left = limit;
+    while done.is_none() && !is_zero(left)
         invariant
+            limit is None ==> left is None,
             m.ok(), m.known@.goal == first.at(t), m.defs@ == defs@,
             m.at_store().grew(ready), m.end() == start.end(),
             match done {
@@ -2712,14 +2718,27 @@ pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> (r:
         let ghost before = *m.store;
         done = m.step(&mut control);
         proof { m.at_store().grew_twice(before, ready); }
+        if let Some(n) = left {
+            if n > 0 {
+                left = Some(n - 1);
+            }
+        }
     }
-    let v = done.unwrap();
     proof {
         m.at_store().grew_twice(ready, first);
         same_functions(first, m.at_store(), defs@);
-        settled_is_normal(m.fs(), first.at(t), m.at_store().at(v));
+        if let Some(v) = done { settled_is_normal(m.fs(), first.at(t), m.at_store().at(v)); }
     }
-    v
+    done
+}
+
+fn is_zero(n: Option<usize>) -> (zero: bool)
+    ensures zero == (n == Some(0usize)),
+{
+    match n {
+        Some(n) => n == 0,
+        None => false,
+    }
 }
 
 } // verus!

@@ -3,7 +3,7 @@
 
 mod encode;
 
-use crate::eval::{Memo, normalize};
+use crate::eval::{Memo, self};
 use crate::hash::Index;
 use crate::table::{Key, Table};
 use crate::store::{Id, Node, Store, Subst};
@@ -30,6 +30,11 @@ fn call(f: u32, a: Term, b: Term) -> Term {
 /// Bits written as text, ignoring spaces.
 fn to_bits(s: &str) -> Vec<bool> {
     s.bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| b == b'1').collect()
+}
+
+/// The normal form of a term, however long that takes.
+fn normalize(store: &mut Store, defs: &[[Id; 3]], memo: &mut Memo, t: Id) -> Id {
+    eval::normalize(store, defs, memo, t, None).expect("there is no limit")
 }
 
 #[test]
@@ -664,16 +669,16 @@ fn suffix_runs_stop_exactly_at_the_selected_bit_or_call() {
 fn direct_normalization_preserves_theorem_numbers_and_facts() {
     let mut checker = crate::Checker::default();
     let input = call(0, bits("1", e()), var(3));
-    assert!(checker.normalize(&input).is_err());
+    assert!(checker.normalize(&input, None).is_err());
     checker.run(&Command::Define([e(), var(0), var(1)])).unwrap();
     let rewrite = Command::Rewrite(Fact::Term(input.clone()), vec![Step::B], None);
     checker.run(&rewrite).unwrap();
     for i in 0..100 {
         let arg = bits(&format!("{i:b}"), e());
         let t = call(0, bits("1", e()), arg.clone());
-        assert_eq!(checker.normalize(&t).unwrap(), arg);
+        assert_eq!(checker.normalize(&t, None).unwrap(), arg);
     }
-    let value = checker.normalize(&input).unwrap();
+    let value = checker.normalize(&input, None).unwrap();
     assert_eq!(value, var(3));
     assert_eq!(checker.statement(Eqn::Thm(0)), Some((input.clone(), value.clone())));
     assert!(checker.statement(Eqn::Thm(1)).is_none());
@@ -808,4 +813,20 @@ fn leaps_that_need_the_second_argument_are_not_given_up() {
     // Without leaps, it takes several steps for each bit.
     let steps = memo.leaps.steps;
     assert!(steps < count, "{steps} steps for {count} bits");
+}
+
+#[test]
+fn work_can_be_limited() {
+    // Copies its input, a bit at a time.
+    let mut s = Store::default();
+    let copy = [var(1), bits("0", call(0, var(0), var(1))), bits("1", call(0, var(0), bits("", var(1))))];
+    let defs = [copy.each_ref().map(|t| s.add(t))];
+    let t = s.add(&call(0, bits(&"01".repeat(50), var(3)), e()));
+    let run = |s: &mut Store, limit| eval::normalize(s, &defs, &mut Memo::default(), t, limit);
+    let value = run(&mut s, None);
+    assert!(value.is_some());
+    assert_eq!(run(&mut s, Some(0)), None);
+    let enough = (0..).find(|&n| run(&mut s, Some(n)).is_some()).unwrap();
+    assert_eq!(run(&mut s, Some(enough)), value);
+    assert_eq!(run(&mut s, Some(enough - 1)), None);
 }

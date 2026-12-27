@@ -134,7 +134,7 @@ mod tests {
 
         fn accepts(&mut self, bits: &[bool]) -> bool {
             let call = Term::call(self.accept, Term::literal(bits.to_vec()), start());
-            let answer = self.checker.normalize(&call).unwrap();
+            let answer = self.checker.normalize(&call, None).unwrap();
             assert_eq!(answer.tail, Tail::E);
             assert!(answer.bits.is_empty() || answer.bits == [true]);
             !answer.bits.is_empty()

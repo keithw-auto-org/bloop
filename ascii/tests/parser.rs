@@ -157,11 +157,22 @@ fn long_atoms() {
     ] {
         assert_eq!(print(&parse(&text).unwrap()), text);
     }
-    // Numbers of thousands of digits, in one piece or not, are rejected at
-    // once. The parser itself would take very long.
+    // Numbers of thousands of digits, in one piece or not, are rejected without
+    // working them out, which would take all memory. Some only look like bits,
+    // until the parser expects a number there.
     let nines = "9".repeat(5000);
-    for atom in [format!("v{nines}"), "v1234567890x".repeat(500), nines] {
-        let error = parse(&format!("define e e e\ndefine {atom} e e\n")).unwrap_err();
-        assert!(error.contains("line 2") && error.contains("too long"), "{error}");
+    let ones = "1".repeat(5000);
+    for line in [
+        format!("define v{nines} e e"),
+        format!("define {} e e", "v1234567890x".repeat(500)),
+        format!("define {nines} e e"),
+        format!("qed {ones} e e"),
+        format!("induct {ones} e e e e e"),
+        format!("rewrite e B {ones}"),
+    ] {
+        let start = std::time::Instant::now();
+        let error = parse(&format!("define e e e\n{line}\n")).unwrap_err();
+        assert!(error.contains("line 2"), "{error}");
+        assert!(start.elapsed().as_secs() < 20, "{:?} for {}", start.elapsed(), &line[..12]);
     }
 }

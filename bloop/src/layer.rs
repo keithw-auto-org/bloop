@@ -23,6 +23,12 @@ use vstd::prelude::*;
 
 verus! {
 
+/// How many steps running a function may take: for each bit of its input, and
+/// besides. To parse canonical ASCII takes up to about 80 for each bit, however
+/// long the line is, and about 20,000 for a short one. Nothing takes more.
+const STEPS_PER_BIT: usize = 200;
+const STEPS_TO_START: usize = 100_000;
+
 /// Some definitions, whose functions are run by having a checker normalize
 /// calls of them.
 pub struct Runner(Checker);
@@ -68,7 +74,9 @@ impl Runner {
         Ok(Runner(checker))
     }
 
-    /// The value of `f x e`.
+    /// The value of `f x e`. This fails if it takes far more steps than reading x
+    /// should. Without that, a parser could spend all time and memory on a number
+    /// with thousands of digits, only to reject it.
     pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Vec<bool>>)
         requires old(self).ok(),
         ensures
@@ -76,10 +84,11 @@ impl Runner {
             r matches Ok(v) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
     {
         let ghost (fs, bits) = (self.functions(), x@);
+        let limit = x.len().saturating_mul(STEPS_PER_BIT).saturating_add(STEPS_TO_START);
         let a = Term { bits: x, tail: Tail::E };
         let b = Term { bits: Vec::new(), tail: Tail::E };
         let t = Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) };
-        let mut v = self.0.normalize(&t)?;
+        let mut v = self.0.normalize(&t, Some(limit))?;
         let literal = match v.tail { Tail::E => true, _ => false };
         if !literal {
             return Err(error("a call without variables gives a literal"));
@@ -244,7 +253,8 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         let bits = bits_of(source, start, end);
         let parsed = match runner.call(parse, bits) {
             Ok(parsed) => parsed,
-            Err(why) => return Err(Wrong::Other(why)),
+            // It takes too long, so this isn't a line that the parser is for.
+            Err(_) => return Err(Wrong::Line(line)),
         };
         // The parser gives a 1 and then the program, or nothing.
         if parsed.len() == 0 || !parsed[0] {

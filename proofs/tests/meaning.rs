@@ -50,7 +50,7 @@ fn the_rule_is_what_it_is_described_as() {
     for text in EXAMPLES {
         let bits = text.bytes().flat_map(|b| (0..8).map(move |i| b >> i & 1 == 1));
         let call = Term::call(rule.unwrap(), Term::literal(bits.collect()), Term::e());
-        let value = checker.normalize(&call).unwrap();
+        let value = checker.normalize(&call, None).unwrap();
         let byte = |b: &[bool]| b.iter().rev().fold(0u8, |n, &b| n << 1 | u8::from(b));
         let value: Vec<u8> = value.bits.chunks(8).map(byte).collect();
         assert_eq!(String::from_utf8(value).unwrap(), by_rule(text));

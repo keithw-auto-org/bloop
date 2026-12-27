@@ -200,8 +200,9 @@ impl Checker {
     }
 
     /// The normal form of a term, which may use the functions defined so far.
-    /// This proves nothing, and is for running functions.
-    pub fn normalize(&mut self, t: &Term) -> (r: Result<Term>)
+    /// This proves nothing, and is for running functions. It fails if that takes
+    /// more steps than a limit, if there is one.
+    pub fn normalize(&mut self, t: &Term, limit: Option<usize>) -> (r: Result<Term>)
         requires old(self).ok(),
         ensures
             final(self).ok(), final(self).state() == old(self).state(),
@@ -210,11 +211,14 @@ impl Checker {
     {
         let t = self.term(t)?;
         let ghost before = *self;
-        let v = normalize(&mut self.store, &self.defs, &mut self.memo, t);
+        let v = normalize(&mut self.store, &self.defs, &mut self.memo, t, limit);
         proof { self.grew_ok(before); }
-        let v = self.store.term(v);
+        let v = match v {
+            Some(v) => Ok(self.store.term(v)),
+            None => Err(error("this takes too long to work out")),
+        };
         self.tidy();
-        Ok(v)
+        v
     }
 
     /// Drops the terms no longer in use once they may be half of the store,
@@ -513,7 +517,7 @@ impl Checker {
         proof { soundness::part_valid(self.store.at(side), steps, self.defs@.len()); }
         let ghost (whole, old_part) = (self.store.at(side), self.store.at(part));
         let new = match how {
-            None => normalize(&mut self.store, &self.defs, &mut self.memo, part),
+            None => normalize(&mut self.store, &self.defs, &mut self.memo, part, None).unwrap(),
             Some(eqn) => {
                 let (p, q) = self.equation(eqn)?;
                 proof { self.store.still(middle.store, part); }

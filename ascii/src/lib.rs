@@ -73,10 +73,8 @@ pub use functions::PRINT;
 /// `parse_joining_statement` in the `proofs` crate).
 pub fn parse(text: &str) -> Result<Vec<Command>> {
     let mut bloop = Runner::new(&parser_definitions())?;
-    let (start, end) = before_long_atom(text);
-    let read = bloop::read_source(&mut bloop, PARSE, None, start.as_bytes());
-    let commands = read.map_err(|wrong| explain(&mut bloop, text, wrong))?;
-    end.map_or(Ok(commands), Err)
+    let read = bloop::read_source(&mut bloop, PARSE, None, text.as_bytes());
+    read.map_err(|wrong| explain(&mut bloop, text, wrong))
 }
 
 /// What is wrong with a source, for people.
@@ -88,33 +86,6 @@ fn explain(bloop: &mut Runner, text: &str, wrong: Wrong) -> String {
         }
         Wrong::Other(why) => why,
     }
-}
-
-/// The lines before the first with an atom that is too long, and an error for
-/// that one, if there is any.
-///
-/// The reader is careless, and would work out a number of any length, only for
-/// it to be rejected. That can take very long.
-fn before_long_atom(text: &str) -> (&str, Option<String>) {
-    let mut start = 0;
-    for (i, line) in text.split_inclusive('\n').enumerate() {
-        if has_long_atom(line) {
-            let why = format!("line {}: not canonical ASCII: an atom is too long", i + 1);
-            return (&text[..start], Some(why));
-        }
-        start += line.len();
-    }
-    (text, None)
-}
-
-/// Whether a line has an atom that is longer than any in canonical ASCII can
-/// be. Only bits and paths can have any length. After any bits, the longest
-/// atoms are like `f4294967295@e`.
-fn has_long_atom(line: &str) -> bool {
-    line.trim_end_matches('\n').split(' ').any(|atom| {
-        let rest = atom.trim_start_matches(['0', '1']);
-        rest.len() > 13 && !rest.bytes().all(|b| matches!(b, b'A' | b'B' | b'S'))
-    })
 }
 
 /// What a line that isn't canonical may have been meant to be, for an error
@@ -161,9 +132,6 @@ pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
 /// gives for the program that `PARSE` gives for the source.
 pub fn verify(source: &str, program: Vec<Command>) -> Result<usize> {
     let definitions = meaning_definitions();
-    if let (_, Some(why)) = before_long_atom(source) {
-        return Err(why);
-    }
     let claims = bloop::verify_source(&definitions, PARSE, MEANING, source.as_bytes(), program);
     let claims = claims.or_else(|wrong| {
         Err(explain(&mut Runner::new(&definitions)?, source, wrong))
