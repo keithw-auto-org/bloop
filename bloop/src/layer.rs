@@ -74,21 +74,28 @@ impl Runner {
         Ok(Runner(checker))
     }
 
-    /// The value of `f x e`. This fails if it takes far more steps than reading x
+    /// The value of `f x e`, or `None` if it takes far more steps than reading x
     /// should. Without that, a parser could spend all time and memory on a number
     /// with thousands of digits, only to reject it.
-    pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Vec<bool>>)
+    ///
+    /// This limit is a rule of thumb for functions like those of canonical ASCII,
+    /// and not a bound on memory: one step can copy a long string, so a function
+    /// made for it can still give an enormous value in few steps.
+    pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Option<Vec<bool>>>)
         requires old(self).ok(),
         ensures
             final(self).ok(), final(self).functions() == old(self).functions(),
-            r matches Ok(v) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
+            r matches Ok(Some(v)) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
     {
         let ghost (fs, bits) = (self.functions(), x@);
         let limit = x.len().saturating_mul(STEPS_PER_BIT).saturating_add(STEPS_TO_START);
         let a = Term { bits: x, tail: Tail::E };
         let b = Term { bits: Vec::new(), tail: Tail::E };
         let t = Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) };
-        let mut v = self.0.normalize(&t, Some(limit))?;
+        let mut v = match self.0.normalize(&t, Some(limit))? {
+            Some(v) => v,
+            None => return Ok(None),
+        };
         let literal = match v.tail { Tail::E => true, _ => false };
         if !literal {
             return Err(error("a call without variables gives a literal"));
@@ -109,7 +116,7 @@ impl Runner {
         }
         let mut bits: Vec<bool> = Vec::new();
         std::mem::swap(&mut bits, &mut v.bits);
-        Ok(bits)
+        Ok(Some(bits))
     }
 }
 
@@ -211,6 +218,9 @@ proof fn one_more_line(
 pub enum Wrong {
     /// The parser doesn't accept this line. The first is 0.
     Line(usize),
+    /// Reading this line takes too many steps. That is most likely because it's
+    /// malformed, but it isn't certain to be.
+    Limit(usize),
     Other(String),
 }
 
@@ -277,9 +287,9 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         }
         let bits = bits_of(source, start, end);
         let parsed = match runner.call(parse, bits) {
-            Ok(parsed) => parsed,
-            // It takes too long, so this isn't a line that the parser is for.
-            Err(_) => return Err(Wrong::Line(line)),
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => return Err(Wrong::Limit(line)),
+            Err(why) => return Err(Wrong::Other(why)),
         };
         // The parser gives a 1 and then the program, or nothing.
         if parsed.len() == 0 || !parsed[0] {
@@ -295,7 +305,8 @@ pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source
         let mut new = commands;
         if let Some(meaning) = meaning {
             let claimed = match runner.call(meaning, to_vec(own)) {
-                Ok(claimed) => claimed,
+                Ok(Some(claimed)) => claimed,
+                Ok(None) => return Err(Wrong::Limit(line)),
                 Err(why) => return Err(Wrong::Other(why)),
             };
             new = match decode(claimed.as_slice()) {
@@ -343,7 +354,7 @@ fn empty_source(runner: &mut Runner, parse: u32, meaning: Option<u32>) -> (r: Re
             &&& meaning matches Some(meaning) ==> means(fs, meaning, seq![], seq![])
         },
 {
-    let parsed = runner.call(parse, Vec::new())?;
+    let parsed = runner.call(parse, Vec::new())?.unwrap_or(Vec::new());
     if parsed.len() != 1 || !parsed[0] {
         return Err(error("an empty source isn't an empty program"));
     }
@@ -352,7 +363,10 @@ fn empty_source(runner: &mut Runner, parse: u32, meaning: Option<u32>) -> (r: Re
         assert(Seq::<bool>::empty() =~= seq![]);
     }
     if let Some(meaning) = meaning {
-        let claimed = runner.call(meaning, Vec::new())?;
+        let claimed = match runner.call(meaning, Vec::new())? {
+            Some(claimed) => claimed,
+            None => return Err(error("it takes too long to see what nothing means")),
+        };
         if claimed.len() != 0 {
             return Err(error("an empty program claims something"));
         }

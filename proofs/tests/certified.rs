@@ -20,6 +20,23 @@ fn claims_are_verified_by_a_layer_that_is_proved_right() {
     let spaced = claims.replace("qed ", "qed  ");
     assert!(matches!(ascii.verify(spaced.as_bytes(), program()), Err(Wrong::Line(1))));
     assert!(ascii.verify(&[0, 255, 10], program()).is_err());
+    // A line that takes too long to read isn't said to be wrong.
+    let long = format!("define e e e\nqed {} e e\n", "1".repeat(5000));
+    assert!(matches!(ascii.verify(long.as_bytes(), program()), Err(Wrong::Limit(1))));
+
+    // The same from the bytes of both files.
+    let bytes = bloop::pack(&bloop::encode(&program()));
+    assert_eq!(ascii.verify_bytes(claims.as_bytes(), &bytes).unwrap(), claimed);
+    assert!(ascii.verify_bytes(claims.as_bytes(), &bytes[1..]).is_err());
+    assert!(ascii.verify_bytes(claims.as_bytes(), &[]).is_err());
+
+    // A claim about a function that is only defined after it isn't understood.
+    let early = "qed t0 f0 e e e\ndefine e e e\n";
+    let proof = "define e e e\nrewrite f0 e e B\nqed t0 f0 e e e\n";
+    let Err(Wrong::Other(why)) = ascii.verify(early.as_bytes(), parse(proof).unwrap()) else {
+        panic!("a claim came before what it is about");
+    };
+    assert!(why.contains("without a definition"), "{why}");
 }
 
 /// Whether a layer with these functions, and these proofs, is accepted.

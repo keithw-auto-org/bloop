@@ -55,7 +55,7 @@ pub(crate) fn definitions() -> (Vec<Command>, u32) {
 pub fn claims() -> Vec<Command> {
     let (mut claims, [_, filter]) = all_definitions();
     claims.extend(
-        [rule_statement(filter), joining_statement(), source_joining_statement()]
+        [rule_statement(filter), clean_statement(), joining_statement(), source_joining_statement()]
             .map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)),
     );
     claims
@@ -70,6 +70,14 @@ fn if_well_formed(sides: [Term; 2]) -> [Term; 2] {
 /// `MEANING` does to a program what the rule does to its text.
 fn rule_statement(filter: u32) -> [Term; 2] {
     if_well_formed([one(PRINT, &one(MEANING, &V0)), one(filter, &one(PRINT, &V0))])
+}
+
+/// What a well-formed program claims is a well-formed program: if the text of one
+/// has no NUL, neither does that of the other.
+fn clean_statement() -> [Term; 2] {
+    let clean = |x: &Term| one(NUL_FREE, &one(PRINT, x));
+    let [l, _] = if_well_formed([clean(&one(MEANING, &V0)), E]);
+    [l, clean(&V0)]
 }
 
 /// What a program claims is followed by what the commands after it claim.
@@ -88,7 +96,7 @@ pub fn prove() -> Vec<Command> {
     let n = Numerals::new(&mut p, s);
     n.read_digits(&mut p, |t, _| one(NUL_FREE, t));
     numerals::decimal_is_nul_free(&mut p);
-    let t = p.with_local_rules(|p| steps::prove(p, s, &n, filter));
+    let (t, clean) = p.with_local_rules(|p| steps::prove(p, s, &n, filter));
 
     // Say that with the functions themselves, which start at the start.
     let cmd = lit(&Sym::Cmd.code(), &E);
@@ -98,6 +106,7 @@ pub fn prove() -> Vec<Command> {
     let start = lit(&filter::between(filter::At::Start), &E);
     p.prove_rule(&one(whole, &V0), &call(filter, &V0, &start), &[(0, 1)]);
     state(&mut p, &t, rule_statement(whole));
+    state(&mut p, &clean, clean_statement());
     let t = p.with_local_rules(|p| steps::joining(p, s));
     state(&mut p, &t, joining_statement());
     prove_source_joining(&mut p, &t);

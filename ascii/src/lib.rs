@@ -77,12 +77,20 @@ pub fn parse(text: &str) -> Result<Vec<Command>> {
     read.map_err(|wrong| explain(&mut bloop, text, wrong))
 }
 
+/// The value of a function, which has to be found within the limit.
+fn value(bloop: &mut Runner, f: u32, x: Vec<bool>) -> Result<Vec<bool>> {
+    bloop.call(f, x)?.ok_or_else(|| "this takes too long to work out".into())
+}
+
 /// What is wrong with a source, for people.
 fn explain(bloop: &mut Runner, text: &str, wrong: Wrong) -> String {
     match wrong {
         Wrong::Line(i) => {
             let line = text.split_inclusive('\n').nth(i).unwrap_or_default();
             format!("line {}: not canonical ASCII{}", i + 1, hint(bloop, line))
+        }
+        Wrong::Limit(i) => {
+            format!("line {}: it takes too long to read this, so it's most likely malformed", i + 1)
         }
         Wrong::Other(why) => why,
     }
@@ -94,8 +102,8 @@ fn hint(bloop: &mut Runner, line: &str) -> String {
     if !line.ends_with('\n') {
         return ", which needs a line feed at its end".into();
     }
-    let guess = bloop.call(READ, text_bits(line.as_bytes())).unwrap_or_default();
-    let text = bits_text(&bloop.call(PRINT, guess).unwrap_or_default());
+    let guess = bloop.call(READ, text_bits(line.as_bytes())).ok().flatten().unwrap_or_default();
+    let text = bits_text(&bloop.call(PRINT, guess).ok().flatten().unwrap_or_default());
     match String::from_utf8(text) {
         Ok(text) if !text.contains('\0') && !text.is_empty() => {
             format!(", but read as {:?}", text.trim_end())
@@ -118,7 +126,7 @@ pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
     let mut bloop = Runner::new(&meaning_definitions())?;
     let mut claims = Vec::new();
     for command in program {
-        let claim = bloop.call(MEANING, bloop::encode(std::slice::from_ref(command)))?;
+        let claim = value(&mut bloop, MEANING, bloop::encode(std::slice::from_ref(command)))?;
         claims.extend(bloop::decode(&claim)?);
     }
     Ok(claims)
@@ -150,7 +158,7 @@ pub fn spell(program: &[bool]) -> Result<String> {
     let (mut text, mut rest) = (Vec::new(), program);
     while !rest.is_empty() {
         let (command, after) = bloop::split_first(rest).map_err(|e| malformed(&e))?;
-        text.extend(bits_text(&bloop.call(PRINT, command.to_vec())?));
+        text.extend(bits_text(&value(&mut bloop, PRINT, command.to_vec())?));
         rest = after;
     }
     if text.contains(&0) {

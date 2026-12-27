@@ -200,13 +200,13 @@ impl Checker {
     }
 
     /// The normal form of a term, which may use the functions defined so far.
-    /// This proves nothing, and is for running functions. It fails if that takes
-    /// more steps than a limit, if there is one.
-    pub fn normalize(&mut self, t: &Term, limit: Option<usize>) -> (r: Result<Term>)
+    /// This proves nothing, and is for running functions. It gives `None` if that
+    /// takes more steps than a limit, if there is one.
+    pub fn normalize(&mut self, t: &Term, limit: Option<usize>) -> (r: Result<Option<Term>>)
         requires old(self).ok(),
         ensures
             final(self).ok(), final(self).state() == old(self).state(),
-            r matches Ok(v) ==> rules::normal_form(
+            r matches Ok(Some(v)) ==> rules::normal_form(
                 old(self).state().functions, proof::term(*t), proof::term(v)),
     {
         let t = self.term(t)?;
@@ -214,11 +214,11 @@ impl Checker {
         let v = normalize(&mut self.store, &self.defs, &mut self.memo, t, limit);
         proof { self.grew_ok(before); }
         let v = match v {
-            Some(v) => Ok(self.store.term(v)),
-            None => Err(error("this takes too long to work out")),
+            Some(v) => Some(self.store.term(v)),
+            None => None,
         };
         self.tidy();
-        v
+        Ok(v)
     }
 
     /// Drops the terms no longer in use once they may be half of the store,

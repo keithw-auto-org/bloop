@@ -84,8 +84,9 @@ fn next(place: Place, sym: Sym, b: bool) -> Place {
     }
 }
 
-/// Proves `and n (print (meaning x)) = and n (filter (print x))` from the start.
-pub fn prove(p: &mut Prover, s: Strings, n: &Numerals, filter: u32) -> Thm {
+/// Proves `and n (print (meaning x)) = and n (filter (print x))` from the start,
+/// and `and n (nul_free (print (meaning x))) = n`.
+pub fn prove(p: &mut Prover, s: Strings, n: &Numerals, filter: u32) -> (Thm, Thm) {
     let run = |x: &Term, q: &Term| call(RUN, x, q);
     let pass = |t: &Term, at: At| call(filter, t, &lit(&between(at), &E));
 
@@ -187,10 +188,29 @@ pub fn prove(p: &mut Prover, s: Strings, n: &Numerals, filter: u32) -> Thm {
 
     // From the start.
     let start = lit(&format!("{}{}", Start.code(), Cmd.code()), &E);
-    let t = p.inst(&t, &[(1, start)]);
+    let t = p.inst(&t, &[(1, start.clone())]);
     let t = p.simplify(&t);
     let t = p.unprefix(TAIL, &t);
-    p.simplify(&t)
+    let same_text = p.simplify(&t);
+
+    // By the same steps, the text of the claims has no NUL if the program's has
+    // none.
+    let claims = run(&call(MEANING_FROM, &V0, &one(mode, &V1)), &one(claims_stack, &V1));
+    let l = and(&one(possible, &V1), &and(&clean, &one(NUL_FREE, &claims)));
+    let r = and(&one(possible, &V1), &clean);
+    let base = subst(&r, &[(0, E)]);
+    let f = p.define(|f| {
+        let go = |b: usize| {
+            let bit = ["0", "1"][b];
+            let next = app(&one(places[b], &V1), &one(NEXT, &lit(bit, &q)));
+            and(&one(possible, &V1), &call(f, &V0, &next))
+        };
+        [base, go(0), go(1)]
+    });
+    let t = p.both(f, &V1, &l, &r, &[(1, depth + 2 * SYMBOL_BITS as u32)]);
+    let t = p.inst(&t, &[(1, start)]);
+    let stays_clean = p.simplify(&t);
+    (same_text, stays_clean)
 }
 
 /// Proves that `MEANING` can be applied one command at a time: `and n (meaning

@@ -70,7 +70,7 @@ fn a_source_is_read_the_same_whole_or_by_lines() {
     // This is what `joins` in `bloop/src/layer.rs` supposes of `PARSE` and
     // `MEANING`. It's proved in Bloop, but Verus takes it from there.
     let mut bloop = bloop::Runner::new(&bloop_ascii::meaning_definitions()).unwrap();
-    let mut whole = |f: u32, x: Vec<bool>| bloop.call(f, x).unwrap();
+    let mut whole = |f: u32, x: Vec<bool>| bloop.call(f, x).unwrap().unwrap();
     for text in ["", "define e e e\n", ASSOCIATIVE, REVERSE_TWICE] {
         let program = parse(text).unwrap();
         let bits = text.bytes().flat_map(|b| (0..8).map(move |i| b >> i & 1 == 1)).collect();

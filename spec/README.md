@@ -45,21 +45,33 @@ about the program has to be read, or the rules.
 text, and says something about the text itself:
 
 > If it accepts a program for a source, the source is the printed text of some
-> program. The claims, when printed, are what a simple rule makes of the source.
-> And every claim is true.
+> program. The claims, when printed, are what a simple rule makes of the source, and
+> no other program is printed like that. And every claim is true.
+
+So whatever program a person takes the visible claims to be, all that it states is
+true. `verify_bytes` says the same about the bytes of two files.
 
 For canonical ASCII, the rule is in `proofs/src/meaning/filter.rs`: a line that
 starts with `d` stays, a line that starts with `q` becomes `qed t0` and what it has
 from its second space on, and any other line goes. So those are the claims that a
 person sees. This promise doesn't mention how text is parsed, or in what parts.
 
-That rests on five equations about the printer, the parser, and the rule, which are
+That rests on six equations about the printer, the parser, and the rule, which are
 proved in Bloop. `Certified::new` checks those proofs, with the checker that is
 proved here, for exactly these equations. What they mean is worked out in Verus.
 Nothing is taken on trust in between. To use it:
 
 ```sh
 cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+```
+
+Most of the time, about two seconds, goes to making the proofs. With exported ones,
+it only checks them:
+
+```sh
+cargo run --release -p bloop-proofs -- export canonical canonical.bin
+cargo run --release -p bloop-proofs -- export meaning meaning.bin
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin canonical.bin meaning.bin
 ```
 
 `bloop-ascii verify` runs the same code to find the claims and check the program,
@@ -93,7 +105,9 @@ that only affect speed and memory, such as when a leap is worth making.
 
 - **That checking always ends.** Soundness doesn't need that.
 - **That good input is accepted.** Tests cover that. To run a function on a source
-  may take a limited number of steps, far more than canonical ASCII needs.
+  may take a limited number of steps, more than twice what canonical ASCII needs.
+  If that isn't enough, the error says so. It's a rule of thumb, not a bound on
+  memory, and there is no limit when a program is checked.
 - **Anything in the other crates.** That is reading files, printing the answer, and
   making proofs, which are checked whoever makes them.
 - **That normal forms are unique.** The rules say that a rewrite without an

@@ -7,7 +7,7 @@
 //! equations that they state mean, and promises something about the text itself.
 
 use crate::claims::{check_claims, has_answers, said};
-use crate::decode::error;
+use crate::decode::{decode, error, unpad};
 use crate::layer::{Runner, Wrong, read_source};
 use crate::store::{Id, Store};
 use crate::table::Key;
@@ -118,6 +118,12 @@ spec fn rule(n: Layer) -> (language::Term, language::Term) {
     (when(one(n.print, one(n.meaning, v0()))), when(one(n.filter, text)))
 }
 
+/// `and (nul_free (print x)) (nul_free (print (meaning x))) = nul_free (print x)`
+spec fn stays_clean(n: Layer) -> (language::Term, language::Term) {
+    let clean = one(n.nul_free, one(n.print, v0()));
+    (two(n.and, clean, one(n.nul_free, one(n.print, one(n.meaning, v0())))), clean)
+}
+
 /// `meaning (x y)` is `meaning x` and then `meaning y`, if x is what some text is
 /// parsed as.
 spec fn meaning_joining(n: Layer) -> (language::Term, language::Term) {
@@ -147,7 +153,7 @@ spec fn helpers_ok(fs: Functions, n: Layer) -> bool {
 spec fn is_right(fs: Functions, n: Layer) -> bool {
     &&& helpers_ok(fs, n)
     &&& holds(fs, complete(n)) && holds(fs, sound(n)) && holds(fs, parse_joining(n))
-    &&& holds(fs, rule(n)) && holds(fs, meaning_joining(n))
+    &&& holds(fs, rule(n)) && holds(fs, stays_clean(n)) && holds(fs, meaning_joining(n))
 }
 
 // -------------------------------------------------- What those equations mean
@@ -218,16 +224,52 @@ proof fn parsed_is_text(fs: Functions, n: Layer, text: Bits, program: Program)
 /// What a program claims has the text that the filter gives.
 proof fn meaning_is_filter(fs: Functions, n: Layer, text: Bits, program: Program, claims: Program)
     requires is_right(fs, n), is_text_of(fs, n, text, program), means(fs, n.meaning, program, claims),
-    ensures
-        call(fs, n.print as nat, encode(claims), seq![]) == call(fs, n.filter as nat, text, seq![]),
+    ensures is_text_of(fs, n, call(fs, n.filter as nat, text, seq![]), claims),
 {
     let vars = values(encode(program), seq![]);
+    let clean = call(fs, n.nul_free as nat, text, seq![]);
+    let printed = call(fs, n.print as nat, encode(claims), seq![]);
+    reveal_with_fuel(value, 6);
     let (l, r) = rule(n);
     assert(value(fs, l, vars) == value(fs, r, vars));
-    reveal_with_fuel(value, 5);
-    let clean = call(fs, n.nul_free as nat, text, seq![]);
-    and_is(fs, n, clean, call(fs, n.print as nat, encode(claims), seq![]));
+    and_is(fs, n, clean, printed);
     and_is(fs, n, clean, call(fs, n.filter as nat, text, seq![]));
+    // That has no zero byte either.
+    let (l, r) = stays_clean(n);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    and_is(fs, n, clean, call(fs, n.nul_free as nat, printed, seq![]));
+}
+
+/// A text without a zero byte is the text of only one program.
+proof fn text_of_one(fs: Functions, n: Layer, text: Bits, p: Program, q: Program)
+    requires is_right(fs, n), is_text_of(fs, n, text, p), is_text_of(fs, n, text, q),
+    ensures p == q,
+{
+    text_is_parsed(fs, n, text, p);
+    text_is_parsed(fs, n, text, q);
+    let (x, y) = (seq![true] + encode(p), seq![true] + encode(q));
+    assert(x.drop_first() =~= encode(p) && y.drop_first() =~= encode(q));
+    crate::unambiguous::unambiguous(p, q);
+}
+
+/// Parsing the text of a program gives the program.
+proof fn text_is_parsed(fs: Functions, n: Layer, text: Bits, p: Program)
+    requires is_right(fs, n), is_text_of(fs, n, text, p),
+    ensures parses(fs, n.parse, text, p),
+{
+    let vars = values(encode(p), seq![]);
+    let (l, r) = complete(n);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    reveal_with_fuel(value, 5);
+    and_is(fs, n, call(fs, n.nul_free as nat, text, seq![]), seq![true] + encode(p));
+}
+
+/// So a source shows only one program's claims.
+proof fn shows_one(fs: Functions, n: Layer, source: Bits, c: Program, d: Program)
+    requires is_right(fs, n), shows(fs, n, source, c), shows(fs, n, source, d),
+    ensures c == d,
+{
+    text_of_one(fs, n, call(fs, n.filter as nat, source, seq![]), c, d);
 }
 
 /// A source can be read a part at a time.
@@ -498,6 +540,10 @@ impl Certified {
             call_of(n.and, of(n.nul_free, text()), of(n.print, of(n.meaning, var(0)))),
             call_of(n.and, of(n.nul_free, text()), of(n.filter, text())));
         claim(&mut claims,
+            call_of(n.and, of(n.nul_free, text()),
+                of(n.nul_free, of(n.print, of(n.meaning, var(0))))),
+            of(n.nul_free, text()));
+        claim(&mut claims,
             call_of(n.and, parsed(0),
                 of(n.meaning, call_of(n.append, of(n.tail, parsed(0)), var(1)))),
             call_of(n.and, parsed(0),
@@ -506,6 +552,7 @@ impl Certified {
         proof {
             let p = proof::program(claims@);
             assert(states(p, rule(n).0, rule(n).1));
+            assert(states(p, stays_clean(n).0, stays_clean(n).1));
             assert(states(p, meaning_joining(n).0, meaning_joining(n).1));
         }
         Ok(Certified { runner, layer })
@@ -521,44 +568,73 @@ impl Certified {
         ensures
             final(self).ok(), final(self).functions() == old(self).functions(),
             final(self).layer() == old(self).layer(),
-            r matches Ok(claims) ==> {
-                let (claims, program) = (proof::program(claims@), proof::program(program@));
-                &&& shows(old(self).functions(), old(self).layer(), bits_in(source@), claims)
-                &&& all_true(claims)
-                &&& answers(program, claims) && follows_rules(program)
-            },
+            r matches Ok(claims) ==> verified(old(self).functions(), old(self).layer(),
+                source@, proof::program(claims@))
+                && proves(proof::program(program@), proof::program(claims@)),
     {
         let n = self.layer;
         let ghost fs = self.runner.functions();
         let claims = read_source(&mut self.runner, n.parse, Some(n.meaning), source)?;
-        proof { it_joins(fs, n); }
-        let ghost asked = proof::program(claims@);
-        let ghost source_ = bits_in(source@);
-        let ghost read = choose|p: Program| #[trigger] parses(fs, n.parse, source_, p)
-            && means(fs, n.meaning, p, asked);
         proof {
+            it_joins(fs, n);
+            let (text, asked) = (bits_in(source@), proof::program(claims@));
             assert(says(fs, n.parse, n.meaning, source@, asked));
-            parsed_is_text(fs, n, source_, read);
-            meaning_is_filter(fs, n, source_, read, asked);
-        }
-        // The text of the claims has no zero byte, so that no other claims have it.
-        let text = match self.runner.call(n.filter, crate::decode::bits_of(source, 0, source.len())) {
-            Ok(text) => text,
-            Err(why) => return Err(Wrong::Other(why)),
-        };
-        proof { assert(source@.subrange(0, source@.len() as int) =~= source@); }
-        let clean = match self.runner.call(n.nul_free, text) {
-            Ok(clean) => clean,
-            Err(why) => return Err(Wrong::Other(why)),
-        };
-        if clean.len() == 0 {
-            return Err(Wrong::Other(error("the claims aren't a well-formed program")));
+            let read = choose|p: Program| #[trigger] parses(fs, n.parse, text, p)
+                && means(fs, n.meaning, p, asked);
+            parsed_is_text(fs, n, text, read);
+            meaning_is_filter(fs, n, text, read, asked);
+            assert forall|other: Program| #[trigger] shows(fs, n, text, other)
+                implies other == asked by {
+                shows_one(fs, n, text, other, asked);
+            }
         }
         match check_claims(claims.as_slice(), program) {
             Ok(()) => Ok(claims),
             Err(why) => Err(Wrong::Other(why)),
         }
     }
+
+    /// The same for the bytes of two files: a source, and a program in the binary
+    /// format.
+    pub fn verify_bytes(&mut self, source: &[u8], program: &[u8])
+        -> (r: std::result::Result<Vec<Command>, Wrong>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), final(self).functions() == old(self).functions(),
+            final(self).layer() == old(self).layer(),
+            r matches Ok(claims) ==> verified(old(self).functions(), old(self).layer(),
+                source@, proof::program(claims@))
+                && exists|p: Program| language::holds(program@, #[trigger] encode(p))
+                    && proves(p, proof::program(claims@)),
+    {
+        let bits = match unpad(program) {
+            Ok(bits) => bits,
+            Err(why) => return Err(Wrong::Other(why)),
+        };
+        match decode(bits.as_slice()) {
+            Ok(program) => self.verify(source, program),
+            Err(why) => Err(Wrong::Other(why)),
+        }
+    }
+}
+
+/// What it means that the claims of a source are verified.
+///
+/// They are what the source shows, and nothing else is. So whatever program a
+/// person takes the visible claims to be, all that it states is true.
+pub open spec fn verified(fs: Functions, layer: Layer, source: Seq<u8>, claims: Program) -> bool {
+    &&& shows(fs, layer, bits_in(source), claims)
+    &&& forall|other: Program| #[trigger] shows(fs, layer, bits_in(source), other) ==> other == claims
+    &&& all_true(claims)
+    // They are well-formed: their functions are well defined, and each only calls
+    // functions defined before it.
+    &&& soundness::valid_functions(functions_of(claims))
+    &&& crate::claims::only_claims(claims) && crate::claims::understood(claims)
+}
+
+/// What it means that a program proves some claims.
+pub open spec fn proves(program: Program, claims: Program) -> bool {
+    answers(program, claims) && follows_rules(program)
 }
 
 /// What some claims state is still true with more functions.
@@ -569,6 +645,7 @@ proof fn still_true(claims: Program, more: Functions, sides: (language::Term, la
     ensures holds(more, sides),
 {
     let fs = functions_of(claims);
+    crate::claims::only_calls_what_is_defined(claims);
     let rest = more.skip(fs.len() as int);
     assert(more =~= fs + rest) by {
         assert forall|n: int| 0 <= n < fs.len() implies fs[n] == more[n] by {

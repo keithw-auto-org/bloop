@@ -7,3 +7,10 @@ edition = "2024"
 bloop = { path = "../bloop" }
 bloop-ascii = { path = "../ascii" }
 bloop-prove = { path = "../prove" }
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "certified"
+harness = false

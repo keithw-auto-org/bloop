@@ -51,6 +51,7 @@ dependencies = [
  "bloop",
  "bloop-ascii",
  "bloop-prove",
+ "criterion",
 ]
 
 [[package]]

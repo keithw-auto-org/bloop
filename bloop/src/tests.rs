@@ -676,9 +676,9 @@ fn direct_normalization_preserves_theorem_numbers_and_facts() {
     for i in 0..100 {
         let arg = bits(&format!("{i:b}"), e());
         let t = call(0, bits("1", e()), arg.clone());
-        assert_eq!(checker.normalize(&t, None).unwrap(), arg);
+        assert_eq!(checker.normalize(&t, None).unwrap().unwrap(), arg);
     }
-    let value = checker.normalize(&input, None).unwrap();
+    let value = checker.normalize(&input, None).unwrap().unwrap();
     assert_eq!(value, var(3));
     assert_eq!(checker.statement(Eqn::Thm(0)), Some((input.clone(), value.clone())));
     assert!(checker.statement(Eqn::Thm(1)).is_none());

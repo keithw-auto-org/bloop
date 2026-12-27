@@ -19,9 +19,11 @@
 //!
 //! ```text
 //! cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+//! cargo run --release -p bloop-proofs -- verify claims.bloop program.bin canonical.bin meaning.bin
 //! ```
 //!
-//! That checks both proofs first, and only then the claims. So if it accepts the
+//! That checks both proofs first, and only then the claims. The first command makes
+//! the proofs too, which takes most of the time. The other uses exported ones. So if it accepts the
 //! program, the claims that a person sees in the file are true: see
 //! `Certified::verify` in `bloop/src/certified.rs`, which is what is proved.
 //! `bloop-ascii verify` does the same without checking those proofs again.
@@ -69,27 +71,43 @@ fn read_program(path: &str) -> Result<Vec<Command>, String> {
     program.map_err(named)
 }
 
-fn verify(claims: &str, program: &str) -> Result<String, String> {
-    let named = |e: String| format!("{claims}: {e}");
-    let source = fs::read(claims).map_err(|e| named(e.to_string()))?;
-    let program = read_program(program)?;
-    let mut ascii = bloop_proofs::certified_ascii()?;
-    let claimed = ascii.verify(&source, program).map_err(|wrong| match wrong {
-        Wrong::Line(i) => named(format!("line {}: not canonical ASCII", i + 1)),
-        Wrong::Other(why) => named(why),
+fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, String> {
+    let named = |path: &str, e: String| format!("{path}: {e}");
+    let read = |path: &str| fs::read(path).map_err(|e| named(path, e.to_string()));
+    let mut ascii = match proofs {
+        [canonical, meaning] => {
+            bloop_proofs::certified_ascii_by(read_program(canonical)?, read_program(meaning)?)?
+        }
+        _ => bloop_proofs::certified_ascii()?,
+    };
+    let source = read(claims)?;
+    let claimed = if program.ends_with(".bloop") {
+        ascii.verify(&source, read_program(program)?)
+    } else {
+        ascii.verify_bytes(&source, &read(program)?)
+    };
+    let claimed = claimed.map_err(|wrong| match wrong {
+        Wrong::Line(i) => named(claims, format!("line {}: not canonical ASCII", i + 1)),
+        Wrong::Limit(i) => named(claims, format!("line {}: it takes too long to read this", i + 1)),
+        Wrong::Other(why) => why,
     })?;
     let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
     Ok(format!("statements proved: {count}"))
 }
 
 fn run(args: &[String]) -> Result<String, String> {
+    match args {
+        [command, claims, program, proofs @ ..]
+            if command == "verify" && matches!(proofs.len(), 0 | 2) =>
+        {
+            return verify(claims, program, proofs);
+        }
+        _ => {}
+    }
     let [command, name, path] = args else {
         return Err("usage: bloop-proofs (export | check) (canonical | meaning) FILE\n       \
-            bloop-proofs verify CLAIMS PROGRAM".into());
+            bloop-proofs verify CLAIMS PROGRAM [CANONICAL MEANING]".into());
     };
-    if command == "verify" {
-        return verify(name, path);
-    }
     let certificate = certificate(name)?;
     let in_ascii = path.ends_with(".bloop");
     let named = |e: String| format!("{path}: {e}");

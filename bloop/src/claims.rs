@@ -38,6 +38,7 @@ impl Said {
         &&& forall|i: int| 0 <= i < self.statements@.len()
             ==> self.statement_ok(store, program, #[trigger] self.statements@[i])
         &&& !self.has_a_proof ==> only_claims(program)
+        &&& self.can_be_understood ==> understood(program)
         // And none is missing.
         &&& forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
             ==> self.has(store, l, r)
@@ -106,10 +107,73 @@ pub open spec fn only_claims(program: language::Program) -> bool {
         ==> #[trigger] program[i] is Define || program[i] is Qed
 }
 
-/// Whether every statement only calls functions that the program defines.
+/// Whether every statement only calls functions that are defined before it.
 pub open spec fn understood(program: language::Program) -> bool {
-    forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
-        ==> valid_term(l, functions_of(program).len()) && valid_term(r, functions_of(program).len())
+    forall|i: int| 0 <= i < program.len() ==> understood_at(program, i)
+}
+
+pub open spec fn understood_at(program: language::Program, i: int) -> bool {
+    let count = functions_of(program.take(i)).len();
+    program[i] matches language::Command::Qed(_, l, r) ==> valid_term(l, count) && valid_term(r, count)
+}
+
+/// One more command is understood if it is by itself.
+proof fn understood_push(program: language::Program, c: language::Command)
+    requires
+        understood(program),
+        c matches language::Command::Qed(_, l, r) ==> valid_term(l, functions_of(program).len())
+            && valid_term(r, functions_of(program).len()),
+    ensures understood(program.push(c)),
+{
+    let more = program.push(c);
+    assert forall|i: int| 0 <= i < more.len() implies understood_at(more, i) by {
+        assert(more.take(i) =~= program.take(i));
+        if i < program.len() {
+            assert(understood_at(program, i));
+        } else {
+            assert(program.take(i) =~= program);
+        }
+    }
+}
+
+/// So every statement only calls functions that the program defines.
+pub proof fn only_calls_what_is_defined(program: language::Program)
+    requires understood(program),
+    ensures
+        forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
+            ==> valid_term(l, functions_of(program).len()) && valid_term(r, functions_of(program).len()),
+{
+    assert forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
+        implies valid_term(l, functions_of(program).len())
+            && valid_term(r, functions_of(program).len()) by {
+        let is = |c: language::Command| match c {
+            language::Command::Qed(_, a, b) => a == l && b == r,
+            _ => false,
+        };
+        let i = choose|i: int| 0 <= i < program.len() && is(#[trigger] program[i]);
+        assert(is(program[i]));
+        assert(understood_at(program, i));
+        let (some, rest) = (program.take(i), program.skip(i));
+        assert(program =~= some + rest);
+        functions_in_two(some, rest);
+        let (m, n) = (functions_of(some).len(), functions_of(program).len());
+        soundness::more_functions(l, m, n);
+        soundness::more_functions(r, m, n);
+    }
+}
+
+proof fn functions_in_two(some: language::Program, rest: language::Program)
+    ensures functions_of(some + rest) == functions_of(some) + functions_of(rest),
+    decreases some.len(),
+{
+    if some.len() == 0 {
+        assert(some + rest =~= rest);
+        assert(functions_of(some) + functions_of(rest) =~= functions_of(rest));
+    } else {
+        functions_in_two(some.drop_first(), rest);
+        assert((some + rest).drop_first() =~= some.drop_first() + rest);
+        assert(functions_of(some + rest) =~= functions_of(some) + functions_of(rest));
+    }
 }
 
 /// Whether a program has everything that some claims ask for.
@@ -197,6 +261,7 @@ pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
                     two.grew_twice(one, before);
                     store.grew_twice(two, before);
                     was.still(before, *store, some);
+                    if said.can_be_understood { understood_push(some, command); }
                     assert(functions(*store, said.functions@) =~= functions_of(all.take(i + 1)));
                     said.more(was, *store, some, all.take(i + 1));
                 }
@@ -220,6 +285,7 @@ pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
                         soundness::more_functions(store.at(l), m as nat, count as nat);
                         soundness::more_functions(store.at(r), n as nat, count as nat);
                     }
+                    if said.can_be_understood { understood_push(some, command); }
                     said.more(was, *store, some, all.take(i + 1));
                 }
             }
@@ -227,6 +293,7 @@ pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
                 said.has_a_proof = true;
                 proof {
                     store.grew_nothing();
+                    if said.can_be_understood { understood_push(some, command); }
                     said.more(was, *store, some, all.take(i + 1));
                 }
             }
@@ -245,6 +312,7 @@ impl Said {
             before.ok(store, some),
             self.functions_ok(store, more),
             !self.has_a_proof ==> only_claims(more),
+            self.can_be_understood ==> understood(more),
             before.functions@.len() <= self.functions@.len(),
             self.can_be_understood ==> before.can_be_understood,
             self.statements@ == before.statements@
@@ -427,6 +495,7 @@ proof fn answered(program: language::Program, claims: language::Program)
         implies valid_definition(#[trigger] fs[n], n as nat) by {
         assert(valid_definition(all[n], n as nat));
     }
+    only_calls_what_is_defined(claims);
     assert forall|l: language::Term, r: language::Term| #[trigger] states(claims, l, r)
         implies is_true(fs, l, r) by {
         assert(states(program, l, r));
