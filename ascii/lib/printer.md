@@ -15,7 +15,8 @@ those two commands are a proof that a program has a text, which any Bloop
 checker can check. `check_printed` in `src/lib.rs` makes and checks one.
 
 The parser, described in `parser.md`, goes from a text to its program. It is
-proved to undo the printer, so it needs no such proof for each text.
+proved to undo the printer. `layer.md` says what the two make up, and what that is
+good for.
 
 The printer's first part, `f0` through `f16`, prints numbers. `decimal.md`
 explains it. This file explains the rest.
@@ -37,57 +38,11 @@ even though the checker requires the first step to select a side.
 An index has at most 32 bits, so the largest number is 4294967295.
 
 On other inputs the result contains a NUL byte. For instance, both
-one-bit inputs `0` and `1` print exactly one NUL. Thus any injectivity
-claim must restrict the domain, for example to inputs whose output is
-NUL-free.
+one-bit inputs `0` and `1` print exactly one NUL. It is proved that this happens
+exactly for the inputs that `ASCII_WELL_FORMED` doesn't accept, and that all
+others can be parsed again.
 
-## What is proved about it
-
-Write P for the printer and N for the aligned NUL-free test. The parser gives
-a 1 and then a program for some texts, and nothing for the others.
-
-The proof is a Bloop program like any other. It starts with the definitions of the
-printer and the parser, and states these six theorems about them with `qed`:
-
-1. **The parser is complete.** If N(P(x)), then it gives x for P(x).
-2. **The parser is sound.** If it gives x for a text t, any text at all,
-   then P(x) = t.
-3. If N(P(x)), then P(x) = P(y) exactly when x = y.
-4. The binary grammar accepts x exactly when N(P(x)).
-5. If N(P(x)), then P(x followed by y) = P(x) followed by P(y).
-6. If the parser accepts s and t, it accepts s followed by t, and gives both
-   programs, one after the other.
-
-So the parser accepts exactly the canonical texts, and reads them right.
-`parser.md` explains how it works.
-
-The fourth result concerns syntax before storage padding. The grammar in
-`proofs/src/text/grammar.rs` shares stack symbols and bitstring
-operations with the printer. It specifies its own productions, including
-the index and path restrictions, without emitting or inspecting text.
-The proof inducts on the input from an arbitrary stack, then specializes
-to the initial stack. Its index case uses the digit proof for arbitrary
-lengths.
-
-The last two results are what let `bloop-ascii` run the printer and the parser on
-one command at a time.
-
-`proofs/src/text/statement.rs` says what the proof has to have: the
-exact printer, parser and grammar, and these six statements.
-
-Run the following from the repository root.
-
-```sh
-cargo test --release --workspace
-cargo run --release -p bloop-proofs -- export text text.bin
-cargo run --release -p bloop-proofs -- check text text.bin
-cargo run --release -p bloop-proofs -- export text text.bloop
-cargo run --release -p bloop-proofs -- check text text.bloop
-```
-
-Both commands use ASCII for filenames ending in `.bloop` and packed
-bytes otherwise. The ordinary `bloop` command also checks the file, as it does any
-program, but only `bloop-proofs check` makes sure that it states these theorems.
+## Converting
 
 `bloop-ascii` converts programs between the two forms, with the printer and
 the parser. It doesn't check the proofs in them; `bloop` does that.
@@ -195,7 +150,7 @@ of its first part too.
 | `f71`–`f125` | `NEXT`, the last | the new stack, for the same |
 | `f126 e p` | `FINAL` | the text printed at the end of a program, with stack p |
 | `f127 x p` | `RUN` | the text of the rest of a program x, with stack p |
-| `f128 x e` | `PRINT` | the canonical ASCII text of a program x |
+| `f128 x e` | `ASCII_PRINT` | the canonical ASCII text of a program x |
 
 `SAY` and `NEXT` look at six bits, the input bit and the top symbol, one per
 function. Each has its own functions for that, except where the same one

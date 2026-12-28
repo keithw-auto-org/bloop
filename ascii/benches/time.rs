@@ -48,7 +48,7 @@ fn claims(c: &mut Criterion) {
     let mut group = c.benchmark_group("claims");
     group.sample_size(10);
     let large = workloads::large();
-    group.bench_function("claims_large", |b| b.iter(|| bloop_ascii::claims(&large).unwrap()));
+    group.bench_function("claims_large", |b| b.iter(|| bloop_ascii::claims(&large)));
     let [claims, program] = workloads::many_claims(10_000);
     // Not the time to copy the program.
     group.bench_function("many_claims", |b| {

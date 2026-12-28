@@ -1078,29 +1078,4 @@ pub proof fn matches_again(p: language::Term, t: language::Term, some: Bindings)
     }
 }
 
-/// The bits in some bytes, and then those in more.
-pub proof fn bits_in_two(a: Seq<u8>, b: Seq<u8>)
-    ensures language::bits_in(a + b) == language::bits_in(a) + language::bits_in(b),
-{
-    let n = 8 * a.len();
-    assert forall|i: int| n <= i < n + 8 * b.len() implies
-        (a + b)[i / 8] == #[trigger] b[(i - n) / 8] && i % 8 == (i - n) % 8 by {}
-    assert(language::bits_in(a + b) =~= language::bits_in(a) + language::bits_in(b));
-}
-
-/// The encoding of two programs together is that of one, and then the other.
-pub proof fn encode_in_two(p: language::Program, q: language::Program)
-    ensures language::encode(p + q) == language::encode(p) + language::encode(q),
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        assert(p + q =~= q);
-        assert(language::encode(p) + language::encode(q) =~= language::encode(q));
-    } else {
-        encode_in_two(p.drop_first(), q);
-        assert((p + q).drop_first() =~= p.drop_first() + q);
-        assert(language::encode(p + q) =~= language::encode(p) + language::encode(q));
-    }
-}
-
 } // verus!

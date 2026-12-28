@@ -17,7 +17,7 @@ mod layer;
 mod leap;
 #[cfg(verus_only)]
 mod proof;
-mod proved;
+mod runner;
 mod store;
 mod table;
 mod term;
@@ -28,12 +28,12 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use proved::{ProvedLayer, Layer, VerifyError};
 pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, decode_bytes, split_first, unpad};
 pub use encode::{encode, pack};
-pub use layer::{Runner, Wrong, read_source, verify_source};
+pub use layer::{Layer, ProvedLayer, Wrong, read_text};
+pub use runner::Runner;
 pub use term::{Atom, Head, Step, Tail, Term};
 
 #[cfg(not(verus_only))]

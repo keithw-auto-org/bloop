@@ -1,140 +1,114 @@
-//! Exports a proof about canonical ASCII, or checks one.
+//! Verifies what a text in canonical ASCII states, with a proof that canonical ASCII
+//! is a layer.
 //!
 //! ```text
-//! cargo run --release -p bloop-proofs -- export text text.bin
-//! cargo run --release -p bloop-proofs -- check text text.bin
+//! cargo run --release -p bloop-proofs -- verify text.bloop
+//! cargo run --release -p bloop-proofs -- verify text.bloop program.bin
 //! ```
 //!
-//! There are two:
+//! The first is for a text that has its own proof. The other is for one that may have
+//! none, like a list of claims: the program has to prove everything that it states.
 //!
-//! - `text` is about the printer and the parser of canonical ASCII;
-//! - `meaning` is about the function that says what a program claims.
+//! If this accepts them, the text is what the printer prints for exactly one program,
+//! and everything that this states is true. See `ProvedLayer` in `bloop/src/layer.rs`,
+//! which is what is proved. `bloop-ascii verify` does the same, but doesn't check that
+//! canonical ASCII is a layer.
 //!
-//! Each is an ordinary Bloop program, in the binary format, so the `bloop` command
-//! checks it too, or any other checker. That says only that its proof is
-//! right. `check` also says that it proves what it should, about the functions
-//! in this repository.
-//!
-//! There is also a complete check of some claims in canonical ASCII:
+//! Most of the time goes to making the proof about canonical ASCII. It can also be
+//! made once, and is checked again whenever it's used:
 //!
 //! ```text
-//! cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
-//! cargo run --release -p bloop-proofs -- verify claims.bloop program.bin text.bin meaning.bin
+//! cargo run --release -p bloop-proofs -- export ascii.bin
+//! cargo run --release -p bloop-proofs -- check ascii.bin
+//! cargo run --release -p bloop-proofs -- verify text.bloop program.bin --with ascii.bin
 //! ```
 //!
-//! That checks both proofs first, and only then the claims. The first command makes
-//! the proofs too, which takes most of the time. The other uses exported ones. If it
-//! accepts the program, the claims that a person sees in the file are true: see
-//! `ProvedLayer::verify` in `bloop/src/proved.rs`, which is what is proved.
-//! `bloop-ascii verify` does the same without checking those proofs again.
-//!
-//! `export` writes canonical ASCII instead if the file's name ends in `.bloop`,
-//! and `check` reads that.
+//! That is an ordinary Bloop program, which the `bloop` command checks as well. `check`
+//! also makes sure that it says what it has to. A file that ends in `.bloop` is read
+//! and written as canonical ASCII, and any other in the binary format.
 
-use bloop::{Command, VerifyError, Wrong};
-use bloop_proofs::{meaning, text};
+use bloop::{Command, ProvedLayer, Wrong};
+use bloop_proofs::{ascii, proved_ascii, proved_ascii_by};
 use std::{env, fs, process::ExitCode};
 
-/// A proof, what it has to prove, and that in words.
-struct Proof {
-    prove: fn() -> Vec<Command>,
-    claims: fn() -> Vec<Command>,
-    what: &'static str,
+const USAGE: &str = "usage: bloop-proofs verify TEXT [PROGRAM] [--with PROOF]
+       bloop-proofs (export | check) PROOF";
+
+fn is_text(path: &str) -> bool {
+    path.ends_with(".bloop")
 }
 
-fn proof(name: &str) -> Result<Proof, String> {
-    match name {
-        "text" => Ok(Proof {
-            prove: text::prove,
-            claims: text::claims,
-            what: "the printer and parser, one by one and joined, and the binary syntax",
-        }),
-        "meaning" => Ok(Proof {
-            prove: meaning::prove,
-            claims: meaning::claims,
-            what: "what a program claims, by its text, and joined",
-        }),
-        _ => Err(format!("there is no proof about {name}, only about text and meaning")),
-    }
+fn read(path: &str) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{path}: {e}"))
 }
 
-/// Reads a program, in the binary format or as text.
 fn read_program(path: &str) -> Result<Vec<Command>, String> {
-    let named = |e: String| format!("{path}: {e}");
-    let bytes = fs::read(path).map_err(|e| named(e.to_string()))?;
-    let program = if path.ends_with(".bloop") {
+    let bytes = read(path)?;
+    let program = if is_text(path) {
         let text = String::from_utf8(bytes).map_err(|e| e.to_string());
         text.and_then(|text| bloop_ascii::parse(&text))
     } else {
         bloop::decode_bytes(&bytes)
     };
-    program.map_err(named)
+    program.map_err(|e| format!("{path}: {e}"))
 }
 
-fn verify(claims: &str, program: &str, proofs: &[String]) -> Result<String, String> {
-    let named = |path: &str, e: String| format!("{path}: {e}");
-    let read = |path: &str| fs::read(path).map_err(|e| named(path, e.to_string()));
-    let mut ascii = match proofs {
-        [text, meaning] => {
-            bloop_proofs::proved_ascii_by(read_program(text)?, read_program(meaning)?)?
-        }
-        _ => bloop_proofs::proved_ascii()?,
-    };
-    let [source, proof] = [read(claims)?, read(program)?];
-    let claimed = if program.ends_with(".bloop") {
-        ascii.verify_text(&source, &proof)
+fn export(path: &str) -> Result<String, String> {
+    let proof = ascii::prove();
+    let bits = bloop::encode(&proof);
+    let bytes = if is_text(path) {
+        bloop_ascii::spell(&bits)?.into_bytes()
     } else {
-        ascii.verify_bytes(&source, &proof).map_err(|wrong| match wrong {
-            Wrong::Line(i) => VerifyError::SourceLine(i),
-            Wrong::Other(why) => VerifyError::Other(why),
-        })
+        bloop::pack(&bits)
     };
-    let not_canonical = |path, i| named(path, format!("line {}: not canonical ASCII", i + 1));
-    let claimed = claimed.map_err(|error| match error {
-        VerifyError::SourceLine(i) => not_canonical(claims, i),
-        VerifyError::ProgramLine(i) => not_canonical(program, i),
-        VerifyError::Other(why) => why,
-    })?;
-    let count = claimed.iter().filter(|command| matches!(command, Command::Qed(..))).count();
+    fs::write(path, &bytes).map_err(|e| format!("{path}: {e}"))?;
+    Ok(format!("{path}: {} commands, {} bytes", proof.len(), bytes.len()))
+}
+
+fn check(path: &str) -> Result<String, String> {
+    proved_ascii_by(read_program(path)?).map_err(|e| format!("{path}: {e}"))?;
+    Ok(format!("{path}: verified that canonical ASCII is a layer"))
+}
+
+fn verify(mut ascii: ProvedLayer, text: &str, program: Option<&str>) -> Result<String, String> {
+    let source = read(text)?;
+    let explain = |wrong| match String::from_utf8(source.clone()) {
+        Ok(source) if wrong == Wrong::Text => {
+            format!("{text}: {}", bloop_ascii::explain(&source, wrong))
+        }
+        _ if wrong == Wrong::Text => format!("{text}: not canonical ASCII"),
+        _ => bloop_ascii::explain("", wrong),
+    };
+    let Some(program) = program else {
+        ascii.check(&source).map_err(explain)?;
+        return Ok("everything stated is proved".into());
+    };
+    let stated = if is_text(program) {
+        ascii.verify(&source, read_program(program)?)
+    } else {
+        ascii.verify_bytes(&source, &read(program)?)
+    };
+    let count = bloop_ascii::count_statements(&stated.map_err(explain)?);
     Ok(format!("statements proved: {count}"))
 }
 
-fn run(args: &[String]) -> Result<String, String> {
+fn run(args: &[&str]) -> Result<String, String> {
     match args {
-        [command, claims, program, proofs @ ..]
-            if command == "verify" && matches!(proofs.len(), 0 | 2) =>
-        {
-            return verify(claims, program, proofs);
+        ["export", path] => export(path),
+        ["check", path] => check(path),
+        ["verify", files @ .., "--with", proof] if matches!(files.len(), 1 | 2) => {
+            verify(proved_ascii_by(read_program(proof)?)?, files[0], files.get(1).copied())
         }
-        _ => {}
-    }
-    let [command, name, path] = args else {
-        return Err("usage: bloop-proofs (export | check) (text | meaning) FILE\n       \
-            bloop-proofs verify CLAIMS PROGRAM [TEXT MEANING]".into());
-    };
-    let about = proof(name)?;
-    let in_ascii = path.ends_with(".bloop");
-    let named = |e: String| format!("{path}: {e}");
-    match command.as_str() {
-        "export" => {
-            let proof = (about.prove)();
-            let bits = bloop::encode(&proof);
-            let bytes =
-                if in_ascii { bloop_ascii::spell(&bits)?.into_bytes() } else { bloop::pack(&bits) };
-            fs::write(path, &bytes).map_err(|e| named(e.to_string()))?;
-            Ok(format!("{path}: {} commands, {} bytes", proof.len(), bytes.len()))
+        ["verify", files @ ..] if matches!(files.len(), 1 | 2) => {
+            verify(proved_ascii()?, files[0], files.get(1).copied())
         }
-        "check" => {
-            let program = read_program(path)?;
-            bloop::check_claims(&(about.claims)(), program).map_err(named)?;
-            Ok(format!("{path}: verified {}", about.what))
-        }
-        _ => Err(format!("there is no command {command}, but export and check")),
+        _ => Err(USAGE.into()),
     }
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match run(&args) {
         Ok(message) => {
             println!("{message}");

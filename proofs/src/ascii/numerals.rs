@@ -248,39 +248,6 @@ impl Numerals {
         p.rule(t);
     }
 
-    /// Adds the rule that `copy (decimal text of n, t) = decimal text of n, copy
-    /// t`, for a function of text that gives digits as they are and goes on.
-    pub fn copy_digits(&self, p: &mut Prover, copy: impl Fn(&Term) -> Term) {
-        let s = self.s;
-        // One digit, under another condition v1, after v2 and before v3.
-        let digit = one(self.digit, &V0);
-        let when = |t: &Term| and(&digit, &and(&V1, &tagged(&app(&V2, t))));
-        let byte = |t: &Term| app(&one(BYTE, &V0), t);
-        p.prove_rule(&when(&copy(&byte(&V3))), &when(&byte(&copy(&V3))), &[(0, 11)]);
-        // The same without anything in front.
-        let when = |t: &Term| and(&digit, &and(&V1, &tagged(t)));
-        p.prove_rule(&when(&copy(&byte(&V3))), &when(&byte(&copy(&V3))), &[(0, 11)]);
-        // A valid list. The parameter is the ones read so far of the current
-        // digit, and the text after the digits.
-        let [ones, t] = parts(&V1);
-        let f = p.define(|f| {
-            let end = s.pair(&E, &app(&one(BYTE, &ones), &t));
-            [
-                and(&not(&ones), &tagged(&copy(&t))),
-                and(&one(self.digit, &ones), &call(f, &V0, &end)),
-                call(f, &V0, &s.pair(&lit("1", &ones), &t)),
-            ]
-        });
-        let valid = call(self.valid, &V0, &ones);
-        let text = call(TEXT, &V0, &ones);
-        let l = and(&valid, &tagged(&copy(&app(&text, &t))));
-        let r = and(&valid, &tagged(&app(&text, &copy(&t))));
-        let t = p.both(f, &V1, &l, &r, &[]);
-        let t = p.inst(&t, &[(0, digits(&V0)), (1, s.pair(&E, &V1))]);
-        let t = p.simplify(&t);
-        let t = p.unprefix(TAIL, &t);
-        p.rule(t);
-    }
 }
 
 /// Adds the rule that the decimal text of any bits has no NUL, even if they
@@ -293,20 +260,4 @@ pub fn decimal_is_nul_free(p: &mut Prover) {
     let text = app(&text, &app(&and(&not(&V0), &zero), &V2));
     p.prove_rule(&one(NUL_FREE, &text), &one(NUL_FREE, &V2), &[(0, 1)]);
     p.prove_rule(&and(&V0, &E), &E, &[(0, 1)]);
-}
-
-/// Adds rules for the decimal text of any bits, as `decimal_is_nul_free` does,
-/// for functions of text that copy digits, or leave them out.
-pub fn decimal_goes_through(
-    p: &mut Prover,
-    copy: impl Fn(&Term) -> Term,
-    skip: &[&dyn Fn(&Term) -> Term],
-) {
-    let zero = lit("00001100", &E);
-    let text = and(&V0, &one(TEXT, &digits(&V1)));
-    let number = |t: &Term| app(&text, &app(&and(&not(&V0), &zero), t));
-    p.prove_rule(&copy(&number(&V2)), &number(&copy(&V2)), &[(0, 1)]);
-    for skip in skip {
-        p.prove_rule(&skip(&number(&V2)), &skip(&V2), &[(0, 1)]);
-    }
 }

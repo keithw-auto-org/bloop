@@ -1,0 +1,138 @@
+//! What makes a layer: a tiny one that ignores something in both of its steps, and
+//! variants that ignore more than they say.
+
+use bloop::{Command, Eqn, Fact, Layer, ProvedLayer, Step, Term, Wrong};
+use bloop::{check_commands, encode};
+use bloop_prove::*;
+
+/// The functions of a tiny layer. A text has one byte of comment, and then a program.
+/// That has one bit that is just for show, like a name, and then a Bloop program.
+struct Tiny {
+    definitions: Vec<Command>,
+    layer: Layer,
+}
+
+/// The layer, where `erase` is the function that `erased` gives the bodies of.
+fn tiny(erased: [Term; 3]) -> Tiny {
+    let mut definitions = Vec::new();
+    let mut define = |bodies: [Term; 3]| {
+        definitions.push(Command::Define(bodies));
+        definitions.len() as u32 - 1
+    };
+    let and = define([E, V1, V1]);
+    let same = define([E, lit("0", &V0), lit("1", &V0)]);
+    let tail = define([E, V0, V0]);
+    let without_comment = {
+        let drop = |n| (0..n).fold(V0, |t, _| one(tail, &t));
+        define([E, drop(7), drop(7)])
+    };
+    let nonempty = define([E, lit("1", &E), lit("1", &E)]);
+    let show = define([lit("0", &E), lit("00", &V0), lit("01", &V0)]);
+    let erase = define(erased);
+    let layer = Layer {
+        tokenize: without_comment,
+        print: same,
+        parse: same,
+        well_formed: nonempty,
+        meaning: tail,
+        erase,
+        default: show,
+        and,
+    };
+    Tiny { definitions, layer }
+}
+
+/// The layer that says what it ignores: that bit becomes a 0.
+fn honest() -> Tiny {
+    tiny([E, lit("0", &V0), lit("0", &V0)])
+}
+
+/// The two equations, as far as they're true.
+fn prove(tiny: &Tiny) -> Vec<Command> {
+    let Layer { print, parse, well_formed, meaning, erase, default, and, .. } = tiny.layer;
+    let count = tiny.definitions.len();
+    let mut p = Prover::new(tiny.definitions.clone());
+    let when = |t: &Term| call(and, &one(well_formed, &V0), t);
+    // By cases on the first two bits, which is all that these functions look at.
+    let equations = [
+        (one(parse, &one(print, &V0)), V0),
+        (one(erase, &V0), one(default, &one(meaning, &V0))),
+    ];
+    for (l, r) in equations {
+        let t = p.prove(&when(&l), &when(&r), &[(0, 2)]);
+        p.qed(&t);
+    }
+    p.finish(count).program
+}
+
+/// A text with this comment and this bit, for a Bloop program that fits.
+fn text(comment: u8, name: bool, program: &[Command]) -> Vec<u8> {
+    let bits = [vec![name], encode(program)].concat();
+    assert_eq!(bits.len() % 8, 0, "it has to be whole bytes");
+    let byte = |bits: &[bool]| bits.iter().rev().fold(0, |n, &b| n << 1 | u8::from(b));
+    [vec![comment], bits.chunks(8).map(byte).collect()].concat()
+}
+
+/// Two programs that fit: they state something about a function, or something false.
+fn programs() -> [Vec<Command>; 2] {
+    [E, lit("1", &E)].map(|r| {
+        // Some function makes it whole bytes.
+        let bodies = [E, V0].into_iter().flat_map(|step| (0..8).map(move |n| {
+            [Term::literal(vec![true; n]), step.clone(), E]
+        }));
+        let mut programs = bodies.map(|bodies| vec![
+            Command::Define(bodies),
+            Command::Rewrite(Fact::Term(E), vec![Step::B], None),
+            Command::Qed(Eqn::Thm(0), E, r.clone()),
+        ]);
+        programs.find(|program| encode(program).len() % 8 == 7).expect("one of them fits")
+    })
+}
+
+#[test]
+fn a_layer_can_ignore_what_it_says_it_does() {
+    let tiny = honest();
+    let mut layer = ProvedLayer::new(tiny.layer, tiny.definitions.clone(), prove(&tiny)).unwrap();
+    let [good, bad] = programs();
+    for (comment, name) in [(0, false), (b'#', false), (b'#', true), (255, true)] {
+        let good_text = text(comment, name, &good);
+        // The program has its own proof, and it also proves itself.
+        assert_eq!(layer.read(&good_text).unwrap(), good);
+        assert_eq!(layer.check(&good_text), Ok(()));
+        assert_eq!(layer.verify(&good_text, good.clone()).unwrap(), good);
+        // Something false is read as it is, and then not accepted.
+        let bad_text = text(comment, name, &bad);
+        assert_eq!(layer.read(&bad_text).unwrap(), bad);
+        assert!(matches!(layer.check(&bad_text), Err(Wrong::Other(_))));
+        assert!(layer.verify(&bad_text, good.clone()).is_err());
+    }
+    // Without the bit, it isn't a program of the layer. Without the Bloop program,
+    // it is one, which stands for nothing.
+    assert_eq!(layer.read(b"#"), Err(Wrong::Text));
+    assert_eq!(layer.read(b""), Err(Wrong::Text));
+}
+
+#[test]
+fn a_layer_cant_ignore_more_than_it_says() {
+    // This one doesn't say that it ignores the bit. A person could think that it
+    // matters, since it's shown. So the second equation is false: a proof of it
+    // can't be made, and that of the honest layer isn't about this one.
+    let sneaky = tiny([E, lit("0", &V0), lit("1", &V0)]);
+    let made = std::panic::catch_unwind(|| prove(&sneaky));
+    assert!(made.is_err(), "it proved something false");
+    let proofs = [prove(&honest()), sneaky.definitions.clone()];
+    for proof in proofs {
+        check_commands(proof.clone()).unwrap();
+        assert!(ProvedLayer::new(sneaky.layer, sneaky.definitions.clone(), proof).is_err());
+    }
+}
+
+#[test]
+fn a_layer_cant_have_two_readings() {
+    // Here the printer doesn't show the bit, so two programs have the same text, and
+    // no parser can undo that.
+    let mut hidden = honest();
+    hidden.layer.print = hidden.layer.erase;
+    let made = std::panic::catch_unwind(|| prove(&hidden));
+    assert!(made.is_err(), "it proved something false");
+}

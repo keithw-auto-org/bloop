@@ -1,14 +1,13 @@
-//! Canonical ASCII for Bloop programs, defined by a printer and read by a
-//! parser, both written in Bloop.
+//! Canonical ASCII, the first layer on Bloop: its programs, as text.
 //!
-//! A text is the canonical form of a program exactly when it contains no NUL
-//! and the printer prints the program as that text. The `proofs` crate proves
-//! that the parser accepts all such texts, and that whatever it accepts is
-//! printed as that text again. The code here only runs the two, in the Bloop
-//! checker. `lib/printer.md` and `lib/parser.md` explain them.
+//! What a layer is made of is in `bloop/src/layer.rs`. This one is as strict and as
+//! simple as they get. Its programs are Bloop programs, and a text is one exactly as
+//! the printer prints it. So `tokenize`, `meaning`, `erase` and `default` do nothing,
+//! and what defines this layer is the printer. `lib/printer.md` explains that, and
+//! `lib/parser.md` the parser.
 //!
-//! A third function in Bloop says what a program claims, without its proof.
-//! `lib/meaning.md` explains that, and how a program is checked against claims.
+//! The functions are written in Bloop, and the build script generates them. The code
+//! here only runs them.
 //!
 //! Canonical ASCII writes each command as its atoms separated by single
 //! spaces, followed by a line feed. Nothing else is allowed: no comments, no
@@ -18,8 +17,8 @@ mod decimal;
 mod run;
 pub mod symbols;
 
-use bloop::{Command, Eqn, Fact, Result, Runner, Step, Term, Wrong};
-use functions::{MEANING, PARSE, READ};
+use bloop::{Command, Eqn, Fact, Layer, Result, Runner, Step, Term, Wrong};
+use functions::{AND, ASCII_PARSE, ASCII_PRINT, ASCII_WELL_FORMED, SAME};
 use run::{bits_text, text_bits};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII. The
@@ -29,15 +28,11 @@ pub const PRINTER: &str = include_str!(concat!(env!("OUT_DIR"), "/printer.bloop"
 /// The same program, in the binary format.
 pub const PACKED_PRINTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/printer.bin"));
 
-/// The printer, and then the parser, in the binary format.
-const PACKED_PARSER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/parser.bin"));
-
-/// The same, and then the function that says what a program claims.
-const PACKED_MEANING: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/meaning.bin"));
+/// The printer, and then the layer's other functions, in the binary format.
+const PACKED_LAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/layer.bin"));
 
 fn unpack(packed: &[u8]) -> Vec<Command> {
-    let bits = bloop::unpad(packed).expect("the generated definitions are padded");
-    bloop::decode(&bits).expect("the generated definitions are well-formed")
+    bloop::decode_bytes(packed).expect("the generated definitions are well-formed")
 }
 
 /// The definitions of the printer.
@@ -45,16 +40,22 @@ pub fn printer_definitions() -> Vec<Command> {
     unpack(PACKED_PRINTER)
 }
 
-/// The definitions of the printer, and then the parser. What is proved about
-/// those doesn't depend on any that come after.
-pub fn parser_definitions() -> Vec<Command> {
-    unpack(PACKED_PARSER)
+/// The definitions of all the layer's functions. The printer's come first.
+pub fn definitions() -> Vec<Command> {
+    unpack(PACKED_LAYER)
 }
 
-/// The same, and then the function that says what a program claims.
-pub fn meaning_definitions() -> Vec<Command> {
-    unpack(PACKED_MEANING)
-}
+/// Which of those are the layer's functions.
+pub const LAYER: Layer = Layer {
+    tokenize: SAME,
+    print: ASCII_PRINT,
+    parse: ASCII_PARSE,
+    well_formed: ASCII_WELL_FORMED,
+    meaning: SAME,
+    erase: SAME,
+    default: SAME,
+    and: AND,
+};
 
 /// The functions that these define, by number. The documents in `lib` describe
 /// each one.
@@ -63,40 +64,32 @@ pub mod functions {
     include!(concat!(env!("OUT_DIR"), "/functions.rs"));
 }
 
-/// The printer's main function: `print x e` is the canonical text of the program x.
-pub use functions::PRINT;
-
-/// Parses canonical ASCII.
+/// The program that a text is for.
 ///
-/// This parses one line at a time. If each has the text of a program, all have
-/// that of those programs together: that is proved too (see
-/// `parse_joining_statement` in the `proofs` crate).
+/// This parses one line at a time, since working out all of a long text at once takes
+/// much more memory. Nothing is promised about that. For a proof, it doesn't matter,
+/// since that is checked. `verify` reads what a person sees all at once.
 pub fn parse(text: &str) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&parser_definitions())?;
-    let read = bloop::read_source(&mut bloop, PARSE, None, text.as_bytes());
-    read.map_err(|wrong| explain(&mut bloop, text, wrong))
-}
-
-/// What is wrong with a source, for people.
-fn explain(bloop: &mut Runner, text: &str, wrong: Wrong) -> String {
-    match wrong {
-        Wrong::Line(i) => {
-            let line = text.split_inclusive('\n').nth(i).unwrap_or_default();
-            format!("line {}: not canonical ASCII{}", i + 1, hint(bloop, line))
+    let mut bloop = Runner::new(&definitions())?;
+    let mut program = Vec::new();
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        let guess = bloop.call(ASCII_PARSE, text_bits(line.as_bytes()))?;
+        let printed = bits_text(&bloop.call(ASCII_PRINT, guess.clone())?);
+        if printed != line.as_bytes() {
+            return Err(format!("line {}: not canonical ASCII{}", i + 1, hint(line, printed)));
         }
-        Wrong::Other(why) => why,
+        program.extend(bloop::decode(&guess)?);
     }
+    Ok(program)
 }
 
 /// What a line that isn't canonical may have been meant to be, for an error
-/// message. The reader that the parser uses is careless, and may have a guess.
-fn hint(bloop: &mut Runner, line: &str) -> String {
+/// message: the parser's guess, if it's any program at all.
+fn hint(line: &str, printed: Vec<u8>) -> String {
     if !line.ends_with('\n') {
         return ", which needs a line feed at its end".into();
     }
-    let guess = bloop.call(READ, text_bits(line.as_bytes())).unwrap_or_default();
-    let text = bits_text(&bloop.call(PRINT, guess).unwrap_or_default());
-    match String::from_utf8(text) {
+    match String::from_utf8(printed) {
         Ok(text) if !text.contains('\0') && !text.is_empty() => {
             format!(", but read as {:?}", text.trim_end())
         }
@@ -109,34 +102,42 @@ pub fn check(text: &str) -> Result<()> {
     bloop::check_commands(parse(text)?)
 }
 
-/// What a program defines and claims, without its proof: the same `define`s and
-/// `qed`s, where each `qed` cites t0 instead of the theorem that states it.
-/// This runs the Bloop function that defines what canonical ASCII means, on one
-/// command at a time. It's proved that this gives the same (see the `meaning`
-/// module in the `proofs` crate).
-pub fn claims(program: &[Command]) -> Result<Vec<Command>> {
-    let mut bloop = Runner::new(&meaning_definitions())?;
-    let mut claims = Vec::new();
-    for command in program {
-        let claim = bloop.call(MEANING, bloop::encode(std::slice::from_ref(command)))?;
-        claims.extend(bloop::decode(&claim)?);
-    }
-    Ok(claims)
+/// What a program defines and states, without its proof: the same `define`s and
+/// `qed`s, where each `qed` cites t0 instead of the theorem that states it. That is
+/// for people to read, and doesn't matter for whether something is accepted.
+pub fn claims(program: &[Command]) -> Vec<Command> {
+    let claim = |command: &Command| match command {
+        Command::Define(_) => Some(command.clone()),
+        Command::Qed(_, l, r) => Some(Command::Qed(Eqn::Thm(0), l.clone(), r.clone())),
+        Command::Rewrite(..) | Command::Induct(..) => None,
+    };
+    program.iter().filter_map(claim).collect()
 }
 
-/// Checks that `program` proves what `source` claims, in canonical ASCII, and
-/// gives the number of statements that it claims.
+/// Checks that `proof` proves everything that `text` states, and gives the number of
+/// statements.
 ///
-/// `bloop::verify_source` does all of it, and is proved to be right: if it
-/// accepts the program, every claim is true, and the claims are what `MEANING`
-/// gives for the program that `PARSE` gives for the source.
-pub fn verify(source: &str, program: Vec<Command>) -> Result<usize> {
-    let definitions = meaning_definitions();
-    let claims = bloop::verify_source(&definitions, PARSE, MEANING, source.as_bytes(), program);
-    let claims = claims.or_else(|wrong| {
-        Err(explain(&mut Runner::new(&definitions)?, source, wrong))
-    })?;
-    Ok(claims.iter().filter(|cmd| matches!(cmd, Command::Qed(..))).count())
+/// If this accepts them, the text is what the printer prints for some program, and
+/// everything that this program states is true. That there is only one such program
+/// has to be proved in Bloop, and this doesn't check that: `ProvedLayer` does.
+pub fn verify(text: &str, proof: Vec<Command>) -> Result<usize> {
+    let mut bloop = Runner::new(&definitions())?;
+    let read = bloop::read_text(&mut bloop, LAYER, text.as_bytes());
+    let (_, program) = read.map_err(|wrong| explain(text, wrong))?;
+    bloop::check_claims(&program, proof)?;
+    Ok(count_statements(&program))
+}
+
+pub fn count_statements(program: &[Command]) -> usize {
+    program.iter().filter(|command| matches!(command, Command::Qed(..))).count()
+}
+
+/// What is wrong with a text, for people. `read_text` only says that something is.
+pub fn explain(text: &str, wrong: Wrong) -> String {
+    match wrong {
+        Wrong::Text => parse(text).err().unwrap_or_else(|| "not canonical ASCII".into()),
+        Wrong::Other(why) => why,
+    }
 }
 
 /// The canonical ASCII text of a program, given as its bits. Fails if the bits
@@ -150,7 +151,7 @@ pub fn spell(program: &[bool]) -> Result<String> {
     let (mut text, mut rest) = (Vec::new(), program);
     while !rest.is_empty() {
         let (command, after) = bloop::split_first(rest).map_err(|e| malformed(&e))?;
-        text.extend(bits_text(&bloop.call(PRINT, command.to_vec())?));
+        text.extend(bits_text(&bloop.call(ASCII_PRINT, command.to_vec())?));
         rest = after;
     }
     if text.contains(&0) {
@@ -170,7 +171,7 @@ pub fn check_printed(program: &[bool], text: &[u8]) -> Result<()> {
 pub fn print_proof(program: &[bool], text: &[u8]) -> Result<Vec<bool>> {
     let program = Term::literal(program.to_vec());
     let printed = Term::literal(text_bits(text));
-    let print = |x: &Term| Term::call(PRINT, x.clone(), Term::e());
+    let print = |x: &Term| Term::call(ASCII_PRINT, x.clone(), Term::e());
     let mut proof = printer_definitions();
     proof.push(Command::Rewrite(Fact::Term(print(&program)), vec![Step::B], None));
     proof.push(Command::Qed(Eqn::Thm(0), print(&program), printed));

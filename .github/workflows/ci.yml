@@ -15,22 +15,24 @@ jobs:
       - run: cargo test --release --locked
       # A debug build collects terms much more often, which tests that harder.
       - run: cargo test --locked
-      - name: Export the proofs about text and meaning, and check them
+      - name: Export the proof that canonical ASCII is a layer, and check it
         run: |
-          for name in text meaning; do
-            cargo run --release --locked -p bloop-proofs -- export $name $name.bin
-            cargo run --release --locked -p bloop -- $name.bin
-            cargo run --release --locked -p bloop-proofs -- check $name $name.bin
+          for proof in ascii.bin ascii.bloop; do
+            cargo run --release --locked -p bloop-proofs -- export $proof
+            cargo run --release --locked -p bloop-proofs -- check $proof
           done
-      - name: Verify claims with them, from the binary format and from text
+          cargo run --release --locked -p bloop -- ascii.bin
+      - name: Verify texts with it, with and without a proof of their own
         run: |
-          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" text.bin meaning.bin; }
+          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" --with ascii.bin; }
           ascii() { cargo run --release --locked -p bloop-ascii -- "$@"; }
           cp ascii/tests/examples/append_associative.txt program.bloop
           ascii to-binary program.bloop program.bin
           ascii claims program.bloop claims.bloop
+          verify program.bloop
           verify claims.bloop program.bin
           verify claims.bloop program.bloop
+          if verify claims.bloop; then exit 1; fi
           # The same claim, but with two variables the wrong way round.
           sed 's/v1 v2$/v2 v1/' claims.bloop > wrong.bloop
           if verify wrong.bloop program.bin; then exit 1; fi

@@ -750,7 +750,10 @@ fn a_program_proves_claims_about_its_first_functions() {
     refused(&undefined, bare.clone(), "without a definition");
     let late = [qed(0, l(), e()), nothing.clone()];
     refused(&late, bare.clone(), "without a definition");
-    refused(&bare, bare.clone(), "claims don't have proofs");
+    // Claims may have a proof too. It doesn't matter, and nor does whether it's right.
+    assert_eq!(check_claims(&bare, bare.clone()), Ok(()));
+    let wrong = [nothing.clone(), normalize(l()), qed(7, l(), e())];
+    assert_eq!(check_claims(&wrong, bare.clone()), Ok(()));
 }
 
 #[test]

@@ -38,7 +38,7 @@ fn to_ascii(input: Vec<u8>) -> Result<Vec<u8>, String> {
 }
 
 fn claims(input: Vec<u8>) -> Result<Vec<u8>, String> {
-    let claims = bloop_ascii::claims(&bloop_ascii::parse(&text(input)?)?)?;
+    let claims = bloop_ascii::claims(&bloop_ascii::parse(&text(input)?)?);
     bloop_ascii::spell(&bloop::encode(&claims)).map(String::into_bytes)
 }
 

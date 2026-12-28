@@ -21,30 +21,34 @@ two of three are joined first.
 
 The checker is written in Rust, and proved right with
 [Verus](https://github.com/verus-lang/verus): if it accepts a program, every
-equation that the program states is true. And if it accepts a program for some
-claims in a text file, the claims that you see in the file are true. To know what
-that means, read
+equation that the program states is true. To know what that means, read
 [`spec/language.rs`](spec/language.rs), about 250 lines. [`spec/README.md`](spec/README.md)
 says what is proved, what isn't, and what has to be trusted.
+
+People read programs as text. A language for that is a *layer* on Bloop, made of a few
+functions written in Bloop. If it's proved that they fit together, the checker can also
+promise something about a text: that it's written like exactly one program, and that
+everything this states is true. The first layer is canonical ASCII, as in the example.
+[`spec/README.md`](spec/README.md) explains layers, and
+[`ascii/lib/layer.md`](ascii/lib/layer.md) this one.
 
 ## Using it
 
 ```sh
-# Check a program in the binary format.
-cargo run --release -p bloop -- program.bin
+# Verify what a text states, if it has its own proof.
+cargo run --release -p bloop-proofs -- verify program.bloop
 
-# Convert between that and text.
+# See what it states, without its proof. Then verify that with another program,
+# whoever made it.
+cargo run --release -p bloop-ascii -- claims program.bloop claims.bloop
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+
+# Convert between text and the binary format.
 cargo run --release -p bloop-ascii -- to-binary program.bloop program.bin
 cargo run --release -p bloop-ascii -- to-ascii program.bin program.bloop
 
-# See what a program claims, without its proof.
-cargo run --release -p bloop-ascii -- claims program.bloop
-
-# Check that a program proves some claims, whoever made it.
-cargo run --release -p bloop-ascii -- verify claims.bloop program.bin
-
-# The same, after also checking the proofs that text is read right.
-cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
+# Check a program in the binary format. This needs nothing but the checker.
+cargo run --release -p bloop -- program.bin
 ```
 
 ## What is here
@@ -53,9 +57,9 @@ cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
 | --- | --- |
 | `bloop` | The checker. It's linked with nothing but Rust's standard library |
 | `spec` | What Bloop is, formally, and a proof that its rules are sound |
-| `ascii` | Canonical ASCII: a printer and parser for programs as text, written in Bloop |
+| `ascii` | Canonical ASCII, the first layer: programs as text. Its functions are written in Bloop |
 | `prove` | A library for making proofs |
-| `proofs` | Proofs in Bloop, about canonical ASCII |
+| `proofs` | The proof in Bloop that canonical ASCII is a layer |
 
 `cargo test` runs the tests. `cargo test --all` also checks the proofs about the
 checker, and needs Verus.

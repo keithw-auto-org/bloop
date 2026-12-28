@@ -23,7 +23,7 @@ fn main() {
     peak::report(long, |text| drop(bloop_ascii::parse(text).unwrap_err()));
     let large = workloads::large();
     let bits = bloop::encode(&large).len();
-    peak::report([("claims_large", bits, large)], |program| drop(bloop_ascii::claims(program).unwrap()));
+    peak::report([("claims_large", bits, large)], |program| drop(bloop_ascii::claims(program)));
     let many = workloads::many_claims(100_000);
     let bits = bloop::encode(&many[1]).len();
     peak::report([("many_claims", bits, many)], |[claims, program]| {

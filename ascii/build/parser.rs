@@ -294,21 +294,14 @@ pub fn generate(d: &mut Defs, printer: impl Fn(&str) -> u32) -> (Vec<(&'static s
 
     let uses = Uses { unpair: printer("UNPAIR"), after: printer("AFTER"), code, value };
     let (read_from, states) = define_reader(d, &uses);
-    // read: the program for a text. The start is like the end of a line.
+    // parse: the program for a text. The start is like the end of a line.
     let line = &states.iter().find(|(name, _)| *name == "READ_LINE").unwrap().1;
     let start = lit(&format!("{line}{}", stack_code(&[Nl])), E);
-    let read = d.unary(|t| call(read_from, t, start.clone()));
-    // parse: 1 and then the program for a text, if it's canonical, and
-    // otherwise e.
-    let parse = d.unary(|t| {
-        let program = || one(read, t.clone());
-        let same = call(printer("EQUAL"), one(printer("PRINT"), program()), t.clone());
-        and(and(one(nul_free, t.clone()), same), lit("1", program()))
-    });
+    let parse = d.unary(|t| call(read_from, t, start.clone()));
 
     let functions = vec![
         ("NUL_FREE", nul_free), ("CODE", code), ("TWICE", double), ("PLUS", plus), ("TEN", ten),
-        ("CUT", cut), ("VALUE", value), ("READ_FROM", read_from), ("READ", read), ("PARSE", parse),
+        ("CUT", cut), ("VALUE", value), ("READ_FROM", read_from), ("ASCII_PARSE", parse),
     ];
     (functions, states)
 }

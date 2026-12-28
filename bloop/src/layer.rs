@@ -1,20 +1,45 @@
-//! Running functions written in Bloop, and what a layer made of them says.
+//! Languages on top of Bloop, and what a text in one of them says.
 //!
-//! A layer has a function that parses its source, and one that says what a
-//! program in it claims. This applies them to a source, and checks that another
-//! program proves the claims.
+//! A layer is made of seven functions, written in Bloop. There are two steps from a
+//! text to a Bloop program, and each has one function that defines it, one that says
+//! what it ignores, and one that goes back:
+//!
+//! | | Text to program | Program to Bloop |
+//! | --- | --- | --- |
+//! | What defines the step | `print` | `meaning` |
+//! | What it ignores | `tokenize` | `erase` |
+//! | The way back | `parse` | `default` |
+//!
+//! The seventh is `well_formed`, which says what the layer's programs are.
+//!
+//! The ways back don't have to be trusted. `parse` is only a guess: the text and what
+//! is printed for the guess have to have the same tokens, which is checked for each
+//! text. Two equations have to be proved, in Bloop, for all programs P that are
+//! well-formed:
+//!
+//! 1. `parse (print P) = P`, so a text can't be read in two ways.
+//! 2. `erase P = default (meaning P)`, so everything that a person sees matters for
+//!    what the text means, but for what `erase` takes away.
+//!
+//! Nothing can say that `print` and `meaning` are right. They define the language.
 
-use crate::check::Checker;
-use crate::claims::check_claims;
-use crate::decode::{bits_of, decode, error};
-use crate::{Command, Result, Tail, Term};
+use crate::check::check_commands;
+use crate::claims::{check_claims, said};
+use crate::decode::{bits_of, decode, decode_bytes, error};
+use crate::runner::Runner;
+use crate::store::{Id, Store};
+use crate::table::Key;
+use crate::{Command, Eqn, Result, Tail, Term};
 #[cfg(verus_only)]
 use crate::{
-    check::runs_further,
-    language::{self, Bits, Functions, Program, all_true, bits_in, call, encode, functions_of, value},
-    proof::{self, with_bits},
-    rules::{self, State},
-    soundness,
+    check::follows_rules,
+    claims::{answers, states_push},
+    eval::functions,
+    language::{
+        self, Bits, Definition, Functions, Program, Values, all_true, bits_in, call, encode,
+        functions_of, is_true, states, value,
+    },
+    proof, soundness,
 };
 #[cfg(not(verus_only))]
 use verus_builtin_macros::verus;
@@ -23,374 +48,126 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Some definitions, whose functions are run by having a checker normalize
-/// calls of them.
-pub struct Runner(Checker);
-
-impl Runner {
-    /// The functions that this can run.
-    pub closed spec fn functions(self) -> Functions {
-        self.0.state().functions
-    }
-
-    pub closed spec fn ok(self) -> bool {
-        self.0.ok()
-    }
-
-    pub fn new(definitions: &[Command]) -> (r: Result<Runner>)
-        ensures r matches Ok(runner) ==> runner.ok()
-            && runner.functions() == functions_of(proof::program(definitions@)),
-    {
-        let mut checker = Checker::new();
-        let ghost (start, all) = (checker.state(), proof::program(definitions@));
-        let count = definitions.len();
-        let mut i = 0;
-        proof { assert(all.take(0) =~= seq![]); }
-        while i < count
-            invariant
-                i <= count, count == definitions@.len(), all == proof::program(definitions@),
-                checker.ok(), start == (State { functions: seq![], theorems: seq![] }),
-                rules::runs(start, all.take(i as int), checker.state()),
-            decreases count - i,
-        {
-            let ghost before = checker.state();
-            checker.run(&definitions[i])?;
-            proof {
-                runs_further(start, all.take(i as int), before, all[i as int], checker.state());
-                assert(all.take(i as int).push(all[i as int]) =~= all.take(i + 1));
-            }
-            i += 1;
-        }
-        proof {
-            assert(all.take(i as int) =~= all);
-            soundness::all_is_true(all, checker.state());
-        }
-        Ok(Runner(checker))
-    }
-
-    /// The value of `f x e`.
-    pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Vec<bool>>)
-        requires old(self).ok(),
-        ensures
-            final(self).ok(), final(self).functions() == old(self).functions(),
-            r matches Ok(v) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
-    {
-        let ghost (fs, bits) = (self.functions(), x@);
-        let a = Term { bits: x, tail: Tail::E };
-        let b = Term { bits: Vec::new(), tail: Tail::E };
-        let t = Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) };
-        let mut v = self.0.normalize(&t)?;
-        let literal = match v.tail { Tail::E => true, _ => false };
-        if !literal {
-            return Err(error("a call without variables gives a literal"));
-        }
-        proof {
-            let vars: language::Values = |n: u32| seq![];
-            self.0.has_valid_functions();
-            let (s, u) = (proof::term(t), proof::term(v));
-            let n = choose|n: nat| rules::unfolds_in(fs, s, u, n);
-            soundness::unfolds_value(fs, s, u, n, vars);
-            value_after_bits(fs, v.bits@, language::Term::E, vars);
-            value_after_bits(fs, bits, language::Term::E, vars);
-            assert(proof::term(a) == with_bits(bits, language::Term::E));
-            assert(proof::term(b) == language::Term::E);
-            assert(s == language::Term::Call(f, Box::new(proof::term(a)), Box::new(proof::term(b))));
-            assert(bits + seq![] =~= bits);
-            assert(v.bits@ + seq![] =~= v.bits@);
-        }
-        let mut bits: Vec<bool> = Vec::new();
-        std::mem::swap(&mut bits, &mut v.bits);
-        Ok(bits)
-    }
+/// The numbers of a layer's functions. Each takes one argument.
+#[derive(Clone, Copy)]
+#[verifier::external_derive]
+pub struct Layer {
+    /// A text's tokens: without what isn't part of the program, like comments.
+    pub tokenize: u32,
+    /// The tokens that a program is written as.
+    pub print: u32,
+    /// The program that some tokens may be for. For others, it doesn't matter.
+    pub parse: u32,
+    /// Something other than nothing, for the programs of this layer.
+    pub well_formed: u32,
+    /// The Bloop program that a program stands for.
+    pub meaning: u32,
+    /// A program without what its meaning ignores.
+    pub erase: u32,
+    /// Some program with this meaning, without what is ignored.
+    pub default: u32,
+    /// Not of the layer, but used to say when an equation has to hold: this gives its
+    /// second argument if the first isn't empty, and otherwise nothing.
+    pub and: u32,
 }
 
-proof fn value_after_bits(fs: Functions, bits: Bits, t: language::Term, vars: language::Values)
-    ensures value(fs, with_bits(bits, t), vars) == bits + value(fs, t, vars),
-    decreases bits.len(),
-{
-    if bits.len() == 0 {
-        assert(bits + value(fs, t, vars) =~= value(fs, t, vars));
-    } else {
-        value_after_bits(fs, bits.drop_first(), t, vars);
-        assert(value(fs, with_bits(bits, t), vars) =~= bits + value(fs, t, vars));
-    }
+// ------------------------------------------------------- What a text says
+
+/// The value of a function that takes one argument.
+pub open spec fn run(fs: Functions, f: u32, x: Bits) -> Bits {
+    call(fs, f as nat, x, seq![])
 }
 
-/// Whether a function `parse` reads this source as a program: it gives a 1, and
-/// then the program's bits.
-pub open spec fn parses(fs: Functions, parse: u32, source: Bits, program: Program) -> bool {
-    call(fs, parse as nat, source, seq![]) == seq![true] + encode(program)
+pub open spec fn is_well_formed(fs: Functions, n: Layer, program: Bits) -> bool {
+    run(fs, n.well_formed, program).len() > 0
 }
 
-/// Whether a function `meaning` says that a program claims this.
-pub open spec fn means(fs: Functions, meaning: u32, program: Program, claims: Program) -> bool {
-    call(fs, meaning as nat, encode(program), seq![]) == encode(claims)
+/// Whether a text is written like a program is, but for what `tokenize` ignores.
+pub open spec fn is_text_of(fs: Functions, n: Layer, text: Bits, program: Bits) -> bool {
+    &&& is_well_formed(fs, n, program)
+    &&& run(fs, n.print, program) == run(fs, n.tokenize, text)
 }
 
-/// If two sources are parsed, then both together are, as both programs.
-pub open spec fn parses_in_parts(fs: Functions, parse: u32, a: Bits, b: Bits, p: Bits, q: Bits) -> bool {
-    let of = |source: Bits| call(fs, parse as nat, source, seq![]);
-    of(a) == seq![true] + p && of(b) == seq![true] + q ==> of(a + b) == seq![true] + p + q
+/// Whether a program of the layer stands for a Bloop program.
+pub open spec fn stands_for(fs: Functions, n: Layer, program: Bits, bloop: Program) -> bool {
+    run(fs, n.meaning, program) == encode(bloop)
 }
 
-/// If a source is parsed as p, then what p and q claim together is what p does,
-/// and then what q does.
-pub open spec fn means_in_parts(
-    fs: Functions, parse: u32, meaning: u32, a: Bits, p: Bits, q: Bits,
+/// What a text says, in a layer that is proved right: it's written like exactly one
+/// program, and that stands for this Bloop program. Any other program that stands for
+/// the same only differs from it in what `erase` takes away.
+pub open spec fn says(fs: Functions, n: Layer, text: Bits, bloop: Program) -> bool {
+    exists|program: Bits| #[trigger] is_text_of(fs, n, text, program)
+        && stands_for(fs, n, program, bloop)
+        && only_reading(fs, n, text, program)
+        && nothing_else_ignored(fs, n, program, bloop)
+}
+
+pub open spec fn only_reading(fs: Functions, n: Layer, text: Bits, program: Bits) -> bool {
+    forall|other: Bits| #[trigger] is_text_of(fs, n, text, other) ==> other == program
+}
+
+pub open spec fn nothing_else_ignored(
+    fs: Functions, n: Layer, program: Bits, bloop: Program,
 ) -> bool {
-    let of = |program: Bits| call(fs, meaning as nat, program, seq![]);
-    call(fs, parse as nat, a, seq![]) == seq![true] + p ==> of(p + q) == of(p) + of(q)
+    forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop) && is_well_formed(fs, n, other)
+        ==> run(fs, n.erase, other) == run(fs, n.erase, program)
 }
 
-/// Whether a source can be parsed a part at a time. For canonical ASCII, this is
-/// a statement that the `proofs` crate proves in Bloop:
-/// `parse_joining_statement`.
-pub open spec fn parse_joins(fs: Functions, parse: u32) -> bool {
-    forall|a: Bits, b: Bits, p: Bits, q: Bits| #[trigger] parses_in_parts(fs, parse, a, b, p, q)
-}
-
-/// Whether what a source claims can be found a part at a time too. That is
-/// `source_joining_statement`.
-pub open spec fn joins(fs: Functions, parse: u32, meaning: u32) -> bool {
-    &&& parse_joins(fs, parse)
-    &&& forall|a: Bits, p: Bits, q: Bits| #[trigger] means_in_parts(fs, parse, meaning, a, p, q)
-}
-
-/// Whether some claims are what a source says: what `meaning` gives for the
-/// program that `parse` gives for it.
-pub open spec fn says(fs: Functions, parse: u32, meaning: u32, source: Seq<u8>, claims: Program) -> bool {
-    exists|program: Program| #[trigger] parses(fs, parse, bits_in(source), program)
-        && means(fs, meaning, program, claims)
-}
-
-/// One more line can be parsed after those before it.
-proof fn one_more_parsed(
-    fs: Functions, parse: u32, before: Bits, p: Program, line: Bits, q: Program,
-)
-    requires
-        parse_joins(fs, parse), parses(fs, parse, before, p),
-        call(fs, parse as nat, line, seq![]) == seq![true] + encode(q),
-    ensures parses(fs, parse, before + line, p + q),
-{
-    assert(parses_in_parts(fs, parse, before, line, encode(p), encode(q)));
-    proof::encode_in_two(p, q);
-    assert(seq![true] + encode(p) + encode(q) =~= seq![true] + encode(p + q));
-}
-
-/// One more line can be added to those before it.
-proof fn one_more_line(
-    fs: Functions, parse: u32, meaning: u32,
-    before: Bits, p: Program, c: Program, line: Bits, q: Program, d: Program,
-)
-    requires
-        joins(fs, parse, meaning),
-        parses(fs, parse, before, p), means(fs, meaning, p, c),
-        call(fs, parse as nat, line, seq![]) == seq![true] + encode(q),
-        call(fs, meaning as nat, encode(q), seq![]) == encode(d),
-    ensures parses(fs, parse, before + line, p + q), means(fs, meaning, p + q, c + d),
-{
-    assert(parses_in_parts(fs, parse, before, line, encode(p), encode(q)));
-    assert(means_in_parts(fs, parse, meaning, before, encode(p), encode(q)));
-    proof::encode_in_two(p, q);
-    proof::encode_in_two(c, d);
-    assert(seq![true] + encode(p) + encode(q) =~= seq![true] + encode(p + q));
-}
-
-/// What went wrong with a source.
-#[derive(Debug)]
+/// What went wrong with a text.
+#[derive(Debug, PartialEq, Eq)]
 #[verifier::external_derive]
 pub enum Wrong {
-    /// The parser doesn't accept this line. The first is 0.
-    Line(usize),
+    /// It isn't the text of a program of the layer.
+    Text,
+    /// Something else, such as that a program isn't a proof, or not of what the text
+    /// states.
     Other(String),
 }
 
-/// The program that a source stands for, and what it claims. This goes a line at
-/// a time, since working out all of it at once takes memory for every bit.
-pub fn read_source(runner: &mut Runner, parse: u32, meaning: Option<u32>, source: &[u8])
-    -> (r: std::result::Result<Vec<Command>, Wrong>)
+/// Reads a text: gives the program that it's the text of, and the Bloop program that
+/// this stands for. This needs no proofs about the layer, since it checks what it
+/// guesses.
+pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
+    -> (r: std::result::Result<(Vec<bool>, Vec<Command>), Wrong>)
     requires old(runner).ok(),
     ensures
         final(runner).ok(), final(runner).functions() == old(runner).functions(),
-        r matches Ok(read) ==> match meaning {
-            Some(meaning) => joins(old(runner).functions(), parse, meaning)
-                ==> says(old(runner).functions(), parse, meaning, source@, proof::program(read@)),
-            None => parse_joins(old(runner).functions(), parse)
-                ==> parses(old(runner).functions(), parse, bits_in(source@), proof::program(read@)),
-        },
-{
-    // These are only used by way of the facts about them.
-    hide(joins);
-    hide(parse_joins);
-    hide(parses);
-    hide(means);
-    hide(encode);
-    hide(bits_in);
-    let ghost fs = runner.functions();
-    let ghost mut program: Program = seq![];
-    let mut read: Vec<Command> = Vec::new();
-    let (mut start, mut line) = (0, 0usize);
-    let count = source.len();
-    // Without any lines, there is nothing.
-    match empty_source(runner, parse, meaning) {
-        Ok(()) => {}
-        Err(why) => return Err(Wrong::Other(why)),
-    }
-    proof {
-        reveal(bits_in);
-        assert(bits_in(source@.take(0)) =~= seq![]);
-        assert(proof::program(read@) =~= seq![]);
-    }
-    while start < count
-        invariant
-            start <= count, count == source@.len(), line <= start,
-            runner.ok(), runner.functions() == fs, fs == old(runner).functions(),
-            match meaning {
-                Some(meaning) => joins(fs, parse, meaning)
-                    ==> parses(fs, parse, bits_in(source@.take(start as int)), program)
-                        && means(fs, meaning, program, proof::program(read@)),
-                None => program == proof::program(read@)
-                    && (parse_joins(fs, parse)
-                        ==> parses(fs, parse, bits_in(source@.take(start as int)), program)),
-            },
-        decreases count - start,
-    {
-        // The line, with its line feed.
-        let mut end = start;
-        while end < count && source[end] != 10
-            invariant start <= end <= count, count == source@.len(),
-            decreases count - end,
-        {
-            end += 1;
-        }
-        if end < count {
-            end += 1;
-        }
-        let bits = bits_of(source, start, end);
-        let parsed = match runner.call(parse, bits) {
-            Ok(parsed) => parsed,
-            Err(why) => return Err(Wrong::Other(why)),
-        };
-        // The parser gives a 1 and then the program, or nothing.
-        if parsed.len() == 0 || !parsed[0] {
-            return Err(Wrong::Line(line));
-        }
-        let own = parsed.as_slice().split_at(1).1;
-        let commands = match decode(own) {
-            Ok(commands) => commands,
-            Err(why) => return Err(Wrong::Other(why)),
-        };
-        let ghost here = proof::program(commands@);
-        proof { assert(parsed@ =~= seq![true] + own@); }
-        let mut new = commands;
-        if let Some(meaning) = meaning {
-            let claimed = match runner.call(meaning, to_vec(own)) {
-                Ok(claimed) => claimed,
-                Err(why) => return Err(Wrong::Other(why)),
-            };
-            new = match decode(claimed.as_slice()) {
-                Ok(new) => new,
-                Err(why) => return Err(Wrong::Other(why)),
-            };
-        }
-        let ghost was = proof::program(read@);
-        let ghost added = proof::program(new@);
-        proof {
-            let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
-            assert(source@.take(end as int) =~= a + b);
-            proof::bits_in_two(a, b);
-        }
-        append(&mut read, new);
-        proof {
-            assert(proof::program(read@) =~= was + added);
-            if meaning is None && parse_joins(fs, parse) {
-                let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
-                one_more_parsed(fs, parse, bits_in(a), program, bits_in(b), here);
-            }
-            if let Some(meaning) = meaning {
-                if joins(fs, parse, meaning) {
-                    let (a, b) = (source@.take(start as int), source@.subrange(start as int, end as int));
-                    one_more_line(fs, parse, meaning, bits_in(a), program, was, bits_in(b), here, added);
-                }
-            }
-            program = program + here;
-        }
-        start = end;
-        line += 1;
-    }
-    proof { assert(source@.take(start as int) =~= source@); }
-    Ok(read)
-}
-
-/// Makes sure that an empty source is an empty program, which claims nothing.
-fn empty_source(runner: &mut Runner, parse: u32, meaning: Option<u32>) -> (r: Result<()>)
-    requires old(runner).ok(),
-    ensures
-        final(runner).ok(), final(runner).functions() == old(runner).functions(),
-        r is Ok ==> {
+        r matches Ok((program, bloop)) ==> {
             let fs = old(runner).functions();
-            &&& parses(fs, parse, seq![], seq![])
-            &&& meaning matches Some(meaning) ==> means(fs, meaning, seq![], seq![])
+            &&& is_text_of(fs, n, bits_in(text@), program@)
+            &&& stands_for(fs, n, program@, proof::program(bloop@))
         },
 {
-    let parsed = runner.call(parse, Vec::new())?;
-    if parsed.len() != 1 || !parsed[0] {
-        return Err(error("an empty source isn't an empty program"));
+    proof { assert(text@.subrange(0, text@.len() as int) =~= text@); }
+    let tokens = running(runner.call(n.tokenize, bits_of(text, 0, text.len())))?;
+    let program = running(runner.call(n.parse, copy(&tokens)))?;
+    // That was only a guess.
+    let printed = running(runner.call(n.print, copy(&program)))?;
+    if !same_bits(&printed, &tokens) {
+        return Err(Wrong::Text);
     }
-    proof {
-        assert(parsed@ =~= seq![true] + encode(seq![]));
-        assert(Seq::<bool>::empty() =~= seq![]);
+    let well_formed = running(runner.call(n.well_formed, copy(&program)))?;
+    if well_formed.len() == 0 {
+        return Err(Wrong::Text);
     }
-    if let Some(meaning) = meaning {
-        let claimed = runner.call(meaning, Vec::new())?;
-        if claimed.len() != 0 {
-            return Err(error("an empty program claims something"));
-        }
-        proof { assert(claimed@ =~= encode(seq![])); }
-    }
-    Ok(())
+    let bloop = running(runner.call(n.meaning, copy(&program)))?;
+    let bloop = running(decode(bloop.as_slice()))?;
+    Ok((program, bloop))
 }
 
-/// Checks that a program proves what a source says, in the layer that these
-/// definitions make with their functions `parse` and `meaning`. Gives the claims.
-///
-/// If this accepts it, then every claim is true. And if parsing a source and
-/// finding what it claims can be done a line at a time, as `joins` says, then the
-/// claims are what the whole source says.
-pub fn verify_source(
-    definitions: &[Command], parse: u32, meaning: u32, source: &[u8], program: Vec<Command>,
-) -> (r: std::result::Result<Vec<Command>, Wrong>)
-    ensures r matches Ok(claims) ==> {
-        let fs = functions_of(proof::program(definitions@));
-        &&& all_true(proof::program(claims@))
-        &&& joins(fs, parse, meaning)
-            ==> says(fs, parse, meaning, source@, proof::program(claims@))
-    },
+fn running<T>(r: Result<T>) -> (s: std::result::Result<T, Wrong>)
+    ensures
+        r matches Ok(x) ==> s == Ok::<T, Wrong>(x),
+        r is Err ==> s is Err,
 {
-    // These are only passed on.
-    hide(joins);
-    hide(says);
-    hide(all_true);
-    hide(functions_of);
-    let mut runner = match Runner::new(definitions) {
-        Ok(runner) => runner,
-        Err(why) => return Err(Wrong::Other(why)),
-    };
-    let claims = read_source(&mut runner, parse, Some(meaning), source)?;
-    match check_claims(claims.as_slice(), program) {
-        Ok(()) => Ok(claims),
+    match r {
+        Ok(x) => Ok(x),
         Err(why) => Err(Wrong::Other(why)),
     }
 }
 
-fn append(all: &mut Vec<Command>, more: Vec<Command>)
-    ensures final(all)@ == old(all)@ + more@,
-{
-    let mut more = more;
-    all.append(&mut more);
-}
-
-fn to_vec(bits: &[bool]) -> (v: Vec<bool>)
+fn copy(bits: &Vec<bool>) -> (v: Vec<bool>)
     ensures v@ == bits@,
 {
     let mut v: Vec<bool> = Vec::with_capacity(bits.len());
@@ -406,6 +183,345 @@ fn to_vec(bits: &[bool]) -> (v: Vec<bool>)
     }
     proof { assert(v@ =~= bits@); }
     v
+}
+
+fn same_bits(a: &Vec<bool>, b: &Vec<bool>) -> (same: bool)
+    ensures same ==> a@ == b@,
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(), a@.len() == b@.len(), forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    proof { assert(a@ =~= b@); }
+    true
+}
+
+// ------------------------------------------- What has to be proved in Bloop
+
+spec fn one(f: u32, x: language::Term) -> language::Term {
+    language::Term::Call(f, Box::new(x), Box::new(language::Term::E))
+}
+
+/// An equation for programs that are well-formed: `and (well_formed x) l = and
+/// (well_formed x) r`.
+spec fn when_well_formed(n: Layer, l: language::Term, r: language::Term)
+    -> (language::Term, language::Term)
+{
+    let clean = one(n.well_formed, language::Term::Var(0));
+    let when = |t: language::Term| language::Term::Call(n.and, Box::new(clean), Box::new(t));
+    (when(l), when(r))
+}
+
+/// `parse (print x) = x`
+spec fn parse_undoes_print(n: Layer) -> (language::Term, language::Term) {
+    let x = language::Term::Var(0);
+    when_well_formed(n, one(n.parse, one(n.print, x)), x)
+}
+
+/// `erase x = default (meaning x)`
+spec fn only_erased_is_ignored(n: Layer) -> (language::Term, language::Term) {
+    let x = language::Term::Var(0);
+    when_well_formed(n, one(n.erase, x), one(n.default, one(n.meaning, x)))
+}
+
+/// Whether `and` is defined as it should be.
+spec fn and_ok(fs: Functions, n: Layer) -> bool {
+    let (e, second) = (language::Term::E, language::Term::Var(1));
+    n.and < fs.len() && fs[n.and as int] == (Definition { base: e, step0: second, step1: second })
+}
+
+spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
+    is_true(fs, sides.0, sides.1)
+}
+
+spec fn is_right(fs: Functions, n: Layer) -> bool {
+    and_ok(fs, n) && holds(fs, parse_undoes_print(n)) && holds(fs, only_erased_is_ignored(n))
+}
+
+// -------------------------------------------------- What those equations mean
+
+proof fn and_is(fs: Functions, n: Layer, x: Bits, y: Bits)
+    requires and_ok(fs, n),
+    ensures call(fs, n.and as nat, x, y) == if x.len() == 0 { seq![] } else { y },
+{
+}
+
+/// The value of an equation's sides for a program.
+spec fn with(program: Bits) -> Values {
+    |n: u32| program
+}
+
+proof fn parsing_undoes_printing(fs: Functions, n: Layer, program: Bits)
+    requires is_right(fs, n), is_well_formed(fs, n, program),
+    ensures run(fs, n.parse, run(fs, n.print, program)) == program,
+{
+    let (l, r) = parse_undoes_print(n);
+    let vars = with(program);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    reveal_with_fuel(value, 5);
+    let well_formed = run(fs, n.well_formed, program);
+    and_is(fs, n, well_formed, run(fs, n.parse, run(fs, n.print, program)));
+    and_is(fs, n, well_formed, program);
+}
+
+proof fn meaning_has_the_rest(fs: Functions, n: Layer, program: Bits)
+    requires is_right(fs, n), is_well_formed(fs, n, program),
+    ensures run(fs, n.erase, program) == run(fs, n.default, run(fs, n.meaning, program)),
+{
+    let (l, r) = only_erased_is_ignored(n);
+    let vars = with(program);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    reveal_with_fuel(value, 5);
+    let well_formed = run(fs, n.well_formed, program);
+    and_is(fs, n, well_formed, run(fs, n.erase, program));
+    and_is(fs, n, well_formed, run(fs, n.default, run(fs, n.meaning, program)));
+}
+
+/// So what was read from a text is all that it says.
+proof fn read_is_said(fs: Functions, n: Layer, text: Bits, program: Bits, bloop: Program)
+    requires
+        is_right(fs, n), is_text_of(fs, n, text, program), stands_for(fs, n, program, bloop),
+    ensures says(fs, n, text, bloop),
+{
+    assert forall|other: Bits| #[trigger] is_text_of(fs, n, text, other)
+        implies other == program by {
+        parsing_undoes_printing(fs, n, program);
+        parsing_undoes_printing(fs, n, other);
+    }
+    assert forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop)
+        && is_well_formed(fs, n, other)
+        implies run(fs, n.erase, other) == run(fs, n.erase, program) by {
+        meaning_has_the_rest(fs, n, program);
+        meaning_has_the_rest(fs, n, other);
+    }
+}
+
+// --------------------------------------------------------- Checking all that
+
+fn call_of(f: u32, a: Term, b: Term) -> (t: Term)
+    ensures proof::term(t)
+        == language::Term::Call(f, Box::new(proof::term(a)), Box::new(proof::term(b))),
+{
+    Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) }
+}
+
+fn empty() -> (t: Term)
+    ensures proof::term(t) == language::Term::E,
+{
+    Term { bits: Vec::new(), tail: Tail::E }
+}
+
+fn var(x: u32) -> (t: Term)
+    ensures proof::term(t) == language::Term::Var(x),
+{
+    Term { bits: Vec::new(), tail: Tail::Var(x) }
+}
+
+/// The term `fN x e`.
+fn of(f: u32, x: Term) -> (t: Term)
+    ensures proof::term(t) == one(f, proof::term(x)),
+{
+    call_of(f, x, empty())
+}
+
+/// Adds an equation for well-formed programs to some claims.
+fn claim(claims: &mut Vec<Command>, n: Layer, l: Term, r: Term)
+    ensures ({
+        let (before, after) = (proof::program(old(claims)@), proof::program(final(claims)@));
+        let sides = when_well_formed(n, proof::term(l), proof::term(r));
+        &&& functions_of(after) == functions_of(before)
+        &&& states(after, sides.0, sides.1)
+        &&& forall|a: language::Term, b: language::Term| states(before, a, b)
+            ==> #[trigger] states(after, a, b)
+    }),
+{
+    let ghost before = proof::program(claims@);
+    let l = call_of(n.and, of(n.well_formed, var(0)), l);
+    let r = call_of(n.and, of(n.well_formed, var(0)), r);
+    let c = Command::Qed(Eqn::Thm(0), l, r);
+    claims.push(c);
+    proof {
+        let c = proof::command(c);
+        assert(proof::program(claims@) =~= before.push(c));
+        states_push(before, c);
+        soundness::functions_push(before, c);
+        assert(functions_of(before) + seq![] =~= functions_of(before));
+    }
+}
+
+/// Makes sure that `and` is defined as it should be.
+fn has_and(definitions: &[Command], n: Layer) -> (r: Result<()>)
+    ensures r is Ok ==> and_ok(functions_of(proof::program(definitions@)), n),
+{
+    let mut store = Store::new();
+    let said = said(&mut store, definitions);
+    let ghost (first, fs) = (store, functions_of(proof::program(definitions@)));
+    if n.and as usize >= said.functions.len() {
+        return Err(error("a function of the layer isn't defined"));
+    }
+    if is_defined(&mut store, said.functions[n.and as usize], empty(), var(1), var(1)) {
+        proof { assert(fs[n.and as int] == functions(first, said.functions@)[n.and as int]); }
+        Ok(())
+    } else {
+        Err(error("`and` is defined differently"))
+    }
+}
+
+/// Whether a function has these bodies.
+fn is_defined(store: &mut Store, d: [Id; 3], base: Term, step0: Term, step1: Term) -> (r: bool)
+    requires old(store).ok(), old(store).has(d[0]), old(store).has(d[1]), old(store).has(d[2]),
+    ensures
+        r ==> old(store).at(d[0]) == proof::term(base) && old(store).at(d[1]) == proof::term(step0)
+            && old(store).at(d[2]) == proof::term(step1),
+{
+    let ghost first = *store;
+    let a = store.add(&base);
+    let ghost second = *store;
+    let b = store.add(&step0);
+    let ghost third = *store;
+    let c = store.add(&step1);
+    proof {
+        third.still(second, a);
+        store.still(third, a);
+        store.still(third, b);
+        third.grew_twice(second, first);
+        store.grew_twice(third, first);
+        store.still(first, d[0]);
+        store.still(first, d[1]);
+        store.still(first, d[2]);
+    }
+    a.same(&d[0]) && b.same(&d[1]) && c.same(&d[2])
+}
+
+/// A layer whose two equations are proved.
+pub struct ProvedLayer {
+    runner: Runner,
+    layer: Layer,
+}
+
+impl ProvedLayer {
+    pub closed spec fn ok(self) -> bool {
+        self.runner.ok() && is_right(self.runner.functions(), self.layer)
+    }
+
+    pub closed spec fn functions(self) -> Functions {
+        self.runner.functions()
+    }
+
+    pub closed spec fn layer(self) -> Layer {
+        self.layer
+    }
+
+    /// Whether this is the same layer. Reading a text changes what is remembered.
+    pub open spec fn same(self, before: ProvedLayer) -> bool {
+        self.ok() && self.functions() == before.functions() && self.layer() == before.layer()
+    }
+
+    /// Checks a program that proves the two equations of a layer. It has to start
+    /// with the layer's definitions.
+    pub fn new(layer: Layer, definitions: Vec<Command>, proof: Vec<Command>)
+        -> (r: Result<ProvedLayer>)
+        ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
+            && c.functions() == functions_of(proof::program(definitions@)),
+    {
+        let n = layer;
+        has_and(definitions.as_slice(), n)?;
+        let runner = Runner::new(definitions.as_slice())?;
+        let mut claims = definitions;
+        claim(&mut claims, n, of(n.parse, of(n.print, var(0))), var(0));
+        claim(&mut claims, n, of(n.erase, var(0)), of(n.default, of(n.meaning, var(0))));
+        check_claims(claims.as_slice(), proof)?;
+        proof {
+            let p = proof::program(claims@);
+            assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
+            assert(states(p, only_erased_is_ignored(n).0, only_erased_is_ignored(n).1));
+        }
+        Ok(ProvedLayer { runner, layer })
+    }
+
+    /// Reads a text, and gives the Bloop program that it stands for.
+    pub fn read(&mut self, text: &[u8]) -> (r: std::result::Result<Vec<Command>, Wrong>)
+        requires old(self).ok(),
+        ensures
+            final(self).same(*old(self)),
+            r matches Ok(bloop) ==> says(
+                old(self).functions(), old(self).layer(), bits_in(text@), proof::program(bloop@)),
+    {
+        let (_program, bloop) = read_text(&mut self.runner, self.layer, text)?;
+        proof {
+            read_is_said(self.runner.functions(), self.layer, bits_in(text@), _program@,
+                proof::program(bloop@));
+        }
+        Ok(bloop)
+    }
+
+    /// Checks a text that has its own proof: that the Bloop program that it stands for
+    /// follows the rules. If this accepts it, everything that the text states is true.
+    pub fn check(&mut self, text: &[u8]) -> (r: std::result::Result<(), Wrong>)
+        requires old(self).ok(),
+        ensures
+            final(self).same(*old(self)),
+            r is Ok ==> exists|bloop: Program|
+                #[trigger] says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                && all_true(bloop) && follows_rules(bloop),
+    {
+        let bloop = self.read(text)?;
+        running(check_commands(bloop))
+    }
+
+    /// Checks that a Bloop program proves everything that a text states, whether the
+    /// text has a proof or not. Gives the Bloop program that the text stands for.
+    ///
+    /// If this accepts them, everything that the text states is true.
+    pub fn verify(&mut self, text: &[u8], proof: Vec<Command>)
+        -> (r: std::result::Result<Vec<Command>, Wrong>)
+        requires old(self).ok(),
+        ensures
+            final(self).same(*old(self)),
+            r matches Ok(bloop) ==> {
+                let bloop = proof::program(bloop@);
+                &&& says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                &&& all_true(bloop)
+                &&& proves(proof::program(proof@), bloop)
+            },
+    {
+        let bloop = self.read(text)?;
+        running(check_claims(bloop.as_slice(), proof))?;
+        Ok(bloop)
+    }
+
+    /// The same for a proof in the binary format, as the bytes of a file.
+    pub fn verify_bytes(&mut self, text: &[u8], proof: &[u8])
+        -> (r: std::result::Result<Vec<Command>, Wrong>)
+        requires old(self).ok(),
+        ensures
+            final(self).same(*old(self)),
+            r matches Ok(bloop) ==> {
+                let bloop = proof::program(bloop@);
+                &&& says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                &&& all_true(bloop)
+                &&& exists|p: Program| language::holds(proof@, #[trigger] encode(p)) && proves(p, bloop)
+            },
+    {
+        let proof = running(decode_bytes(proof))?;
+        self.verify(text, proof)
+    }
+}
+
+/// What it means that a program proves everything that another one states.
+pub open spec fn proves(program: Program, claims: Program) -> bool {
+    answers(program, claims) && follows_rules(program)
+        && soundness::valid_functions(functions_of(claims))
 }
 
 } // verus!

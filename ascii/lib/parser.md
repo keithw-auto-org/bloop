@@ -1,44 +1,28 @@
 # The parser of canonical ASCII
 
-`PARSE` is a Bloop function that reads canonical ASCII. For the canonical
-text of a program it gives a 1 and then the program's bits, and for anything
-else it gives nothing. That is proved, for every bitstring (see "What is
-proved about it" in `printer.md`):
+`ASCII_PARSE` is a Bloop function that reads canonical ASCII. For the canonical text of
+a program, it gives the program's bits. That is proved, for every program: see
+`layer.md`.
 
-1. It accepts every text that the printer prints without NUL, and gives the
-   program that was printed.
-2. Whatever it accepts, the printer prints as that text again.
-
-`bloop_ascii::parse` runs it, one line at a time. Its definitions come after the
-printer's, and `build/parser.rs` generates them. They aren't meant to be read as
-Bloop: the two theorems say all that matters about them.
-
-The parser is careless: it guesses what a text says, prints that, and compares. So
-it may take something for a number that isn't one, or that is far too large. It
-only ever works out the lowest 32 bits of a number, as many as an index can have,
-and those only depend on its last 32 digits. So such a guess takes little time. If
-there was more to the number, the comparison fails.
+For anything else, it gives something that doesn't matter. The parser is only a guess,
+and whoever runs it has to print that and compare. So nobody has to read or trust it.
+Its definitions come after the printer's, and `build/parser.rs` generates them.
 
 ## How it works
 
-`READ` turns a text into a program, a bit at a time. It is a state machine
+It turns a text into a program, a bit at a time. It is a state machine
 with two tables, like the printer: what to output, and the next state. It
 looks only at the bits that it needs to tell what comes next. After the first
 letter of `define`, say, it skips the rest. So it is right about text that the
 printer prints, but careless about anything else.
 
-`PARSE` makes up for that. It accepts a text if
-
-- the text has no NUL (`NUL_FREE`), and
-- printing what `READ` gives is exactly the text.
-
-This is what makes the second theorem hold. The first one takes most of the
-proof, since it says that `READ` undoes the printer.
-
-A parser that rejected wrong text itself, without printing, could satisfy the
-same two theorems, and then take this one's place.
+So it may take something for a number that isn't one, or that is far too large. It
+only ever works out the lowest 32 bits of a number, as many as an index can have,
+and those only depend on its last 32 digits. So such a guess takes little time.
 
 ## The functions
+
+These are the parser's functions, and then the layer's others.
 
 | Function | Name | Computes |
 | --- | --- | --- |
@@ -50,7 +34,13 @@ same two theorems, and then take this one's place.
 | `f135 x p` | `CUT` | the numeral for the first bits of x, as many as p has |
 | `f136 x p` | `VALUE` | the numeral for a list of decimal digits, cut like that |
 | `f553 t s` | `READ_FROM` | the bits for the text t, from the state s |
-| `f554 t e` | `READ` | the bits for the text t, if it is canonical |
-| `f555 t e` | `PARSE` | 1 and then the program for the text t, or e |
+| `f554 t e` | `ASCII_PARSE` | the program for the text t, if it is canonical |
+| `f562 x q` | `WELL_FORMED_FROM` | 1 if x is what the stack q of nonterminals stands for, else e |
+| `f563 x e` | `ASCII_WELL_FORMED` | 1 if x is a Bloop program, else e |
+| `f564 x e` | `SAME` | x |
 
-The functions in between are the tables of `READ_FROM`.
+The functions in between are the tables of `READ_FROM` and `WELL_FORMED_FROM`. The
+second needs few of its own, since it shares most with the printer.
+
+Only the proof uses `NUL_FREE`: it's proved that a program is well-formed exactly if
+the printer prints no NUL for it.

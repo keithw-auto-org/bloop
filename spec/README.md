@@ -32,53 +32,14 @@ The `bloop` crate is proved to follow the rules. `check_bytes` in
 > If it accepts a file, the file holds the encoding of a program that follows
 > the rules, and every equation that the program states is true.
 
-`check_claims` in `bloop/src/claims.rs` checks a program against some claims, which
-are the functions that they are about, and equations:
+`check_claims` in `bloop/src/claims.rs` compares two programs. The first may have no
+proof, like a list of claims, and proof steps in it don't matter:
 
-> If it accepts the program, every claim is true of the functions that the claims
-> themselves define.
+> If it accepts them, the second program follows the rules, and everything that the
+> first one states is true of the functions that it defines.
 
 So to believe a claim, it's enough to read the claims and `language.rs`. Nothing
-about the program has to be read, or the rules.
-
-`ProvedLayer::verify` in `bloop/src/proved.rs` does this for claims written as
-text, and says something about the text itself:
-
-> If it accepts a program for a source, the source is the printed text of some
-> program. A program is printed as what a simple rule makes of the source exactly if
-> it's the claims that were checked. And every claim is true.
-
-So whatever program a person takes the visible claims to be, it's the one that was
-checked, and all that it states is true. `verify_bytes` says the same for the bytes of
-two files, and `verify_text` for two texts, where the program is one too.
-
-For canonical ASCII, the rule is in `proofs/src/meaning/filter.rs`: a line that
-starts with `d` stays, a line that starts with `q` becomes `qed t0` and what it has
-from its second space on, and any other line goes. So those are the claims that a
-person sees. This promise doesn't mention how text is parsed, or in what parts.
-
-That rests on six equations about the printer, the parser, and the rule, which are
-proved in Bloop. `ProvedLayer::new` checks those proofs, with the checker that is
-proved here, for exactly these equations. What they mean is worked out in Verus.
-Nothing is taken on trust in between. To use it:
-
-```sh
-cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
-```
-
-Most of the time, about two seconds, goes to making the proofs. With exported ones,
-it only checks them:
-
-```sh
-cargo run --release -p bloop-proofs -- export text text.bin
-cargo run --release -p bloop-proofs -- export meaning meaning.bin
-cargo run --release -p bloop-proofs -- verify claims.bloop program.bin text.bin meaning.bin
-```
-
-`bloop-ascii verify` runs the same code to find the claims and check the program,
-but doesn't check those proofs again. Its promise, `verify_source` in `layer.rs`, is
-that every claim is true, and that the claims are what `PARSE` and `MEANING` give, if
-the two equations about reading a source in parts are.
+about the program that proves them has to be read, or the rules.
 
 A file holds only one program, by `unambiguous.rs`. This is about the code that runs.
 The contracts and proofs are part of its source, and nothing of them is left when
@@ -94,13 +55,58 @@ of `language.rs`.
 | `eval.rs`, `leap.rs` | If it finishes, it gives the normal form that the rules ask for |
 | `check.rs` | Every command that is accepted is one that the rules allow |
 | `claims.rs` | A program that is accepted proves the claims |
-| `layer.rs` | Bloop functions are run right, and a source's claims are found by them |
-| `proved.rs` | What the proofs about a layer mean for the text of a source |
+| `runner.rs` | The value of a Bloop function is the one that `language.rs` defines |
+| `layer.rs` | What a text in some language on top of Bloop says |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
 Hash tables aren't proved, but whatever they say is checked. Neither are choices
 that only affect speed and memory, such as when a leap is worth making.
+
+## Languages on top of Bloop
+
+People don't want to read bits, or `f55`. So there can be languages on top of Bloop,
+called layers. A layer is made of seven functions, written in Bloop. There are two steps
+from a text to a Bloop program, and each has a function that defines it, one that says
+what it ignores, and one that goes back:
+
+| | Text to program | Program to Bloop |
+| --- | --- | --- |
+| What defines the step | `print` | `meaning` |
+| What it ignores | `tokenize` | `erase` |
+| The way back | `parse` | `default` |
+
+The seventh is `well_formed`: which programs the layer has. Two equations have to be
+proved, for all well-formed programs P:
+
+1. `parse (print P) = P`
+2. `erase P = default (meaning P)`
+
+`ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these two in
+Bloop. It checks that proof with the checker that is proved here, and what the equations
+mean is worked out in Verus. So nothing in between is taken on trust. Then it reads
+texts, with one check for each: that the text and what is printed for the program have
+the same tokens. It promises this:
+
+> If it accepts a text, that is written like exactly one program of the layer, but for
+> what `tokenize` ignores. That stands for a Bloop program, and everything that this
+> states is true. Any other program that stands for the same only differs from this one
+> in what `erase` takes away.
+
+The proof of what is stated can be in the text itself (`check`), or a separate program
+(`verify`). In either case:
+
+- **`parse` and `default` don't have to be read or trusted.** If they were wrong, the
+  equations wouldn't hold, or the check would fail.
+- **Nothing that is shown is without effect,** but for what `erase` takes away.
+- **Nothing can say that `print` and `meaning` are right.** They define the language,
+  so people have to read them, and `tokenize` and `erase`. They also have to read
+  `well_formed`, if it decides which of two readings is meant.
+
+For now, `meaning` has to give a Bloop program. It could also give a program of another
+layer, which has its own `meaning`.
+
+Canonical ASCII is the first layer. `ascii/lib/layer.md` explains it.
 
 ## What isn't proved yet
 
@@ -139,17 +145,17 @@ reject them. To use a newer one, change it there, the version of its macro in
 
 ## What has to be trusted
 
-- **What the promises say.** That is `language.rs`, and for claims written as text
-  also the printer and the rule, which are Bloop functions. The rules in `rules.rs`
+- **What the promises say.** That is `language.rs`, and for a text also what defines
+  its layer. For canonical ASCII, that is the printer. The rules in `rules.rs`
   don't have to be trusted, since they are proved sound.
 - **Verus, its library `vstd`, and the Z3 solver.** That includes what `vstd` says of
   Rust's own vectors, slices and sorted map.
 - **The Rust compiler, and Verus's macro,** which leaves out the contracts and proofs
   when the crate is compiled. Nothing else of Verus is needed for that, and the
   crate isn't linked with anything of it.
-- **The code around it:** what reads the files, and what says which numbers the
-  layer's functions have. `ProvedLayer::new` rejects wrong numbers, but the rule and the
-  printer are the ones that it's told.
+- **The code around it:** what reads the files, and what says which functions make up
+  the layer. `ProvedLayer::new` rejects wrong ones for which the equations don't hold,
+  but the printer is the one that it's told.
 
 About 25 functions in the crate aren't checked by Verus, and are marked
 `external_body`. Most belong to hash tables, and whatever those say is checked. The

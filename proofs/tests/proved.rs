@@ -1,53 +1,38 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{ProvedLayer, Command, Layer, VerifyError, Wrong};
-use bloop_ascii::{functions as f, parse};
-use bloop_proofs::{meaning, proved_ascii, text};
+use bloop::{Command, Layer, ProvedLayer, Wrong};
+use bloop_ascii::{LAYER, definitions, functions as f, parse};
+use bloop_proofs::{ascii, proved_ascii};
 
 const ASSOCIATIVE: &str = include_str!("../../ascii/tests/examples/append_associative.txt");
 
 #[test]
-fn claims_are_verified_by_a_layer_that_is_proved_right() {
+fn texts_are_verified_by_a_layer_that_is_proved_right() {
     let mut ascii = proved_ascii().unwrap();
     let program = || parse(ASSOCIATIVE).unwrap();
     let claims = "define v1 0.f0 v0 v1 1.f0 v0 v1\nqed t0 f0 f0 v0 v1 v2 f0 v0 f0 v1 v2\n";
-    let claimed = ascii.verify(claims.as_bytes(), program()).unwrap();
-    assert_eq!(claimed, parse(claims).unwrap());
+    // A text without a proof, or with one, which can also be checked by itself.
+    assert_eq!(ascii.verify(claims.as_bytes(), program()).unwrap(), parse(claims).unwrap());
+    assert_eq!(ascii.verify(ASSOCIATIVE.as_bytes(), program()).unwrap(), program());
+    assert_eq!(ascii.check(ASSOCIATIVE.as_bytes()), Ok(()));
+    assert!(matches!(ascii.check(claims.as_bytes()), Err(Wrong::Other(_))));
     // Something else, which happens to be false.
     let wrong = claims.replace("f0 v0 f0 v1 v2", "f0 v0 f0 v2 v1");
-    assert!(ascii.verify(wrong.as_bytes(), program()).is_err());
-    // Not canonical, or not text at all.
-    let spaced = claims.replace("qed ", "qed  ");
-    assert!(matches!(ascii.verify(spaced.as_bytes(), program()), Err(Wrong::Line(1))));
-    assert!(ascii.verify(&[0, 255, 10], program()).is_err());
-    // Not a number, though it has the digits for one.
-    let long = format!("define e e e\nqed {} e e\n", "1".repeat(5000));
-    assert!(matches!(ascii.verify(long.as_bytes(), program()), Err(Wrong::Line(1))));
+    assert!(matches!(ascii.verify(wrong.as_bytes(), program()), Err(Wrong::Other(_))));
 
-    // The same from the bytes of both files.
+    // Not canonical, or not text at all. The first looks like a very long number.
+    let long = format!("define e e e\nqed {} e e\n", "1".repeat(5000));
+    let not_texts = [claims.replace("qed ", "qed  "), claims.replace('\n', ""), long, "\0".into()];
+    for text in not_texts.iter().map(|text| text.as_bytes()).chain([&[0, 255, 10][..]]) {
+        assert_eq!(ascii.verify(text, program()), Err(Wrong::Text));
+        assert_eq!(ascii.check(text), Err(Wrong::Text));
+    }
+
+    // The same from the bytes of a file.
     let bytes = bloop::pack(&bloop::encode(&program()));
-    assert_eq!(ascii.verify_bytes(claims.as_bytes(), &bytes).unwrap(), claimed);
+    assert_eq!(ascii.verify_bytes(claims.as_bytes(), &bytes).unwrap(), parse(claims).unwrap());
     assert!(ascii.verify_bytes(claims.as_bytes(), &bytes[1..]).is_err());
     assert!(ascii.verify_bytes(claims.as_bytes(), &[]).is_err());
-
-    // And from two texts, where an error says which of them it's about.
-    let text = ASSOCIATIVE.as_bytes();
-    assert_eq!(ascii.verify_text(claims.as_bytes(), text).unwrap(), claimed);
-    let spaced_proof = ASSOCIATIVE.replacen("induct ", "induct  ", 1);
-    assert!(matches!(
-        ascii.verify_text(claims.as_bytes(), spaced_proof.as_bytes()),
-        Err(VerifyError::ProgramLine(4))
-    ));
-    assert!(matches!(
-        ascii.verify_text(spaced.as_bytes(), text),
-        Err(VerifyError::SourceLine(1))
-    ));
-
-    // An error that isn't about how either is written is about neither.
-    for (source, program) in [("", "qed t0 e e\n"), (claims, "define e e e\n")] {
-        let result = ascii.verify_text(source.as_bytes(), program.as_bytes());
-        assert!(matches!(result, Err(VerifyError::Other(_))), "{result:?}");
-    }
 
     // A claim about a function that is only defined after it isn't understood.
     let early = "qed t0 f0 e e e\ndefine e e e\n";
@@ -58,59 +43,36 @@ fn claims_are_verified_by_a_layer_that_is_proved_right() {
     assert!(why.contains("without a definition"), "{why}");
 }
 
-/// Whether a layer with these functions, and these proofs, is accepted.
-fn is_accepted(change: impl Fn(&mut Layer), proofs: [Vec<Command>; 2]) -> bool {
-    let definitions: Vec<Command> = {
-        let mut claims = meaning::claims();
-        claims.retain(|command| matches!(command, Command::Define(_)));
-        claims
-    };
-    let filter = definitions.len() as u32 - 1;
-    let mut layer = Layer {
-        tail: f::TAIL,
-        append: f::APPEND,
-        and: f::AND,
-        nul_free: f::NUL_FREE,
-        print: f::PRINT,
-        parse: f::PARSE,
-        meaning: f::MEANING,
-        filter,
-    };
+/// Whether a layer with other functions, or another proof, is accepted.
+fn is_accepted(change: impl Fn(&mut Layer), proof: Vec<Command>) -> bool {
+    let mut layer = LAYER;
     change(&mut layer);
-    let [text, meaning] = proofs;
-    ProvedLayer::new(layer, bloop_ascii::parser_definitions(), definitions, text, meaning).is_ok()
+    ProvedLayer::new(layer, definitions(), proof).is_ok()
 }
 
 #[test]
-fn only_the_right_functions_and_proofs_make_a_layer() {
-    let made = [text::prove(), meaning::prove()];
-    let proofs = || made.clone();
-    assert!(is_accepted(|_| {}, proofs()));
+fn only_the_right_functions_and_proof_make_a_layer() {
+    let made = ascii::prove();
+    let proof = || made.clone();
+    assert!(is_accepted(|_| {}, proof()));
     // Other functions, for which nothing like that is proved.
-    assert!(!is_accepted(|layer| layer.parse = f::READ, proofs()));
-    assert!(!is_accepted(|layer| layer.meaning = f::TAIL, proofs()));
-    assert!(!is_accepted(|layer| layer.filter -= 1, proofs()));
-    assert!(!is_accepted(|layer| layer.print = f::PARSE, proofs()));
-    assert!(!is_accepted(|layer| layer.and = f::APPEND, proofs()));
-    assert!(!is_accepted(|layer| layer.tail = 1_000_000, proofs()));
-    // A proof that is right, and only lacks one of the statements.
-    for (which, count) in [(0, 6), (1, 4)] {
-        for missing in 0..count {
-            let mut proofs = proofs();
-            let statements = |command: &Command| matches!(command, Command::Qed(..));
-            assert_eq!(proofs[which].iter().filter(|c| statements(c)).count(), count);
-            let mut n = 0..;
-            proofs[which].retain(|c| !statements(c) || n.next() != Some(missing));
-            bloop::check_commands(proofs[which].clone()).unwrap();
-            // These are true of the layer too, but it doesn't need them.
-            let extra = [(0, 2), (0, 3), (0, 4), (1, 2)].contains(&(which, missing));
-            assert_eq!(is_accepted(|_| {}, proofs), extra, "{which} {missing}");
-        }
+    assert!(!is_accepted(|layer| layer.parse = f::SAME, proof()));
+    assert!(!is_accepted(|layer| layer.print = f::ASCII_PARSE, proof()));
+    assert!(!is_accepted(|layer| layer.well_formed = f::SAME, proof()));
+    assert!(!is_accepted(|layer| layer.meaning = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.erase = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.default = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.and = f::APPEND, proof()));
+    assert!(!is_accepted(|layer| layer.and = 1_000_000, proof()));
+    // Nothing has to be proved about `tokenize`, which says what a text is.
+    assert!(is_accepted(|layer| layer.tokenize = f::TAIL, proof()));
+    // A proof that is right, and only lacks one of the two equations.
+    for missing in 0..2 {
+        let mut proof = proof();
+        let mut n = 0..;
+        proof.retain(|c| !matches!(c, Command::Qed(..)) || n.next() != Some(missing));
+        assert_eq!(n.next(), Some(2));
+        bloop::check_commands(proof.clone()).unwrap();
+        assert!(!is_accepted(|_| {}, proof));
     }
-    // Proofs that have no statements, or are in the wrong order.
-    let [mut text, meaning] = proofs();
-    text.retain(|command| !matches!(command, Command::Qed(..)));
-    assert!(!is_accepted(|_| {}, [text, meaning]));
-    let [text, meaning] = proofs();
-    assert!(!is_accepted(|_| {}, [meaning, text]));
 }

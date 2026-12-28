@@ -5,7 +5,7 @@
 mod common;
 
 use bloop::{Command, check_bits, decode, encode};
-use bloop_ascii::{PRINT, PRINTER, check_printed, parse, spell};
+use bloop_ascii::{PRINTER, functions::ASCII_PRINT, check_printed, parse, spell};
 use common::Rng;
 
 /// Checks that the Bloop printer prints these bits as exactly `text`.
@@ -24,7 +24,7 @@ fn prints_bits(bits: &str, text: &[u8]) {
 fn printer_is_canonical_and_accepted() {
     let commands = parse(PRINTER).unwrap();
     assert!(commands.iter().all(|cmd| matches!(cmd, Command::Define(_))));
-    assert_eq!(commands.len(), PRINT as usize + 1);
+    assert_eq!(commands.len(), ASCII_PRINT as usize + 1);
     assert_eq!(spell(&encode(&commands)).unwrap(), PRINTER);
     assert_eq!(commands, bloop_ascii::printer_definitions());
     assert_eq!(bloop::pack(&encode(&commands)).as_slice(), bloop_ascii::PACKED_PRINTER);

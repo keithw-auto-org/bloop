@@ -28,8 +28,6 @@ pub struct Said {
     pub statements: Vec<Pair>,
     /// Whether each statement only calls functions defined before it.
     pub can_be_understood: bool,
-    /// Whether there are commands that only a proof has.
-    pub has_a_proof: bool,
 }
 
 impl Said {
@@ -37,7 +35,6 @@ impl Said {
         &&& self.functions_ok(store, program)
         &&& forall|i: int| 0 <= i < self.statements@.len()
             ==> self.statement_ok(store, program, #[trigger] self.statements@[i])
-        &&& !self.has_a_proof ==> only_claims(program)
         &&& self.can_be_understood ==> understood(program)
         // And none is missing.
         &&& forall|l: language::Term, r: language::Term| #[trigger] states(program, l, r)
@@ -99,12 +96,6 @@ impl Said {
             store.still(before, self.statements@[i].1);
         }
     }
-}
-
-/// Whether a program has nothing that is only for proofs.
-pub open spec fn only_claims(program: language::Program) -> bool {
-    forall|i: int| 0 <= i < program.len()
-        ==> #[trigger] program[i] is Define || program[i] is Qed
 }
 
 /// Whether every statement only calls functions that are defined before it.
@@ -178,7 +169,6 @@ proof fn functions_in_two(some: language::Program, rest: language::Program)
 
 /// Whether a program has everything that some claims ask for.
 pub open spec fn answers(program: language::Program, claims: language::Program) -> bool {
-    &&& only_claims(claims)
     &&& understood(claims)
     // It starts with the same functions.
     &&& unfolding::has_more(functions_of(program), functions_of(claims))
@@ -224,7 +214,6 @@ pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
         functions: Vec::new(),
         statements: Vec::new(),
         can_be_understood: true,
-        has_a_proof: false,
     };
     let count = commands.len();
     let mut i = 0;
@@ -290,7 +279,6 @@ pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
                 }
             }
             _ => {
-                said.has_a_proof = true;
                 proof {
                     store.grew_nothing();
                     if said.can_be_understood { understood_push(some, command); }
@@ -311,7 +299,6 @@ impl Said {
         requires
             before.ok(store, some),
             self.functions_ok(store, more),
-            !self.has_a_proof ==> only_claims(more),
             self.can_be_understood ==> understood(more),
             before.functions@.len() <= self.functions@.len(),
             self.can_be_understood ==> before.can_be_understood,
@@ -363,9 +350,9 @@ fn no_such_claim(i: usize) -> String {
     format!("the program doesn't state claim {i}")
 }
 
-/// Checks that `program` is accepted, and proves what `claims` says. That is a
-/// program without a proof: the functions that the claims are about, and a
-/// `qed` for each claim, where it doesn't matter which theorem that cites.
+/// Checks that `program` is accepted, and states everything that `claims` does. If
+/// those have proofs too, these don't matter, and nor does which theorem a `qed`
+/// cites.
 ///
 /// The program may define more functions, and state more. But it has to start
 /// with the same functions, since the claims refer to them by number.
@@ -401,9 +388,6 @@ pub fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>
     let proved = said(&mut store, program.as_slice());
     let ghost (wanted, given) = (proof::program(claims@), proof::program(program@));
     proof { claimed.still(middle, store, wanted); }
-    if claimed.has_a_proof {
-        return Err(error("claims don't have proofs"));
-    }
     if !claimed.can_be_understood {
         return Err(error("a claim is about a function without a definition"));
     }
@@ -448,7 +432,7 @@ proof fn found_answers(
     store: Store, claimed: Said, wanted: language::Program, proved: Said, given: language::Program,
 )
     requires
-        claimed.ok(store, wanted), claimed.can_be_understood, !claimed.has_a_proof,
+        claimed.ok(store, wanted), claimed.can_be_understood,
         proved.ok(store, given),
         claimed.functions@.len() <= proved.functions@.len(),
         forall|n: int| 0 <= n < claimed.functions@.len()

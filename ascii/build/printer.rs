@@ -185,6 +185,6 @@ pub fn generate(d: &mut Defs) -> Vec<(&'static str, u32)> {
         ("NEXT", next),
         ("FINAL", final_),
         ("RUN", run),
-        ("PRINT", print),
+        ("ASCII_PRINT", print),
     ]
 }

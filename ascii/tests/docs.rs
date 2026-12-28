@@ -111,7 +111,7 @@ fn functions() {
 fn other_function_numbers() {
     // Apart from that table, the only numbers are the printer's main function,
     // and where the numbering of its two parts starts.
-    let allowed = [PRINT, 0, DECIMAL, DECIMAL + 1];
+    let allowed = [ASCII_PRINT, 0, DECIMAL, DECIMAL + 1];
     let outside = PRINTER_MD.lines().filter(|line| !line.starts_with("| `f"));
     for word in outside.flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric())) {
         if let Some(Ok(f)) = word.strip_prefix('f').map(str::parse) {
@@ -121,11 +121,13 @@ fn other_function_numbers() {
 }
 
 #[test]
-fn parser_functions() {
+fn other_functions() {
     let text = include_str!("../lib/parser.md");
     let functions = [
         ("NUL_FREE", NUL_FREE), ("CODE", CODE), ("TWICE", TWICE), ("PLUS", PLUS), ("TEN", TEN),
-        ("CUT", CUT), ("VALUE", VALUE), ("READ_FROM", READ_FROM), ("READ", READ), ("PARSE", PARSE),
+        ("CUT", CUT), ("VALUE", VALUE), ("READ_FROM", READ_FROM),
+        ("ASCII_PARSE", ASCII_PARSE), ("WELL_FORMED_FROM", WELL_FORMED_FROM),
+        ("ASCII_WELL_FORMED", ASCII_WELL_FORMED), ("SAME", SAME),
     ];
     let mut rows = text.lines().filter(|line| line.starts_with("| `f"));
     for (name, f) in functions {
@@ -134,10 +136,4 @@ fn parser_functions() {
         assert_eq!(row.split('|').nth(2).unwrap().trim(), format!("`{name}`"));
     }
     assert!(rows.next().is_none());
-}
-
-#[test]
-fn meaning_function() {
-    let text = include_str!("../lib/meaning.md");
-    assert!(text.contains(&format!("`f{MEANING} x e` is")));
 }
