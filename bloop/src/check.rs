@@ -156,6 +156,11 @@ impl Checker {
         self.store.grew_twice(middle.store, before.store);
     }
 
+    /// How many functions are defined.
+    pub fn count(&self) -> usize {
+        self.defs.len()
+    }
+
     /// Validates and checks one command, adding the fact it makes, if any.
     pub fn run(&mut self, cmd: &Command) -> (r: Result<()>)
         requires old(self).ok(),

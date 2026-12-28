@@ -70,26 +70,31 @@ fn check(path: &str) -> Result<String, String> {
     Ok(format!("{path}: verified that canonical ASCII is a layer"))
 }
 
-fn verify(mut ascii: ProvedLayer, text: &str, program: Option<&str>) -> Result<String, String> {
-    let source = read(text)?;
-    let explain = |wrong| match String::from_utf8(source.clone()) {
-        Ok(source) if wrong == Wrong::Text => {
-            format!("{text}: {}", bloop_ascii::explain(&source, wrong))
-        }
-        _ if wrong == Wrong::Text => format!("{text}: not canonical ASCII"),
-        _ => bloop_ascii::explain("", wrong),
-    };
-    let Some(program) = program else {
-        ascii.check(&source).map_err(explain)?;
+/// What is wrong with a text, by its name.
+fn explain(path: &str, text: &[u8], wrong: Wrong) -> String {
+    match (wrong, std::str::from_utf8(text)) {
+        (Wrong::Text, Err(_)) => format!("{path}: not canonical ASCII"),
+        (Wrong::Text, Ok(text)) => format!("{path}: {}", bloop_ascii::explain(text, Wrong::Text)),
+        (Wrong::Other(why), _) => why,
+    }
+}
+
+fn verify(mut ascii: ProvedLayer, path: &str, proof: Option<&str>) -> Result<String, String> {
+    let text = read(path)?;
+    let Some(proof_path) = proof else {
+        ascii.check(&text).map_err(|wrong| explain(path, &text, wrong))?;
         return Ok("everything stated is proved".into());
     };
-    let stated = if is_text(program) {
-        ascii.verify(&source, read_program(program)?)
+    let proof = read(proof_path)?;
+    // The proof is what its text says too, if it's a text.
+    let stated = if is_text(proof_path) {
+        let proof = ascii.read(&proof).map_err(|wrong| explain(proof_path, &proof, wrong))?;
+        ascii.verify(&text, proof)
     } else {
-        ascii.verify_bytes(&source, &read(program)?)
+        ascii.verify_bytes(&text, &proof)
     };
-    let count = bloop_ascii::count_statements(&stated.map_err(explain)?);
-    Ok(format!("statements proved: {count}"))
+    let stated = stated.map_err(|wrong| explain(path, &text, wrong))?;
+    Ok(format!("statements proved: {}", bloop_ascii::count_statements(&stated)))
 }
 
 fn run(args: &[&str]) -> Result<String, String> {

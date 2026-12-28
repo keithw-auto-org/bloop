@@ -10,14 +10,13 @@ pub fn generate(d: &mut Defs) {
     let one = |f: u32, x: Term| call(f, x, E);
     let ones = |n: usize| lit(&"1".repeat(n), E);
 
-    // Strings: x without its first bit, x + 1 for a numeral, x and then p, p if
-    // x is nonempty, 1 if x is empty, and 1 if it isn't.
+    // Strings: x without its first bit, x + 1 for a numeral, x and then p, 1 if x is
+    // empty, and 1 if it isn't.
     let add = |name: u32, f: u32| assert_eq!(name, f, "a function out of order");
     add(TAIL, d.define(E, V0, V0));
     add(SUCC, d.define(lit("1", E), lit("1", V0), lit("0", one(SUCC, V0))));
     let then = |b| lit(b, call(APPEND, V0, V1));
     add(APPEND, d.define(V1, then("0"), then("1")));
-    add(AND, d.define(E, V1, V1));
     add(NOT, d.define(lit("1", E), E, E));
     add(NONEMPTY, d.define(E, lit("1", E), lit("1", E)));
     // p without as many bits as x has.

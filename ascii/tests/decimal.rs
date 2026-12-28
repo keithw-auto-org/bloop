@@ -1,10 +1,11 @@
 //! The first part of the printer: printing numerals in decimal, checked by
-//! normalizing `f16` on numerals and confirming the text with `qed`.
+//! normalizing `DECIMAL` on numerals and confirming the text with `qed`.
 
 use bloop_ascii::{PRINTER, functions, parse};
+use functions::DECIMAL as F;
 use std::sync::LazyLock;
 
-/// The definitions of the printer up to `f16`.
+/// The definitions of the printer up to `DECIMAL`.
 static DECIMAL: LazyLock<String> = LazyLock::new(|| {
     PRINTER.split_inclusive('\n').take(functions::DECIMAL as usize + 1).collect()
 });
@@ -33,9 +34,9 @@ fn text(s: &str) -> String {
     if bits.is_empty() { "e".into() } else { bits }
 }
 
-/// A program claiming that `f16` prints the numeral `n` as `s`.
+/// A program claiming that `DECIMAL` prints the numeral `n` as `s`.
 fn prints(n: &str, s: &str) -> String {
-    format!("{}rewrite f16 {n} e B\nqed t0 f16 {n} e {}\n", *DECIMAL, text(s))
+    format!("{}rewrite f{F} {n} e B\nqed t0 f{F} {n} e {}\n", *DECIMAL, text(s))
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn many_numbers_in_one_program() {
     let mut src = DECIMAL.to_string();
     for i in 0..600 {
         let (n, s) = (numeral(i % 300), text(&(i % 300).to_string()));
-        src += &format!("rewrite f16 {n} e B\nqed t{i} f16 {n} e {s}\n");
+        src += &format!("rewrite f{F} {n} e B\nqed t{i} f{F} {n} e {s}\n");
     }
     bloop::check_bits(&bloop::encode(&parse(&src).unwrap())).unwrap();
 }
@@ -66,13 +67,13 @@ fn large_numbers() {
 
 #[test]
 fn trailing_zeros_print_the_same() {
-    // 0110 is 6; 01100 is 6 with a trailing zero, which `f16` tolerates.
+    // 0110 is 6; 01100 is 6 with a trailing zero, which `DECIMAL` tolerates.
     check(&prints("01100", "6")).unwrap();
 }
 
 #[test]
 fn the_example_in_decimal_md() {
-    let example = "rewrite f16 1011 e B\nqed t0 f16 1011 e 1000110011001100\n";
+    let example = &format!("rewrite f{F} 1011 e B\nqed t0 f{F} 1011 e 1000110011001100\n");
     check(&format!("{}{example}", *DECIMAL)).unwrap();
 }
 

@@ -32,7 +32,7 @@ pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, decode_bytes, split_first, unpad};
 pub use encode::{encode, pack};
-pub use layer::{Layer, ProvedLayer, Wrong, read_text};
+pub use layer::{AND, Layer, ProvedLayer, SAME, Wrong, basics, read_text};
 pub use runner::Runner;
 pub use term::{Atom, Head, Step, Tail, Term};
 

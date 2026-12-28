@@ -1,7 +1,7 @@
 # Canonical ASCII as a layer
 
 A layer is a language on top of Bloop. Seven functions in Bloop say what a text in it
-means, and two equations about them have to be proved. `bloop/src/layer.rs` explains
+means, and a few equations about them have to be proved. `bloop/src/layer.rs` explains
 that in general. Canonical ASCII is the first layer, and as simple as one can be:
 
 - **Its programs are Bloop programs,** in the binary format. So `lower` does nothing.
@@ -22,16 +22,20 @@ That leaves three functions:
 ## What is proved
 
 The proof is a Bloop program like any other, which the `proofs` crate makes. It starts
-with the definitions of these functions, and states two equations with `qed`:
+with the definitions of these functions, and states three equations with `qed`:
 
 ```
 and (well_formed x) (parse (print x)) = and (well_formed x) x
 and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
+and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
 ```
 
-`and c x` is x if c isn't empty, and otherwise nothing. So these are about programs
-that are well-formed. The first one says that parsing undoes printing, so no text is
-that of two programs. The second one says that nothing is ignored, which is easy here.
+`and c x` is x if c isn't empty, and otherwise nothing. So these are about programs that
+are well-formed. The first says that parsing undoes printing, so no text is that of two
+programs. The others say that what is ignored is exactly what `canonicalize` makes the
+same, which is easy here.
+
+Every layer starts with the definitions of `and` and `same`, which are the same for all.
 
 ## Verifying a text
 

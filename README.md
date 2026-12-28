@@ -38,14 +38,14 @@ everything this states is true. The first layer is canonical ASCII, as in the ex
 # Verify what a text states, if it has its own proof.
 cargo run --release -p bloop-proofs -- verify program.bloop
 
-# See what it states, without its proof. Then verify that with another program,
-# whoever made it.
-cargo run --release -p bloop-ascii -- claims program.bloop claims.bloop
-cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
-
 # Convert between text and the binary format.
 cargo run --release -p bloop-ascii -- to-binary program.bloop program.bin
 cargo run --release -p bloop-ascii -- to-ascii program.bin program.bloop
+
+# See what a text states, without its proof. Then verify that with another program,
+# whoever made it.
+cargo run --release -p bloop-ascii -- claims program.bloop claims.bloop
+cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
 
 # Check a program in the binary format. This needs nothing but the checker.
 cargo run --release -p bloop -- program.bin

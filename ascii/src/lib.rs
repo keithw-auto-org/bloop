@@ -1,7 +1,7 @@
 //! Canonical ASCII, the first layer on Bloop: its programs, as text.
 //!
-//! What a layer is made of is in `bloop/src/layer.rs`. This one is as strict and as
-//! simple as they get. Its programs are Bloop programs, and a text is one exactly as
+//! What a layer is made of is in `bloop/src/layer.rs`. This one is as simple
+//! as they get. Its programs are Bloop programs, and a text is one exactly as
 //! the printer prints it. So `tokenize`, `lower`, `canonicalize` and `lift` do nothing,
 //! and what defines this layer is the printer. `lib/printer.md` explains that, and
 //! `lib/parser.md` the parser.
@@ -17,8 +17,8 @@ mod decimal;
 mod run;
 pub mod symbols;
 
-use bloop::{Command, Eqn, Fact, Layer, Result, Runner, Step, Term, Wrong};
-use functions::{AND, ASCII_PARSE, ASCII_PRINT, ASCII_WELL_FORMED, SAME};
+use bloop::{Command, Eqn, Fact, Layer, Result, Runner, SAME, Step, Term, Wrong};
+use functions::{ASCII_PARSE, ASCII_PRINT, ASCII_WELL_FORMED};
 use run::{bits_text, text_bits};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII. The
@@ -54,13 +54,13 @@ pub const LAYER: Layer = Layer {
     lower: SAME,
     canonicalize: SAME,
     lift: SAME,
-    and: AND,
 };
 
 /// The functions that these define, by number. The documents in `lib` describe
 /// each one.
 pub mod functions {
     pub use crate::decimal::*;
+    pub use bloop::SAME;
     include!(concat!(env!("OUT_DIR"), "/functions.rs"));
 }
 

@@ -76,13 +76,14 @@ what it ignores, and one that goes back:
 | What it ignores | `tokenize` | `canonicalize` |
 | The way back | `parse` | `lift` |
 
-The seventh is `well_formed`: which programs the layer has. Two equations have to be
+The seventh is `well_formed`: which programs the layer has. Three equations have to be
 proved, for all well-formed programs P:
 
 1. `parse (print P) = P`
 2. `canonicalize P = lift (lower P)`
+3. `lower (canonicalize P) = lower P`
 
-`ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these two in
+`ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these in
 Bloop. It checks that proof with the checker that is proved here, and what the equations
 mean is worked out in Verus. So nothing in between is taken on trust. Then it reads
 texts, with one check for each: that the text and what is printed for the program have
@@ -90,16 +91,18 @@ the same tokens. It promises this:
 
 > If it accepts a text, that is written like exactly one program of the layer, but for
 > what `tokenize` ignores. That stands for a Bloop program, and everything that this
-> states is true. Any other program that stands for the same has the same canonical
-> form.
+> states is true. The programs that stand for the same are exactly those with the same
+> canonical form.
 
 The proof of what is stated can be in the text itself (`check`), or a separate program
 (`verify`). In either case:
 
 - **`parse` and `lift` don't have to be read or trusted.** If they were wrong, the
   equations wouldn't hold, or the check would fail.
-- **Nothing that is shown is without effect,** but for what `canonicalize` makes the
-  same, like names.
+- **Nothing that is shown is without effect** on the Bloop program, but for what
+  `canonicalize` makes the same, like names. And that really has none. This is about
+  the program, not only about what it states: a proof step is part of it, but doesn't
+  change which equations are stated.
 - **Nothing can say that `print` and `lower` are right.** They define the language: a
   program has no other meaning than the one that lowering it gives. So people have to
   read them, and `tokenize` and `canonicalize`. They also have to read `well_formed`, if
@@ -108,7 +111,12 @@ The proof of what is stated can be in the text itself (`check`), or a separate p
 For now, `lower` has to give a Bloop program. It could also give a program of another
 layer, to be lowered again.
 
-Canonical ASCII is the first layer. `ascii/lib/layer.md` explains it.
+Every layer's definitions start with two functions that the crate provides: `and`, which
+the equations use to say "for all well-formed programs", and `same`, which gives its
+argument, for where a layer has nothing to do.
+
+Canonical ASCII is the first layer. It ignores nothing: a text is exactly what is
+printed, and a program is what it's lowered to. So four of its functions are `same`. `ascii/lib/layer.md` explains it.
 
 ## What isn't proved yet
 

@@ -33,7 +33,7 @@ fn an_exported_proof_stands_alone() {
     let text = fs::read_to_string(&text_path).unwrap();
     assert_eq!(bloop_ascii::parse(&text).unwrap(), program);
 
-    // An ordinary valid program does not prove the two equations.
+    // An ordinary valid program does not prove the equations.
     fs::write(&text_path, "define e e e\n").unwrap();
     run("check", &text_path, 1);
 
@@ -49,7 +49,7 @@ fn an_exported_proof_stands_alone() {
     let qeds: Vec<_> = program.iter().enumerate()
         .filter_map(|(i, cmd)| matches!(cmd, Command::Qed(..)).then_some(i))
         .collect();
-    assert_eq!(qeds.len(), 2);
+    assert_eq!(qeds.len(), 3);
     for (claim, i) in qeds.into_iter().enumerate() {
         let mut changed = program.clone();
         let Command::Qed(_, _, r) = &mut changed[i] else { unreachable!() };

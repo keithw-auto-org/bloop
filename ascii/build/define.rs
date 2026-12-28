@@ -50,7 +50,6 @@ pub fn pick<T>(b: bool, zero: T, one: T) -> T {
 }
 
 /// The definitions so far, numbered from 0.
-#[derive(Default)]
 pub struct Defs {
     pub list: Vec<Command>,
     /// The functions that tables are made of, by what they were made from.
@@ -58,6 +57,11 @@ pub struct Defs {
 }
 
 impl Defs {
+    /// Only the two functions that every layer starts with.
+    pub fn new() -> Defs {
+        Defs { list: bloop::basics(), tables: HashMap::new() }
+    }
+
     /// The number the next definition will get.
     pub fn next(&self) -> u32 {
         self.list.len() as u32

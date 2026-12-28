@@ -1,17 +1,18 @@
 //! A proof about canonical ASCII: that it's a layer.
 //!
-//! These are the two equations that every layer needs, for its own functions. See
+//! These are the three equations that every layer needs, for its own functions. See
 //! `bloop/src/layer.rs` for what they are for.
 //!
 //! ```text
 //! and (well_formed x) (parse (print x)) = and (well_formed x) x
 //! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
+//! and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
 //! ```
 //!
-//! The second one says little here, since the three functions in it do nothing. The
-//! first is most of the work. It's proved that the parser undoes the printer unless
-//! the printer rejects its input, which it does by printing a NUL. And it's proved
-//! that the printer rejects exactly what isn't well-formed.
+//! The second and third say little here, since the three functions in them do nothing.
+//! The first is most of the work. It's proved that the parser undoes the printer unless
+//! that rejects its input, which it does by printing a NUL, and that it rejects exactly
+//! what isn't well-formed.
 //!
 //! The code here generates the proof, and none of it is trusted. `ProvedLayer` says
 //! what has to be proved, and checks it.
@@ -29,8 +30,8 @@ use bloop_ascii::functions::{
 use bloop_ascii::symbols::{INDEX_BITS, Sym::Cmd};
 use bloop_prove::*;
 
-/// The proof: the definitions of the layer's functions, the proofs of both
-/// equations, and a `qed` for each.
+/// The proof: the definitions of the layer's functions, the proofs of the equations,
+/// and a `qed` for each.
 pub fn prove() -> Vec<Command> {
     let definitions = bloop_ascii::definitions();
     let count = definitions.len();
@@ -55,9 +56,13 @@ pub fn prove() -> Vec<Command> {
 
     // Nothing is ignored.
     let same = |t: &Term| one(SAME, t);
-    let t = p.prove(&same(&V0), &same(&same(&V0)), &[(0, 1)]);
-    let t = p.within(&and(&well_formed, &HOLE), &t);
-    p.qed(&t);
+    let once = p.prove(&same(&V0), &V0, &[(0, 1)]);
+    let twice = p.within(&same(&HOLE), &once);
+    let back = p.sym(&twice);
+    for t in [&back, &twice] {
+        let t = p.within(&and(&well_formed, &HOLE), t);
+        p.qed(&t);
+    }
     p.finish(count).program
 }
 
@@ -66,11 +71,13 @@ pub fn claims() -> Vec<Command> {
     let mut claims = bloop_ascii::definitions();
     let when = |t: Term| and(&one(ASCII_WELL_FORMED, &V0), &t);
     let same = |t: &Term| one(SAME, t);
+    let once = same(&V0);
     let equations = [
-        [one(ASCII_PARSE, &one(ASCII_PRINT, &V0)), V0],
-        [same(&V0), same(&same(&V0))],
+        [when(one(ASCII_PARSE, &one(ASCII_PRINT, &V0))), when(V0)],
+        [when(once.clone()), when(same(&once))],
+        [when(same(&once)), when(once)],
     ];
-    claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), when(l), when(r))));
+    claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims
 }
 

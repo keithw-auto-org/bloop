@@ -1,6 +1,6 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{Command, Layer, ProvedLayer, Wrong};
+use bloop::{Command, Layer, ProvedLayer, SAME, Wrong, basics};
 use bloop_ascii::{LAYER, definitions, functions as f, parse};
 use bloop_proofs::{ascii, proved_ascii};
 
@@ -56,23 +56,37 @@ fn only_the_right_functions_and_proof_make_a_layer() {
     let proof = || made.clone();
     assert!(is_accepted(|_| {}, proof()));
     // Other functions, for which nothing like that is proved.
-    assert!(!is_accepted(|layer| layer.parse = f::SAME, proof()));
+    assert!(!is_accepted(|layer| layer.parse = SAME, proof()));
     assert!(!is_accepted(|layer| layer.print = f::ASCII_PARSE, proof()));
-    assert!(!is_accepted(|layer| layer.well_formed = f::SAME, proof()));
+    assert!(!is_accepted(|layer| layer.well_formed = SAME, proof()));
     assert!(!is_accepted(|layer| layer.lower = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.canonicalize = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.lift = f::TAIL, proof()));
-    assert!(!is_accepted(|layer| layer.and = f::APPEND, proof()));
-    assert!(!is_accepted(|layer| layer.and = 1_000_000, proof()));
-    // Nothing has to be proved about `tokenize`, which says what a text is.
+    // Nothing has to be proved about `tokenize`, which says what a text is, but it has
+    // to be there.
     assert!(is_accepted(|layer| layer.tokenize = f::TAIL, proof()));
-    // A proof that is right, and only lacks one of the two equations.
-    for missing in 0..2 {
+    assert!(!is_accepted(|layer| layer.tokenize = 1_000_000, proof()));
+    // A proof that is right, and only lacks one of the equations.
+    for missing in 0..3 {
         let mut proof = proof();
         let mut n = 0..;
         proof.retain(|c| !matches!(c, Command::Qed(..)) || n.next() != Some(missing));
-        assert_eq!(n.next(), Some(2));
+        assert_eq!(n.next(), Some(3));
         bloop::check_commands(proof.clone()).unwrap();
-        assert!(!is_accepted(|_| {}, proof));
+        assert!(!is_accepted(|_| {}, proof), "{missing}");
+    }
+}
+
+#[test]
+fn every_layer_starts_with_the_basic_functions() {
+    assert_eq!(definitions()[..2], basics());
+    // These aren't where they have to be, or another function is.
+    let changes: [fn(&mut Vec<Command>); 3] =
+        [|d| drop(d.remove(0)), |d| d.swap(0, 1), |d| d[1] = d[2].clone()];
+    for change in changes {
+        let mut definitions = definitions();
+        change(&mut definitions);
+        let error = ProvedLayer::new(LAYER, definitions, ascii::prove()).err().unwrap();
+        assert!(error.contains("basic functions"), "{error}");
     }
 }

@@ -1,12 +1,12 @@
 # The printer that defines canonical ASCII
 
 Canonical ASCII is defined by this printer. A text is the canonical form of
-a program exactly when it contains no NUL and `f128`, applied to the
+a program exactly when it contains no NUL and `f129`, applied to the
 program's bits, normalizes to that text:
 
 ```
-rewrite f128 PROGRAM e B
-qed t0 f128 PROGRAM e TEXT
+rewrite f129 PROGRAM e B
+qed t0 f129 PROGRAM e TEXT
 ```
 
 where `PROGRAM` is the program's bits as a literal and `TEXT` is the text's
@@ -18,7 +18,7 @@ The parser, described in `parser.md`, goes from a text to its program. It is
 proved to undo the printer. `layer.md` says what the two make up, and what that is
 good for.
 
-The printer's first part, `f0` through `f16`, prints numbers. `decimal.md`
+The printer's first part, `f2` through `f17`, prints numbers. `decimal.md`
 explains it. This file explains the rest.
 
 The printer is not stored in the repository. The crate's build script
@@ -28,7 +28,7 @@ program in the binary format.
 
 ## What it prints
 
-The input to `f128` is a sequence of complete binary commands, without
+The input to `f129` is a sequence of complete binary commands, without
 the storage padding. Each index is canonical and every rewrite path is
 nonempty. The output has one space between atoms and one line feed after
 each command, including the last. The empty program prints nothing.
@@ -139,18 +139,18 @@ of its first part too.
 
 | Function | Name | Computes |
 | --- | --- | --- |
-| `f17 x e` | `STARTS0` | 1 if x starts with 0, else e |
-| `f18 x e` | `STARTS1` | 1 if x starts with 1, else e |
-| `f19 x p` | `EQUAL` | 1 if x and p are the same string, else e |
-| `f20 x p` | `REVAPP` | x reversed, followed by p |
-| `f21 x e` | `UNPAIR` | the bits of an index code x |
-| `f22 x e` | `AFTER` | what follows an index code x |
-| `f23 x e` | `ACCOK` | nonempty if the index code x has at most 32 bits, and no trailing 0 |
-| `f24`–`f70` | `SAY`, the last | what to print, for an input bit and then the stack |
-| `f71`–`f125` | `NEXT`, the last | the new stack, for the same |
-| `f126 e p` | `FINAL` | the text printed at the end of a program, with stack p |
-| `f127 x p` | `RUN` | the text of the rest of a program x, with stack p |
-| `f128 x e` | `ASCII_PRINT` | the canonical ASCII text of a program x |
+| `f18 x e` | `STARTS0` | 1 if x starts with 0, else e |
+| `f19 x e` | `STARTS1` | 1 if x starts with 1, else e |
+| `f20 x p` | `EQUAL` | 1 if x and p are the same string, else e |
+| `f21 x p` | `REVAPP` | x reversed, followed by p |
+| `f22 x e` | `UNPAIR` | the bits of an index code x |
+| `f23 x e` | `AFTER` | what follows an index code x |
+| `f24 x e` | `ACCOK` | nonempty if the index code x has at most 32 bits, and no trailing 0 |
+| `f25`–`f71` | `SAY`, the last | what to print, for an input bit and then the stack |
+| `f72`–`f126` | `NEXT`, the last | the new stack, for the same |
+| `f127 e p` | `FINAL` | the text printed at the end of a program, with stack p |
+| `f128 x p` | `RUN` | the text of the rest of a program x, with stack p |
+| `f129 x e` | `ASCII_PRINT` | the canonical ASCII text of a program x |
 
 `SAY` and `NEXT` look at six bits, the input bit and the top symbol, one per
 function. Each has its own functions for that, except where the same one

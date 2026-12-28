@@ -5,26 +5,37 @@
 mod peak;
 
 use bloop_proofs::{ascii, proved_ascii_by};
-use std::cell::RefCell;
 
 fn main() {
     println!("{:<22} {:>12} {:>12}", "workload", "input", "peak heap");
-    let proof = bloop::pack(&bloop::encode(&ascii::prove()));
-    // What that proof states, with all the definitions of the layer.
-    let text = bloop_ascii::spell(&bloop::encode(&ascii::claims())).unwrap();
+    let made = ascii::prove();
+    let proof = bloop::pack(&bloop::encode(&made));
+    // That proof as text, over a megabyte, and only what it states.
+    let spell = |program: &[bloop::Command]| bloop_ascii::spell(&bloop::encode(program)).unwrap();
+    let (text, claims) = (spell(&made), spell(&ascii::claims()));
+    drop(made);
 
     // To check the proof, from a file.
-    let layer = RefCell::new(None);
+    let mut layer = None;
     peak::report([("load", 8 * proof.len(), ())], |()| {
-        *layer.borrow_mut() = Some(proved_ascii_by(bloop::decode_bytes(&proof).unwrap()).unwrap());
+        layer = Some(proved_ascii_by(bloop::decode_bytes(&proof).unwrap()).unwrap());
     });
-    // The first check after that, as from the command line, and one more. By then it
-    // remembers what it worked out.
-    for name in ["verify_first", "verify_again"] {
-        peak::report([(name, 8 * (text.len() + proof.len()), ())], |()| {
-            let mut layer = layer.borrow_mut();
-            layer.as_mut().unwrap().verify_bytes(text.as_bytes(), &proof).unwrap();
+    let mut layer = layer.unwrap();
+    // The first time, as from the command line, and once more. By then it remembers
+    // what it worked out.
+    for name in ["verify_claims_first", "verify_claims_again"] {
+        peak::report([(name, 8 * (claims.len() + proof.len()), ())], |()| {
+            layer.verify_bytes(claims.as_bytes(), &proof).unwrap();
         });
     }
+    peak::report([("read_large_text", 8 * text.len(), ())], |()| {
+        layer.read(text.as_bytes()).unwrap();
+    });
+    peak::report([("check_large_text", 8 * text.len(), ())], |()| {
+        layer.check(text.as_bytes()).unwrap();
+    });
+    peak::report([("verify_large_text", 8 * (text.len() + proof.len()), ())], |()| {
+        layer.verify_bytes(text.as_bytes(), &proof).unwrap();
+    });
     peak::report([("check_bytes", 8 * proof.len(), ())], |()| bloop::check_bytes(&proof).unwrap());
 }

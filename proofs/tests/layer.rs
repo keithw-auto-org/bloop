@@ -2,7 +2,7 @@
 //! variants that ignore more than they say.
 
 use bloop::{Command, Eqn, Fact, Layer, ProvedLayer, Step, Term, Wrong};
-use bloop::{check_commands, encode};
+use bloop::{AND, SAME, basics, check_commands, encode};
 use bloop_prove::*;
 
 /// The functions of a tiny layer. A text has one byte of comment, and then a program.
@@ -14,13 +14,11 @@ struct Tiny {
 
 /// The layer, where `canonicalize` has these bodies.
 fn tiny(canonicalize: [Term; 3]) -> Tiny {
-    let mut definitions = Vec::new();
+    let mut definitions = basics();
     let mut define = |bodies: [Term; 3]| {
         definitions.push(Command::Define(bodies));
         definitions.len() as u32 - 1
     };
-    let and = define([E, V1, V1]);
-    let same = define([E, lit("0", &V0), lit("1", &V0)]);
     let tail = define([E, V0, V0]);
     let without_comment = {
         let drop = |n| (0..n).fold(V0, |t, _| one(tail, &t));
@@ -31,13 +29,12 @@ fn tiny(canonicalize: [Term; 3]) -> Tiny {
     let canonicalize = define(canonicalize);
     let layer = Layer {
         tokenize: without_comment,
-        print: same,
-        parse: same,
+        print: SAME,
+        parse: SAME,
         well_formed: nonempty,
         lower: tail,
         canonicalize,
         lift: show,
-        and,
     };
     Tiny { definitions, layer }
 }
@@ -47,16 +44,17 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// The two equations, as far as they're true.
+/// The equations, as far as they're true.
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    let Layer { print, parse, well_formed, lower, canonicalize, lift, and, .. } = tiny.layer;
+    let Layer { print, parse, well_formed, lower, canonicalize, lift, .. } = tiny.layer;
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
-    let when = |t: &Term| call(and, &one(well_formed, &V0), t);
+    let when = |t: &Term| call(AND, &one(well_formed, &V0), t);
     // By cases on the first two bits, which is all that these functions look at.
     let equations = [
         (one(parse, &one(print, &V0)), V0),
         (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
+        (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
     ];
     for (l, r) in equations {
         let t = p.prove(&when(&l), &when(&r), &[(0, 2)]);
@@ -125,6 +123,16 @@ fn a_layer_cant_ignore_more_than_it_says() {
         check_commands(proof.clone()).unwrap();
         assert!(ProvedLayer::new(sneaky.layer, sneaky.definitions.clone(), proof).is_err());
     }
+}
+
+#[test]
+fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
+    // This one says that no difference between programs matters: all have the same
+    // canonical form. But what they are lowered to isn't the same.
+    let mut careless = tiny([E, lit("0", &E), lit("0", &E)]);
+    careless.layer.lift = careless.layer.canonicalize;
+    let made = std::panic::catch_unwind(|| prove(&careless));
+    assert!(made.is_err(), "it proved something false");
 }
 
 #[test]

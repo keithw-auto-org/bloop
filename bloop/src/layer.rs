@@ -14,28 +14,34 @@
 //!
 //! The ways back don't have to be trusted. `parse` is only a guess: the text and what
 //! is printed for the guess have to have the same tokens, which is checked for each
-//! text. Two equations have to be proved, in Bloop, for all programs P that are
+//! text. Three equations have to be proved, in Bloop, for all programs P that are
 //! well-formed:
 //!
 //! 1. `parse (print P) = P`, so a text can't be read in two ways.
 //! 2. `canonicalize P = lift (lower P)`, so everything that a person sees matters for
-//!    what the text means, but for what `canonicalize` makes the same.
+//!    what the text is lowered to, but for what `canonicalize` makes the same.
+//! 3. `lower (canonicalize P) = lower P`, so what `canonicalize` makes the same really
+//!    doesn't matter.
+//!
+//! The last two together say that programs have the same canonical form exactly if they
+//! are lowered to the same.
+//!
+//! Every layer's definitions start with the same two functions, `basics`: `and`, which
+//! the equations use to say when they have to hold, and `same`, which gives its
+//! argument. A layer uses that where there is nothing to do.
 //!
 //! Nothing can say that `print` and `lower` are right. They define the language: a
 //! program has no other meaning than the one that lowering it gives.
 
 use crate::check::check_commands;
-use crate::claims::{check_claims, said};
+use crate::claims::{check_claims, has_answers};
 use crate::decode::{bits_of, decode, decode_bytes, error};
 use crate::runner::Runner;
-use crate::store::{Id, Store};
-use crate::table::Key;
 use crate::{Command, Eqn, Result, Tail, Term};
 #[cfg(verus_only)]
 use crate::{
     check::follows_rules,
     claims::{answers, states_push},
-    eval::functions,
     language::{
         self, Bits, Definition, Functions, Program, Values, all_true, bits_in, call, encode,
         functions_of, is_true, states, value,
@@ -68,9 +74,43 @@ pub struct Layer {
     pub canonicalize: u32,
     /// The canonical program for a Bloop program.
     pub lift: u32,
-    /// Not of the layer, but used to say when an equation has to hold: this gives its
-    /// second argument if the first isn't empty, and otherwise nothing.
-    pub and: u32,
+}
+
+/// The number of `and` in every layer: it gives its second argument if the first isn't
+/// empty, and otherwise nothing.
+pub const AND: u32 = 0;
+
+/// The number of `same` in every layer: it gives its first argument.
+pub const SAME: u32 = 1;
+
+/// The definitions of those two.
+pub fn basics() -> (definitions: Vec<Command>)
+    ensures functions_of(proof::program(definitions@)) == basic_functions(),
+{
+    let mut definitions = Vec::new();
+    definitions.push(Command::Define([empty(), var(1), var(1)]));
+    definitions.push(Command::Define([empty(), after_bit(false), after_bit(true)]));
+    proof {
+        let all = proof::program(definitions@);
+        let rest = all.drop_first();
+        assert(rest.drop_first() =~= seq![]);
+        assert(functions_of(rest.drop_first()) =~= seq![]);
+        assert(all[0] == proof::command(definitions@[0]));
+        assert(rest[0] == proof::command(definitions@[1]));
+        assert(functions_of(rest) =~= seq![basic_functions()[1]]);
+        assert(functions_of(all) =~= seq![basic_functions()[0]] + functions_of(rest));
+        assert(functions_of(all) =~= basic_functions());
+    }
+    definitions
+}
+
+pub open spec fn basic_functions() -> Functions {
+    let (e, second) = (language::Term::E, language::Term::Var(1));
+    let after = |b: bool| language::Term::Bit(b, Box::new(language::Term::Var(0)));
+    seq![
+        Definition { base: e, step0: second, step1: second },
+        Definition { base: e, step0: after(false), step1: after(true) },
+    ]
 }
 
 // ------------------------------------------------------- What a text says
@@ -96,8 +136,8 @@ pub open spec fn stands_for(fs: Functions, n: Layer, program: Bits, bloop: Progr
 }
 
 /// What a text says, in a layer that is proved right: it's written like exactly one
-/// program, and that stands for this Bloop program. Any other program that stands for
-/// the same has the same canonical form.
+/// program, and that stands for this Bloop program. The others that stand for the same
+/// are those with the same canonical form.
 pub open spec fn says(fs: Functions, n: Layer, text: Bits, bloop: Program) -> bool {
     exists|program: Bits| #[trigger] is_text_of(fs, n, text, program)
         && stands_for(fs, n, program, bloop)
@@ -112,8 +152,9 @@ pub open spec fn only_reading(fs: Functions, n: Layer, text: Bits, program: Bits
 pub open spec fn same_canonical_form(
     fs: Functions, n: Layer, program: Bits, bloop: Program,
 ) -> bool {
-    forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop) && is_well_formed(fs, n, other)
-        ==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program)
+    forall|other: Bits| #[trigger] is_well_formed(fs, n, other)
+        ==> (stands_for(fs, n, other, bloop)
+            <==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program))
 }
 
 /// What went wrong with a text.
@@ -141,14 +182,7 @@ pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
             &&& stands_for(fs, n, program@, proof::program(bloop@))
         },
 {
-    proof { assert(text@.subrange(0, text@.len() as int) =~= text@); }
-    let tokens = running(runner.call(n.tokenize, bits_of(text, 0, text.len())))?;
-    let program = running(runner.call(n.parse, copy(&tokens)))?;
-    // That was only a guess.
-    let printed = running(runner.call(n.print, copy(&program)))?;
-    if !same_bits(&printed, &tokens) {
-        return Err(Wrong::Text);
-    }
+    let program = guess(runner, n, text)?;
     let well_formed = running(runner.call(n.well_formed, copy(&program)))?;
     if well_formed.len() == 0 {
         return Err(Wrong::Text);
@@ -156,6 +190,27 @@ pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
     let bloop = running(runner.call(n.lower, copy(&program)))?;
     let bloop = running(decode(bloop.as_slice()))?;
     Ok((program, bloop))
+}
+
+/// The program that `parse` gives for a text, if that is printed with the same tokens.
+/// They take much memory, and are gone once this returns.
+fn guess(runner: &mut Runner, n: Layer, text: &[u8]) -> (r: std::result::Result<Vec<bool>, Wrong>)
+    requires old(runner).ok(),
+    ensures
+        final(runner).ok(), final(runner).functions() == old(runner).functions(),
+        r matches Ok(program) ==> {
+            let fs = old(runner).functions();
+            run(fs, n.print, program@) == run(fs, n.tokenize, bits_in(text@))
+        },
+{
+    proof { assert(text@.subrange(0, text@.len() as int) =~= text@); }
+    let tokens = running(runner.call(n.tokenize, bits_of(text, 0, text.len())))?;
+    let program = running(runner.call(n.parse, copy(&tokens)))?;
+    let printed = running(runner.call(n.print, copy(&program)))?;
+    if !same_bits(&printed, &tokens) {
+        return Err(Wrong::Text);
+    }
+    Ok(program)
 }
 
 fn running<T>(r: Result<T>) -> (s: std::result::Result<T, Wrong>)
@@ -220,7 +275,7 @@ spec fn when_well_formed(n: Layer, l: language::Term, r: language::Term)
     -> (language::Term, language::Term)
 {
     let clean = one(n.well_formed, language::Term::Var(0));
-    let when = |t: language::Term| language::Term::Call(n.and, Box::new(clean), Box::new(t));
+    let when = |t: language::Term| language::Term::Call(AND, Box::new(clean), Box::new(t));
     (when(l), when(r))
 }
 
@@ -236,10 +291,15 @@ spec fn lift_undoes_lower(n: Layer) -> (language::Term, language::Term) {
     when_well_formed(n, one(n.canonicalize, x), one(n.lift, one(n.lower, x)))
 }
 
-/// Whether `and` is defined as it should be.
-spec fn and_ok(fs: Functions, n: Layer) -> bool {
-    let (e, second) = (language::Term::E, language::Term::Var(1));
-    n.and < fs.len() && fs[n.and as int] == (Definition { base: e, step0: second, step1: second })
+/// `lower (canonicalize x) = lower x`
+spec fn canonical_is_same(n: Layer) -> (language::Term, language::Term) {
+    let x = language::Term::Var(0);
+    when_well_formed(n, one(n.lower, one(n.canonicalize, x)), one(n.lower, x))
+}
+
+/// Whether the functions start with the two basic ones.
+spec fn has_basics(fs: Functions) -> bool {
+    crate::unfolding::has_more(fs, basic_functions())
 }
 
 spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
@@ -247,15 +307,17 @@ spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
 }
 
 spec fn is_right(fs: Functions, n: Layer) -> bool {
-    and_ok(fs, n) && holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
+    has_basics(fs) && holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
+        && holds(fs, canonical_is_same(n))
 }
 
 // -------------------------------------------------- What those equations mean
 
-proof fn and_is(fs: Functions, n: Layer, x: Bits, y: Bits)
-    requires and_ok(fs, n),
-    ensures call(fs, n.and as nat, x, y) == if x.len() == 0 { seq![] } else { y },
+proof fn and_is(fs: Functions, x: Bits, y: Bits)
+    requires has_basics(fs),
+    ensures call(fs, AND as nat, x, y) == if x.len() == 0 { seq![] } else { y },
 {
+    assert(fs.take(basic_functions().len() as int)[0] == fs[0]);
 }
 
 /// The value of an equation's sides for a program.
@@ -272,8 +334,8 @@ proof fn parsing_undoes_printing(fs: Functions, n: Layer, program: Bits)
     assert(value(fs, l, vars) == value(fs, r, vars));
     reveal_with_fuel(value, 5);
     let well_formed = run(fs, n.well_formed, program);
-    and_is(fs, n, well_formed, run(fs, n.parse, run(fs, n.print, program)));
-    and_is(fs, n, well_formed, program);
+    and_is(fs, well_formed, run(fs, n.parse, run(fs, n.print, program)));
+    and_is(fs, well_formed, program);
 }
 
 proof fn lifting_undoes_lowering(fs: Functions, n: Layer, program: Bits)
@@ -285,8 +347,21 @@ proof fn lifting_undoes_lowering(fs: Functions, n: Layer, program: Bits)
     assert(value(fs, l, vars) == value(fs, r, vars));
     reveal_with_fuel(value, 5);
     let well_formed = run(fs, n.well_formed, program);
-    and_is(fs, n, well_formed, run(fs, n.canonicalize, program));
-    and_is(fs, n, well_formed, run(fs, n.lift, run(fs, n.lower, program)));
+    and_is(fs, well_formed, run(fs, n.canonicalize, program));
+    and_is(fs, well_formed, run(fs, n.lift, run(fs, n.lower, program)));
+}
+
+proof fn canonical_stands_for_same(fs: Functions, n: Layer, program: Bits)
+    requires is_right(fs, n), is_well_formed(fs, n, program),
+    ensures run(fs, n.lower, run(fs, n.canonicalize, program)) == run(fs, n.lower, program),
+{
+    let (l, r) = canonical_is_same(n);
+    let vars = with(program);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    reveal_with_fuel(value, 5);
+    let well_formed = run(fs, n.well_formed, program);
+    and_is(fs, well_formed, run(fs, n.lower, run(fs, n.canonicalize, program)));
+    and_is(fs, well_formed, run(fs, n.lower, program));
 }
 
 /// So what was read from a text is all that it says.
@@ -300,11 +375,13 @@ proof fn read_is_said(fs: Functions, n: Layer, text: Bits, program: Bits, bloop:
         parsing_undoes_printing(fs, n, program);
         parsing_undoes_printing(fs, n, other);
     }
-    assert forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop)
-        && is_well_formed(fs, n, other)
-        implies run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program) by {
+    assert forall|other: Bits| #[trigger] is_well_formed(fs, n, other) implies
+        (stands_for(fs, n, other, bloop)
+            <==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program)) by {
         lifting_undoes_lowering(fs, n, program);
         lifting_undoes_lowering(fs, n, other);
+        canonical_stands_for_same(fs, n, program);
+        canonical_stands_for_same(fs, n, other);
     }
 }
 
@@ -336,20 +413,30 @@ fn of(f: u32, x: Term) -> (t: Term)
     call_of(f, x, empty())
 }
 
-/// Adds an equation for well-formed programs to some claims.
-fn claim(claims: &mut Vec<Command>, n: Layer, l: Term, r: Term)
+/// The bit b, and then v0.
+fn after_bit(b: bool) -> (t: Term)
+    ensures proof::term(t) == language::Term::Bit(b, Box::new(language::Term::Var(0))),
+{
+    let mut bits: Vec<bool> = Vec::new();
+    bits.push(b);
+    proof {
+        assert(bits@.drop_first() =~= seq![]);
+        reveal_with_fuel(proof::with_bits, 2);
+    }
+    Term { bits, tail: Tail::Var(0) }
+}
+
+/// Adds an equation to some claims.
+fn claim(claims: &mut Vec<Command>, l: Term, r: Term)
     ensures ({
         let (before, after) = (proof::program(old(claims)@), proof::program(final(claims)@));
-        let sides = when_well_formed(n, proof::term(l), proof::term(r));
         &&& functions_of(after) == functions_of(before)
-        &&& states(after, sides.0, sides.1)
+        &&& states(after, proof::term(l), proof::term(r))
         &&& forall|a: language::Term, b: language::Term| states(before, a, b)
             ==> #[trigger] states(after, a, b)
     }),
 {
     let ghost before = proof::program(claims@);
-    let l = call_of(n.and, of(n.well_formed, var(0)), l);
-    let r = call_of(n.and, of(n.well_formed, var(0)), r);
     let c = Command::Qed(Eqn::Thm(0), l, r);
     claims.push(c);
     proof {
@@ -361,51 +448,14 @@ fn claim(claims: &mut Vec<Command>, n: Layer, l: Term, r: Term)
     }
 }
 
-/// Makes sure that `and` is defined as it should be.
-fn has_and(definitions: &[Command], n: Layer) -> (r: Result<()>)
-    ensures r is Ok ==> and_ok(functions_of(proof::program(definitions@)), n),
+/// The side t of an equation that is for well-formed programs.
+fn when(n: Layer, t: Term) -> (r: Term)
+    ensures proof::term(r) == when_well_formed(n, proof::term(t), proof::term(t)).0,
 {
-    let mut store = Store::new();
-    let said = said(&mut store, definitions);
-    let ghost (first, fs) = (store, functions_of(proof::program(definitions@)));
-    if n.and as usize >= said.functions.len() {
-        return Err(error("a function of the layer isn't defined"));
-    }
-    if is_defined(&mut store, said.functions[n.and as usize], empty(), var(1), var(1)) {
-        proof { assert(fs[n.and as int] == functions(first, said.functions@)[n.and as int]); }
-        Ok(())
-    } else {
-        Err(error("`and` is defined differently"))
-    }
+    call_of(AND, of(n.well_formed, var(0)), t)
 }
 
-/// Whether a function has these bodies.
-fn is_defined(store: &mut Store, d: [Id; 3], base: Term, step0: Term, step1: Term) -> (r: bool)
-    requires old(store).ok(), old(store).has(d[0]), old(store).has(d[1]), old(store).has(d[2]),
-    ensures
-        r ==> old(store).at(d[0]) == proof::term(base) && old(store).at(d[1]) == proof::term(step0)
-            && old(store).at(d[2]) == proof::term(step1),
-{
-    let ghost first = *store;
-    let a = store.add(&base);
-    let ghost second = *store;
-    let b = store.add(&step0);
-    let ghost third = *store;
-    let c = store.add(&step1);
-    proof {
-        third.still(second, a);
-        store.still(third, a);
-        store.still(third, b);
-        third.grew_twice(second, first);
-        store.grew_twice(third, first);
-        store.still(first, d[0]);
-        store.still(first, d[1]);
-        store.still(first, d[2]);
-    }
-    a.same(&d[0]) && b.same(&d[1]) && c.same(&d[2])
-}
-
-/// A layer whose two equations are proved.
+/// A layer whose equations are proved.
 pub struct ProvedLayer {
     runner: Runner,
     layer: Layer,
@@ -429,24 +479,39 @@ impl ProvedLayer {
         self.ok() && self.functions() == before.functions() && self.layer() == before.layer()
     }
 
-    /// Checks a program that proves the two equations of a layer. It has to start
-    /// with the layer's definitions.
+    /// What a text says in this layer.
+    pub open spec fn says(self, text: Seq<u8>, bloop: Program) -> bool {
+        says(self.functions(), self.layer(), bits_in(text), bloop)
+    }
+
+    /// Checks a program that proves the equations of a layer. It has to start with the
+    /// layer's definitions, and those with `basics`.
     pub fn new(layer: Layer, definitions: Vec<Command>, proof: Vec<Command>)
         -> (r: Result<ProvedLayer>)
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
         let n = layer;
-        has_and(definitions.as_slice(), n)?;
+        if has_answers(basics().as_slice(), &definitions).is_err() {
+            return Err(error("the layer doesn't start with the basic functions"));
+        }
         let runner = Runner::new(definitions.as_slice())?;
+        // The equations say something about each of the others.
+        if n.tokenize as usize >= runner.count() {
+            return Err(error("a function of the layer isn't defined"));
+        }
         let mut claims = definitions;
-        claim(&mut claims, n, of(n.parse, of(n.print, var(0))), var(0));
-        claim(&mut claims, n, of(n.canonicalize, var(0)), of(n.lift, of(n.lower, var(0))));
+        claim(&mut claims, when(n, of(n.parse, of(n.print, var(0)))), when(n, var(0)));
+        claim(&mut claims, when(n, of(n.canonicalize, var(0))),
+            when(n, of(n.lift, of(n.lower, var(0)))));
+        claim(&mut claims, when(n, of(n.lower, of(n.canonicalize, var(0)))),
+            when(n, of(n.lower, var(0))));
         check_claims(claims.as_slice(), proof)?;
         proof {
             let p = proof::program(claims@);
             assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
             assert(states(p, lift_undoes_lower(n).0, lift_undoes_lower(n).1));
+            assert(states(p, canonical_is_same(n).0, canonical_is_same(n).1));
         }
         Ok(ProvedLayer { runner, layer })
     }
@@ -456,8 +521,7 @@ impl ProvedLayer {
         requires old(self).ok(),
         ensures
             final(self).same(*old(self)),
-            r matches Ok(bloop) ==> says(
-                old(self).functions(), old(self).layer(), bits_in(text@), proof::program(bloop@)),
+            r matches Ok(bloop) ==> old(self).says(text@, proof::program(bloop@)),
     {
         let (_program, bloop) = read_text(&mut self.runner, self.layer, text)?;
         proof {
@@ -474,7 +538,7 @@ impl ProvedLayer {
         ensures
             final(self).same(*old(self)),
             r is Ok ==> exists|bloop: Program|
-                #[trigger] says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                #[trigger] old(self).says(text@, bloop)
                 && all_true(bloop) && follows_rules(bloop),
     {
         let bloop = self.read(text)?;
@@ -492,7 +556,7 @@ impl ProvedLayer {
             final(self).same(*old(self)),
             r matches Ok(bloop) ==> {
                 let bloop = proof::program(bloop@);
-                &&& says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                &&& old(self).says(text@, bloop)
                 &&& all_true(bloop)
                 &&& proves(proof::program(proof@), bloop)
             },
@@ -510,7 +574,7 @@ impl ProvedLayer {
             final(self).same(*old(self)),
             r matches Ok(bloop) ==> {
                 let bloop = proof::program(bloop@);
-                &&& says(old(self).functions(), old(self).layer(), bits_in(text@), bloop)
+                &&& old(self).says(text@, bloop)
                 &&& all_true(bloop)
                 &&& exists|p: Program| language::holds(proof@, #[trigger] encode(p)) && proves(p, bloop)
             },
