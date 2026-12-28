@@ -2,7 +2,7 @@
 //!
 //! What a layer is made of is in `bloop/src/layer.rs`. This one is as strict and as
 //! simple as they get. Its programs are Bloop programs, and a text is one exactly as
-//! the printer prints it. So `tokenize`, `meaning`, `erase` and `default` do nothing,
+//! the printer prints it. So `tokenize`, `lower`, `canonicalize` and `lift` do nothing,
 //! and what defines this layer is the printer. `lib/printer.md` explains that, and
 //! `lib/parser.md` the parser.
 //!
@@ -51,9 +51,9 @@ pub const LAYER: Layer = Layer {
     print: ASCII_PRINT,
     parse: ASCII_PARSE,
     well_formed: ASCII_WELL_FORMED,
-    meaning: SAME,
-    erase: SAME,
-    default: SAME,
+    lower: SAME,
+    canonicalize: SAME,
+    lift: SAME,
     and: AND,
 };
 

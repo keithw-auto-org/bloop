@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! and (well_formed x) (parse (print x)) = and (well_formed x) x
-//! and (well_formed x) (erase x) = and (well_formed x) (default (meaning x))
+//! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 //! ```
 //!
 //! The second one says little here, since the three functions in it do nothing. The

@@ -72,15 +72,15 @@ what it ignores, and one that goes back:
 
 | | Text to program | Program to Bloop |
 | --- | --- | --- |
-| What defines the step | `print` | `meaning` |
-| What it ignores | `tokenize` | `erase` |
-| The way back | `parse` | `default` |
+| What defines the step | `print` | `lower` |
+| What it ignores | `tokenize` | `canonicalize` |
+| The way back | `parse` | `lift` |
 
 The seventh is `well_formed`: which programs the layer has. Two equations have to be
 proved, for all well-formed programs P:
 
 1. `parse (print P) = P`
-2. `erase P = default (meaning P)`
+2. `canonicalize P = lift (lower P)`
 
 `ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these two in
 Bloop. It checks that proof with the checker that is proved here, and what the equations
@@ -90,21 +90,23 @@ the same tokens. It promises this:
 
 > If it accepts a text, that is written like exactly one program of the layer, but for
 > what `tokenize` ignores. That stands for a Bloop program, and everything that this
-> states is true. Any other program that stands for the same only differs from this one
-> in what `erase` takes away.
+> states is true. Any other program that stands for the same has the same canonical
+> form.
 
 The proof of what is stated can be in the text itself (`check`), or a separate program
 (`verify`). In either case:
 
-- **`parse` and `default` don't have to be read or trusted.** If they were wrong, the
+- **`parse` and `lift` don't have to be read or trusted.** If they were wrong, the
   equations wouldn't hold, or the check would fail.
-- **Nothing that is shown is without effect,** but for what `erase` takes away.
-- **Nothing can say that `print` and `meaning` are right.** They define the language,
-  so people have to read them, and `tokenize` and `erase`. They also have to read
-  `well_formed`, if it decides which of two readings is meant.
+- **Nothing that is shown is without effect,** but for what `canonicalize` makes the
+  same, like names.
+- **Nothing can say that `print` and `lower` are right.** They define the language: a
+  program has no other meaning than the one that lowering it gives. So people have to
+  read them, and `tokenize` and `canonicalize`. They also have to read `well_formed`, if
+  it decides which of two readings is meant.
 
-For now, `meaning` has to give a Bloop program. It could also give a program of another
-layer, which has its own `meaning`.
+For now, `lower` has to give a Bloop program. It could also give a program of another
+layer, to be lowered again.
 
 Canonical ASCII is the first layer. `ascii/lib/layer.md` explains it.
 

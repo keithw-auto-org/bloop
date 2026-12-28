@@ -12,8 +12,8 @@ struct Tiny {
     layer: Layer,
 }
 
-/// The layer, where `erase` is the function that `erased` gives the bodies of.
-fn tiny(erased: [Term; 3]) -> Tiny {
+/// The layer, where `canonicalize` has these bodies.
+fn tiny(canonicalize: [Term; 3]) -> Tiny {
     let mut definitions = Vec::new();
     let mut define = |bodies: [Term; 3]| {
         definitions.push(Command::Define(bodies));
@@ -28,15 +28,15 @@ fn tiny(erased: [Term; 3]) -> Tiny {
     };
     let nonempty = define([E, lit("1", &E), lit("1", &E)]);
     let show = define([lit("0", &E), lit("00", &V0), lit("01", &V0)]);
-    let erase = define(erased);
+    let canonicalize = define(canonicalize);
     let layer = Layer {
         tokenize: without_comment,
         print: same,
         parse: same,
         well_formed: nonempty,
-        meaning: tail,
-        erase,
-        default: show,
+        lower: tail,
+        canonicalize,
+        lift: show,
         and,
     };
     Tiny { definitions, layer }
@@ -49,14 +49,14 @@ fn honest() -> Tiny {
 
 /// The two equations, as far as they're true.
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    let Layer { print, parse, well_formed, meaning, erase, default, and, .. } = tiny.layer;
+    let Layer { print, parse, well_formed, lower, canonicalize, lift, and, .. } = tiny.layer;
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
     let when = |t: &Term| call(and, &one(well_formed, &V0), t);
     // By cases on the first two bits, which is all that these functions look at.
     let equations = [
         (one(parse, &one(print, &V0)), V0),
-        (one(erase, &V0), one(default, &one(meaning, &V0))),
+        (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
     ];
     for (l, r) in equations {
         let t = p.prove(&when(&l), &when(&r), &[(0, 2)]);
@@ -132,7 +132,7 @@ fn a_layer_cant_have_two_readings() {
     // Here the printer doesn't show the bit, so two programs have the same text, and
     // no parser can undo that.
     let mut hidden = honest();
-    hidden.layer.print = hidden.layer.erase;
+    hidden.layer.print = hidden.layer.canonicalize;
     let made = std::panic::catch_unwind(|| prove(&hidden));
     assert!(made.is_err(), "it proved something false");
 }

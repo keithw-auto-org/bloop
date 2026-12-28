@@ -4,10 +4,11 @@ A layer is a language on top of Bloop. Seven functions in Bloop say what a text 
 means, and two equations about them have to be proved. `bloop/src/layer.rs` explains
 that in general. Canonical ASCII is the first layer, and as simple as one can be:
 
-- **Its programs are Bloop programs,** in the binary format. So `meaning` does nothing.
+- **Its programs are Bloop programs,** in the binary format. So `lower` does nothing.
 - **A text is exactly as the printer prints it.** No spacing or comments are ignored,
   so `tokenize` does nothing.
-- **Everything matters for the meaning.** So `erase` and `default` do nothing.
+- **Everything matters for the meaning.** Every program is its own canonical form, so
+  `canonicalize` and `lift` do nothing.
 
 That leaves three functions:
 
@@ -25,7 +26,7 @@ with the definitions of these functions, and states two equations with `qed`:
 
 ```
 and (well_formed x) (parse (print x)) = and (well_formed x) x
-and (well_formed x) (erase x) = and (well_formed x) (default (meaning x))
+and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 ```
 
 `and c x` is x if c isn't empty, and otherwise nothing. So these are about programs

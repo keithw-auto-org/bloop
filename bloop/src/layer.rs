@@ -6,9 +6,9 @@
 //!
 //! | | Text to program | Program to Bloop |
 //! | --- | --- | --- |
-//! | What defines the step | `print` | `meaning` |
-//! | What it ignores | `tokenize` | `erase` |
-//! | The way back | `parse` | `default` |
+//! | What defines the step | `print` | `lower` |
+//! | What it ignores | `tokenize` | `canonicalize` |
+//! | The way back | `parse` | `lift` |
 //!
 //! The seventh is `well_formed`, which says what the layer's programs are.
 //!
@@ -18,10 +18,11 @@
 //! well-formed:
 //!
 //! 1. `parse (print P) = P`, so a text can't be read in two ways.
-//! 2. `erase P = default (meaning P)`, so everything that a person sees matters for
-//!    what the text means, but for what `erase` takes away.
+//! 2. `canonicalize P = lift (lower P)`, so everything that a person sees matters for
+//!    what the text means, but for what `canonicalize` makes the same.
 //!
-//! Nothing can say that `print` and `meaning` are right. They define the language.
+//! Nothing can say that `print` and `lower` are right. They define the language: a
+//! program has no other meaning than the one that lowering it gives.
 
 use crate::check::check_commands;
 use crate::claims::{check_claims, said};
@@ -60,12 +61,13 @@ pub struct Layer {
     pub parse: u32,
     /// Something other than nothing, for the programs of this layer.
     pub well_formed: u32,
-    /// The Bloop program that a program stands for.
-    pub meaning: u32,
-    /// A program without what its meaning ignores.
-    pub erase: u32,
-    /// Some program with this meaning, without what is ignored.
-    pub default: u32,
+    /// The Bloop program that a program stands for. This defines what it means.
+    pub lower: u32,
+    /// One program for all that only differ in what `lower` ignores, like one with
+    /// other names. So this says what doesn't matter.
+    pub canonicalize: u32,
+    /// The canonical program for a Bloop program.
+    pub lift: u32,
     /// Not of the layer, but used to say when an equation has to hold: this gives its
     /// second argument if the first isn't empty, and otherwise nothing.
     pub and: u32,
@@ -90,28 +92,28 @@ pub open spec fn is_text_of(fs: Functions, n: Layer, text: Bits, program: Bits) 
 
 /// Whether a program of the layer stands for a Bloop program.
 pub open spec fn stands_for(fs: Functions, n: Layer, program: Bits, bloop: Program) -> bool {
-    run(fs, n.meaning, program) == encode(bloop)
+    run(fs, n.lower, program) == encode(bloop)
 }
 
 /// What a text says, in a layer that is proved right: it's written like exactly one
 /// program, and that stands for this Bloop program. Any other program that stands for
-/// the same only differs from it in what `erase` takes away.
+/// the same has the same canonical form.
 pub open spec fn says(fs: Functions, n: Layer, text: Bits, bloop: Program) -> bool {
     exists|program: Bits| #[trigger] is_text_of(fs, n, text, program)
         && stands_for(fs, n, program, bloop)
         && only_reading(fs, n, text, program)
-        && nothing_else_ignored(fs, n, program, bloop)
+        && same_canonical_form(fs, n, program, bloop)
 }
 
 pub open spec fn only_reading(fs: Functions, n: Layer, text: Bits, program: Bits) -> bool {
     forall|other: Bits| #[trigger] is_text_of(fs, n, text, other) ==> other == program
 }
 
-pub open spec fn nothing_else_ignored(
+pub open spec fn same_canonical_form(
     fs: Functions, n: Layer, program: Bits, bloop: Program,
 ) -> bool {
     forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop) && is_well_formed(fs, n, other)
-        ==> run(fs, n.erase, other) == run(fs, n.erase, program)
+        ==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program)
 }
 
 /// What went wrong with a text.
@@ -151,7 +153,7 @@ pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
     if well_formed.len() == 0 {
         return Err(Wrong::Text);
     }
-    let bloop = running(runner.call(n.meaning, copy(&program)))?;
+    let bloop = running(runner.call(n.lower, copy(&program)))?;
     let bloop = running(decode(bloop.as_slice()))?;
     Ok((program, bloop))
 }
@@ -228,10 +230,10 @@ spec fn parse_undoes_print(n: Layer) -> (language::Term, language::Term) {
     when_well_formed(n, one(n.parse, one(n.print, x)), x)
 }
 
-/// `erase x = default (meaning x)`
-spec fn only_erased_is_ignored(n: Layer) -> (language::Term, language::Term) {
+/// `canonicalize x = lift (lower x)`
+spec fn lift_undoes_lower(n: Layer) -> (language::Term, language::Term) {
     let x = language::Term::Var(0);
-    when_well_formed(n, one(n.erase, x), one(n.default, one(n.meaning, x)))
+    when_well_formed(n, one(n.canonicalize, x), one(n.lift, one(n.lower, x)))
 }
 
 /// Whether `and` is defined as it should be.
@@ -245,7 +247,7 @@ spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
 }
 
 spec fn is_right(fs: Functions, n: Layer) -> bool {
-    and_ok(fs, n) && holds(fs, parse_undoes_print(n)) && holds(fs, only_erased_is_ignored(n))
+    and_ok(fs, n) && holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
 }
 
 // -------------------------------------------------- What those equations mean
@@ -274,17 +276,17 @@ proof fn parsing_undoes_printing(fs: Functions, n: Layer, program: Bits)
     and_is(fs, n, well_formed, program);
 }
 
-proof fn meaning_has_the_rest(fs: Functions, n: Layer, program: Bits)
+proof fn lifting_undoes_lowering(fs: Functions, n: Layer, program: Bits)
     requires is_right(fs, n), is_well_formed(fs, n, program),
-    ensures run(fs, n.erase, program) == run(fs, n.default, run(fs, n.meaning, program)),
+    ensures run(fs, n.canonicalize, program) == run(fs, n.lift, run(fs, n.lower, program)),
 {
-    let (l, r) = only_erased_is_ignored(n);
+    let (l, r) = lift_undoes_lower(n);
     let vars = with(program);
     assert(value(fs, l, vars) == value(fs, r, vars));
     reveal_with_fuel(value, 5);
     let well_formed = run(fs, n.well_formed, program);
-    and_is(fs, n, well_formed, run(fs, n.erase, program));
-    and_is(fs, n, well_formed, run(fs, n.default, run(fs, n.meaning, program)));
+    and_is(fs, n, well_formed, run(fs, n.canonicalize, program));
+    and_is(fs, n, well_formed, run(fs, n.lift, run(fs, n.lower, program)));
 }
 
 /// So what was read from a text is all that it says.
@@ -300,9 +302,9 @@ proof fn read_is_said(fs: Functions, n: Layer, text: Bits, program: Bits, bloop:
     }
     assert forall|other: Bits| #[trigger] stands_for(fs, n, other, bloop)
         && is_well_formed(fs, n, other)
-        implies run(fs, n.erase, other) == run(fs, n.erase, program) by {
-        meaning_has_the_rest(fs, n, program);
-        meaning_has_the_rest(fs, n, other);
+        implies run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program) by {
+        lifting_undoes_lowering(fs, n, program);
+        lifting_undoes_lowering(fs, n, other);
     }
 }
 
@@ -439,12 +441,12 @@ impl ProvedLayer {
         let runner = Runner::new(definitions.as_slice())?;
         let mut claims = definitions;
         claim(&mut claims, n, of(n.parse, of(n.print, var(0))), var(0));
-        claim(&mut claims, n, of(n.erase, var(0)), of(n.default, of(n.meaning, var(0))));
+        claim(&mut claims, n, of(n.canonicalize, var(0)), of(n.lift, of(n.lower, var(0))));
         check_claims(claims.as_slice(), proof)?;
         proof {
             let p = proof::program(claims@);
             assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
-            assert(states(p, only_erased_is_ignored(n).0, only_erased_is_ignored(n).1));
+            assert(states(p, lift_undoes_lower(n).0, lift_undoes_lower(n).1));
         }
         Ok(ProvedLayer { runner, layer })
     }

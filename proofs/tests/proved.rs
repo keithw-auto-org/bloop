@@ -59,9 +59,9 @@ fn only_the_right_functions_and_proof_make_a_layer() {
     assert!(!is_accepted(|layer| layer.parse = f::SAME, proof()));
     assert!(!is_accepted(|layer| layer.print = f::ASCII_PARSE, proof()));
     assert!(!is_accepted(|layer| layer.well_formed = f::SAME, proof()));
-    assert!(!is_accepted(|layer| layer.meaning = f::TAIL, proof()));
-    assert!(!is_accepted(|layer| layer.erase = f::TAIL, proof()));
-    assert!(!is_accepted(|layer| layer.default = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.lower = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.canonicalize = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.lift = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.and = f::APPEND, proof()));
     assert!(!is_accepted(|layer| layer.and = 1_000_000, proof()));
     // Nothing has to be proved about `tokenize`, which says what a text is.
