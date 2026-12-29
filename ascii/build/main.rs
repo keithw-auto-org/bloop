@@ -14,7 +14,6 @@ mod printer;
 mod run;
 #[path = "../src/symbols.rs"]
 mod symbols;
-mod well_formed;
 
 use define::*;
 use std::{env, fs, path::PathBuf};
@@ -32,7 +31,6 @@ fn main() {
     let number = |name: &str| printer.iter().find(|(n, _)| *n == name).unwrap().1;
     let end = d.list.len();
     let (parser, states) = parser::generate(&mut d, number);
-    let well_formed = well_formed::generate(&mut d, number);
     write("printer.bin", &bloop::pack(&bloop::encode(&d.list[..end])));
     write("layer.bin", &bloop::pack(&bloop::encode(&d.list)));
 
@@ -42,7 +40,7 @@ fn main() {
     assert!(!text.contains(&0), "the printer rejects its own definitions");
     write("printer.bloop", &text);
 
-    let functions = printer.iter().chain(&parser).chain(&well_formed);
+    let functions = printer.iter().chain(&parser);
     let functions = functions.map(|(name, f)| format!("pub const {name}: u32 = {f};\n"));
     let states = states.iter().map(|(name, code)| format!("pub const {name}: &str = {code:?};\n"));
     let all = format!(

@@ -1,6 +1,6 @@
 //! A proof about canonical ASCII: that it's a layer.
 //!
-//! These are the five equations that every layer needs, for its own functions. See
+//! These are the six equations that every layer needs, for its own functions. See
 //! `bloop/src/layer.rs` for what they are for.
 //!
 //! ```text
@@ -9,10 +9,11 @@
 //! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 //! and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
 //! and (well_formed x) (and (well_formed (canonicalize x)) 1) = and (well_formed x) 1
+//! and (well_formed x) (and (below (lower x)) 1) = and (well_formed x) 1
 //! ```
 //!
 //! The others say little here, since `tokenize`, `canonicalize`, `lower` and `lift` do
-//! nothing.
+//! nothing. `below` is this layer's own `well_formed`, so the last two are the same.
 //! The first is most of the work. It's proved that the parser undoes the printer unless
 //! that rejects its input, which it does by printing a NUL, and that it rejects exactly
 //! what isn't well-formed.
@@ -24,13 +25,12 @@ mod bounded;
 mod numerals;
 mod parser;
 mod printer;
+mod well_formed;
 
 use crate::strings::{Strings, and, yes};
-use bloop::{Command, Eqn, Tail, Term};
-use bloop_ascii::functions::{
-    ASCII_PARSE, ASCII_PRINT, ASCII_WELL_FORMED, NUL_FREE, SAME, TAIL, UNPAIR, WELL_FORMED_FROM,
-};
-use bloop_ascii::symbols::{INDEX_BITS, Sym::Cmd};
+use bloop::{Command, Eqn, SAME, Tail, Term, WELL_FORMED};
+use bloop_ascii::functions::{ASCII_PARSE, ASCII_PRINT, NUL_FREE, TAIL, UNPAIR};
+use bloop_ascii::symbols::INDEX_BITS;
 use bloop_prove::*;
 
 /// The proof: the definitions of the layer's functions, the proofs of the equations,
@@ -46,7 +46,7 @@ pub fn prove() -> Vec<Command> {
 
     // The parser undoes the printer for what is well-formed: that is the same as
     // that the printer doesn't reject it.
-    let well_formed = one(ASCII_WELL_FORMED, &V0);
+    let well_formed = one(WELL_FORMED, &V0);
     let clean = |t: &Term| and(&HOLE, t);
     let read = one(ASCII_PARSE, &one(ASCII_PRINT, &V0));
     let there = p.within(&clean(&read), &domain);
@@ -67,8 +67,9 @@ pub fn prove() -> Vec<Command> {
         let t = p.within(&and(&well_formed, &HOLE), t);
         p.qed(&t);
     }
-    // Whether that is well-formed is the same question, and has the same answer.
-    let still = and(&well_formed, &and(&one(ASCII_WELL_FORMED, &HOLE), &yes()));
+    // Whether that is well-formed is the same question, and has the same answer. This is
+    // also what the last equation says.
+    let still = and(&well_formed, &and(&one(WELL_FORMED, &HOLE), &yes()));
     let still = p.within(&still, &once);
     let twice = p.prove(&and(&V0, &and(&V0, &V1)), &and(&V0, &V1), &[(0, 1)]);
     let twice = p.inst(&twice, &[(0, well_formed), (1, yes())]);
@@ -80,7 +81,7 @@ pub fn prove() -> Vec<Command> {
 /// What the proof has to say, as a program without a proof.
 pub fn claims() -> Vec<Command> {
     let mut claims = bloop_ascii::definitions();
-    let when = |t: Term| and(&one(ASCII_WELL_FORMED, &V0), &t);
+    let when = |t: Term| and(&one(WELL_FORMED, &V0), &t);
     let same = |t: &Term| one(SAME, t);
     let (printed, once) = (one(ASCII_PRINT, &V0), same(&V0));
     let equations = [
@@ -88,7 +89,7 @@ pub fn claims() -> Vec<Command> {
         [when(same(&printed)), when(printed)],
         [when(once.clone()), when(same(&once))],
         [when(same(&once)), when(once.clone())],
-        [when(and(&one(ASCII_WELL_FORMED, &once), &yes())), when(yes())],
+        [when(and(&one(WELL_FORMED, &once), &yes())), when(yes())],
     ];
     claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims
@@ -131,10 +132,8 @@ fn prove_printer_laws(p: &mut Prover, s: Strings) -> (Thm, Thm) {
     let [l, r] = [and(&clean, &one(ASCII_PARSE, &text)), and(&clean, &V0)];
     let inverse = p.prove(&l, &r, &[]);
 
-    // The same for the grammar, which starts with a command on its stack.
-    let start = lit(&Cmd.code(), &E);
-    p.prove_rule(&one(ASCII_WELL_FORMED, &V0), &call(WELL_FORMED_FROM, &V0, &start), &[(0, 1)]);
-    let domain = printer::domain(p);
+    // And what isn't well-formed is what the printer rejects.
+    let domain = well_formed::domain(p);
     (inverse, domain)
 }
 

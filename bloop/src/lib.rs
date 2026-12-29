@@ -7,11 +7,14 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(verus_only)]
+mod agreement;
 mod check;
 mod claims;
 mod decode;
 mod encode;
 mod eval;
+pub mod grammar;
 mod hash;
 mod layer;
 mod leap;
@@ -32,7 +35,8 @@ pub use check::{Checker, check_bits, check_bytes, check_commands};
 pub use claims::check_claims;
 pub use decode::{decode, decode_bytes, split_first, unpad};
 pub use encode::{encode, pack};
-pub use layer::{AND, Layer, ProvedLayer, SAME, Wrong, basics, read_text};
+pub use grammar::{AND, SAME, WELL_FORMED, definitions};
+pub use layer::{Layer, ProvedLayer, Wrong, read_text};
 pub use runner::Runner;
 pub use term::{Atom, Head, Step, Tail, Term};
 

@@ -57,6 +57,8 @@ of `language.rs`.
 | `claims.rs` | A program that is accepted proves the claims |
 | `runner.rs` | The value of a Bloop function is the one that `language.rs` defines |
 | `layer.rs` | What a text in some language on top of Bloop says |
+| `grammar.rs` | Which functions in Bloop say what a Bloop program is |
+| `agreement.rs` | They accept exactly what the decoder does |
 
 `unfolding.rs` has facts about the rules that justify the evaluator's shortcuts.
 
@@ -77,7 +79,7 @@ what it ignores, and one that goes back:
 | The way back | `parse` | `lift` |
 
 The seventh is `well_formed`, which says whether something is a program of the layer. As
-for any condition, nothing means no, and anything else means yes. Five equations have to be proved. They are only for programs P that are
+for any condition, nothing means no, and anything else means yes. Six equations have to be proved. They are only for programs P that are
 well-formed, and say nothing about anything else:
 
 1. `parse (print P) = P`
@@ -86,11 +88,11 @@ well-formed, and say nothing about anything else:
 4. `lower (canonicalize P) = lower P`
 5. `well_formed (canonicalize P)`, which as an equation is
    `and (well_formed (canonicalize P)) 1 = 1`
+6. `below (lower P)`, where `below` says what a Bloop program is
 
 None is about texts in general. That a text has only one reading, and that `parse` finds
 it, follows from the first. So it's also proved that a text that is refused as such isn't
-that of any program. It can still be refused later, if its program isn't lowered to a
-whole Bloop program.
+that of any program.
 
 `ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these in
 Bloop. It checks that proof with the checker that is proved here, and what the equations
@@ -121,9 +123,14 @@ The proof of what is stated can be in the text itself (`check`), or a separate p
 For now, `lower` has to give a Bloop program. It could also give a program of another
 layer, to be lowered again.
 
-Every layer's definitions start with two functions that the crate provides: `and`, which
-the equations use to say "for all well-formed programs", and `same`, which gives its
-argument, for where a layer has nothing to do.
+A layer's definitions start with those of the layer below. What it may use of that is
+only its `well_formed`, which is `below` in the last equation, and two functions that are
+the same for all layers: `and`, which the equations use to say "for all well-formed
+programs", and `same`, which gives its argument, for where a layer has nothing to do. For
+now, the layer below is always Bloop itself, in `bloop/src/grammar.rs`. Its `well_formed`
+is a grammar of the binary format, written in Bloop. It's proved in `agreement.rs` that
+this accepts exactly what the decoder in Rust does. So a text that has a reading is never
+refused for what it's lowered to.
 
 Canonical ASCII is the first layer. It ignores nothing: a text is exactly what is
 printed, and a program is what it's lowered to. So four of its functions are `same`. `ascii/lib/layer.md` explains it.

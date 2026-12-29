@@ -1,6 +1,6 @@
 //! Canonical ASCII as a layer that is proved right, and what it verifies.
 
-use bloop::{Command, Layer, ProvedLayer, SAME, Wrong, basics};
+use bloop::{Command, Layer, ProvedLayer, SAME, Wrong};
 use bloop_ascii::{LAYER, definitions, functions as f, parse};
 use bloop_proofs::{ascii, proved_ascii};
 
@@ -58,7 +58,7 @@ fn only_the_right_functions_and_proof_make_a_layer() {
     // Other functions, for which nothing like that is proved.
     assert!(!is_accepted(|layer| layer.parse = SAME, proof()));
     assert!(!is_accepted(|layer| layer.print = f::ASCII_PARSE, proof()));
-    assert!(!is_accepted(|layer| layer.well_formed = SAME, proof()));
+    assert!(!is_accepted(|layer| layer.well_formed = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.lower = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.canonicalize = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.lift = f::TAIL, proof()));
@@ -76,8 +76,8 @@ fn only_the_right_functions_and_proof_make_a_layer() {
 }
 
 #[test]
-fn every_layer_starts_with_the_basic_functions() {
-    assert_eq!(definitions()[..2], basics());
+fn a_layer_starts_with_the_one_below() {
+    assert_eq!(definitions()[..bloop::definitions().len()], bloop::definitions());
     // These aren't where they have to be, or another function is.
     let changes: [fn(&mut Vec<Command>); 3] =
         [|d| drop(d.remove(0)), |d| d.swap(0, 1), |d| d[1] = d[2].clone()];
@@ -85,6 +85,6 @@ fn every_layer_starts_with_the_basic_functions() {
         let mut definitions = definitions();
         change(&mut definitions);
         let error = ProvedLayer::new(LAYER, definitions, ascii::prove()).err().unwrap();
-        assert!(error.contains("basic functions"), "{error}");
+        assert!(error.contains("the one below"), "{error}");
     }
 }

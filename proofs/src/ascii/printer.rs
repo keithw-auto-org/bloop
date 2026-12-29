@@ -450,21 +450,3 @@ pub fn parsing_undoes_printing(
     let initial = lit(&format!("{}{}", READ_LINE, stack_code(&[Nl])), &E);
     (undone, initial)
 }
-
-/// Proves that a program is well-formed exactly if the printer doesn't reject it.
-///
-/// For any stack q, the grammar accepts x from q iff what the printer prints from q
-/// has no NUL. By induction on x, where q becomes the next stack.
-pub(super) fn domain(p: &mut Prover) -> Thm {
-    let clean = one(NUL_FREE, &call(RUN, &V0, &V1));
-    // Look at a symbol of the stack, and at the end of an index also at the last pair
-    // of bits. What is printed for an index never has a NUL, by the rule for decimals.
-    let depth = (SYMBOL_BITS + 2) as u32;
-    let t = p.induct(WELL_FORMED_FROM, &V1, &clean, &[(1, depth)]);
-    let t = p.inst(&t, &[(1, lit(&Cmd.code(), &E))]);
-    let l = p.simp(&one(ASCII_WELL_FORMED, &V0));
-    let r = p.simp(&one(NUL_FREE, &one(ASCII_PRINT, &V0)));
-    let r = p.sym(&r);
-    let t = p.trans(&l, &t);
-    p.trans(&t, &r)
-}

@@ -17,8 +17,8 @@ mod decimal;
 mod run;
 pub mod symbols;
 
-use bloop::{Command, Eqn, Fact, Layer, Result, Runner, SAME, Step, Term, Wrong};
-use functions::{ASCII_PARSE, ASCII_PRINT, ASCII_WELL_FORMED};
+use bloop::{Command, Eqn, Fact, Layer, Result, Runner, SAME, Step, Term, WELL_FORMED, Wrong};
+use functions::{ASCII_PARSE, ASCII_PRINT};
 use run::{bits_text, text_bits};
 
 /// The Bloop printer that defines canonical ASCII, in canonical ASCII. The
@@ -50,7 +50,7 @@ pub const LAYER: Layer = Layer {
     tokenize: SAME,
     print: ASCII_PRINT,
     parse: ASCII_PARSE,
-    well_formed: ASCII_WELL_FORMED,
+    well_formed: WELL_FORMED,
     lower: SAME,
     canonicalize: SAME,
     lift: SAME,
@@ -136,6 +136,7 @@ pub fn count_statements(program: &[Command]) -> usize {
 pub fn explain(text: &str, wrong: Wrong) -> String {
     match wrong {
         Wrong::Text => parse(text).err().unwrap_or_else(|| "not canonical ASCII".into()),
+        Wrong::Lowered => "this stands for something that isn't a Bloop program".into(),
         Wrong::Other(why) => why,
     }
 }

@@ -57,9 +57,9 @@ pub struct Defs {
 }
 
 impl Defs {
-    /// Only the two functions that every layer starts with.
+    /// Only those of the layer below.
     pub fn new() -> Defs {
-        Defs { list: bloop::basics(), tables: HashMap::new() }
+        Defs { list: bloop::definitions(), tables: HashMap::new() }
     }
 
     /// The number the next definition will get.

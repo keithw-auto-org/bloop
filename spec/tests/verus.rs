@@ -125,7 +125,7 @@ fn verus_sees_the_code_that_cargo_compiles() {
                 assert_eq!(next, "use verus_builtin_macros::verus;", "{path:?}");
             } else if line.contains("verus_only") {
                 // Verus's own: imports, modules, and what only proofs can use.
-                let ghost = ["use ", "#[path", "mod ", "struct Known {", "#[verifier"];
+                let ghost = ["use ", "#[path", "mod ", "struct Known {", "pub enum Row {", "#[verifier"];
                 let ghost = ghost.iter().any(|start| next.starts_with(start));
                 assert!(ghost || next.contains("Ghost"), "{path:?}: {line} {next}");
             }

@@ -2,7 +2,7 @@
 //! variants that ignore more than they say.
 
 use bloop::{Command, Eqn, Fact, Layer, ProvedLayer, Step, Term, Wrong};
-use bloop::{AND, SAME, basics, check_claims, check_commands, encode};
+use bloop::{AND, SAME, WELL_FORMED, check_claims, check_commands, encode};
 use bloop_prove::*;
 
 /// The functions of a tiny layer. A text has one byte of comment, and then a program.
@@ -15,7 +15,7 @@ struct Tiny {
 
 /// The layer, where `canonicalize` has these bodies.
 fn tiny(canonicalize: [Term; 3]) -> Tiny {
-    let mut definitions = basics();
+    let mut definitions = bloop::definitions();
     let mut define = |bodies: [Term; 3]| {
         definitions.push(Command::Define(bodies));
         definitions.len() as u32 - 1
@@ -28,14 +28,15 @@ fn tiny(canonicalize: [Term; 3]) -> Tiny {
     let print = define([blank("", &E), blank("0", &V0), blank("1", &V0)]);
     let without_comment = define([E, after_byte.clone(), after_byte]);
     // It doesn't matter what the answer is, as long as it isn't nothing.
-    let nonempty = define([E, lit("0", &E), lit("1101", &V0)]);
+    let answer = |bits| call(AND, &one(WELL_FORMED, &V0), &lit(bits, &E));
+    let well_formed = define([E, answer("0"), answer("1101")]);
     let show = define([lit("0", &E), lit("00", &V0), lit("01", &V0)]);
     let canonicalize = define(canonicalize);
     let layer = Layer {
         tokenize,
         print,
         parse: without_comment,
-        well_formed: nonempty,
+        well_formed,
         lower: tail,
         canonicalize,
         lift: show,
@@ -58,7 +59,8 @@ fn equation(tiny: &Tiny, number: usize) -> [Term; 2] {
         3 => [one(canonicalize, &V0), one(lift, &one(lower, &V0))],
         4 => [one(lower, &one(canonicalize, &V0)), one(lower, &V0)],
         5 => [call(AND, &one(well_formed, &one(canonicalize, &V0)), &yes), yes],
-        _ => panic!("there are five equations"),
+        6 => [call(AND, &one(WELL_FORMED, &one(lower, &V0)), &yes), yes],
+        _ => panic!("there are six equations"),
     };
     sides.map(|t| call(AND, &one(well_formed, &V0), &t))
 }
@@ -67,6 +69,13 @@ fn equation(tiny: &Tiny, number: usize) -> [Term; 2] {
 fn prove_these(tiny: &Tiny, numbers: &[usize]) -> Vec<Command> {
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
+    // What matters of an answer is only whether it's nothing, and it's the same twice.
+    for bits in ["0", "1101"] {
+        let answer = call(AND, &V0, &lit(bits, &E));
+        p.prove_rule(&call(AND, &answer, &V1), &call(AND, &V0, &V1), &[(0, 1)]);
+    }
+    let twice = call(AND, &V0, &call(AND, &V0, &V1));
+    p.prove_rule(&twice, &call(AND, &V0, &V1), &[(0, 1)]);
     for &number in numbers {
         // By cases on the first two bits, which is all that these functions look at.
         let [l, r] = equation(tiny, number);
@@ -77,7 +86,7 @@ fn prove_these(tiny: &Tiny, numbers: &[usize]) -> Vec<Command> {
 }
 
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    prove_these(tiny, &[1, 2, 3, 4, 5])
+    prove_these(tiny, &[1, 2, 3, 4, 5, 6])
 }
 
 /// Makes sure that a program proves these equations about a layer's functions, and not
@@ -89,11 +98,11 @@ fn assert_proves(tiny: &Tiny, equations: Vec<[Term; 2]>, proof: Vec<Command>) {
 }
 
 /// Makes sure that a layer satisfies every equation but this one, and that this isn't
-/// enough. So the equation doesn't follow from the other four.
+/// enough. So the equation doesn't follow from the other five.
 ///
 /// That it's false is proved by a program for which its sides are different strings.
 fn only_breaks(tiny: &Tiny, number: usize, program: &str, values: [&str; 2]) {
-    let others: Vec<usize> = (1..=5).filter(|&n| n != number).collect();
+    let others: Vec<usize> = (1..=6).filter(|&n| n != number).collect();
     let proof = prove_these(tiny, &others);
     let equations = others.iter().map(|&n| equation(tiny, n)).collect();
     assert_proves(tiny, equations, proof.clone());
@@ -158,9 +167,8 @@ fn a_layer_can_ignore_what_it_says_it_does() {
     // it is one, which stands for nothing.
     assert_eq!(layer.read(b"#"), Err(Wrong::Text));
     assert_eq!(layer.read(b""), Err(Wrong::Text));
-    // This is the text of a program, but what that is lowered to isn't a whole Bloop
-    // program. So it's refused, but not for being no text.
-    assert!(matches!(layer.read(&[0, 0]), Err(Wrong::Other(_))));
+    // What is after the bit here isn't a whole Bloop program.
+    assert_eq!(layer.read(&[0, 0]), Err(Wrong::Text));
 }
 
 #[test]
@@ -183,7 +191,8 @@ fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     // canonical form. But what they are lowered to isn't the same.
     let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
-    only_breaks(&careless, 4, "00", ["", "0"]);
+    // The last eight zeros are `define e e e`.
+    only_breaks(&careless, 4, "000000000", ["", "00000000"]);
 }
 
 #[test]
@@ -222,4 +231,15 @@ fn what_is_printed_has_to_be_a_text() {
     bare.layer.tokenize = bare.layer.parse;
     (bare.layer.print, bare.layer.parse) = (SAME, SAME);
     only_breaks(&bare, 2, "0", ["", "0"]);
+}
+
+#[test]
+fn every_program_has_to_stand_for_a_bloop_program() {
+    // Here any bits can follow the one for show, whether they're a Bloop program or not.
+    let mut open = honest();
+    let mut definitions = open.definitions.clone();
+    definitions.push(Command::Define([E, lit("1", &E), lit("1", &E)]));
+    open.layer.well_formed = definitions.len() as u32 - 1;
+    open.definitions = definitions;
+    only_breaks(&open, 6, "00", ["", "1"]);
 }

@@ -126,8 +126,7 @@ fn other_functions() {
     let functions = [
         ("NUL_FREE", NUL_FREE), ("CODE", CODE), ("TWICE", TWICE), ("PLUS", PLUS), ("TEN", TEN),
         ("CUT", CUT), ("VALUE", VALUE), ("READ_FROM", READ_FROM),
-        ("ASCII_PARSE", ASCII_PARSE), ("WELL_FORMED_FROM", WELL_FORMED_FROM),
-        ("ASCII_WELL_FORMED", ASCII_WELL_FORMED),
+        ("ASCII_PARSE", ASCII_PARSE),
     ];
     let mut rows = text.lines().filter(|line| line.starts_with("| `f"));
     for (name, f) in functions {

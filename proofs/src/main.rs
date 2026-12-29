@@ -75,7 +75,7 @@ fn explain(path: &str, text: &[u8], wrong: Wrong) -> String {
     match (wrong, std::str::from_utf8(text)) {
         (Wrong::Text, Err(_)) => format!("{path}: not canonical ASCII"),
         (Wrong::Text, Ok(text)) => format!("{path}: {}", bloop_ascii::explain(text, Wrong::Text)),
-        (Wrong::Other(why), _) => why,
+        (wrong, _) => bloop_ascii::explain("", wrong),
     }
 }
 
