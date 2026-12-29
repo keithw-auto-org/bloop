@@ -388,6 +388,52 @@ impl Store {
         t
     }
 
+    /// A term whose leading bits are those of `s` and then those of `t`, if they fit in
+    /// one id.
+    pub fn both_leading(&self, s: Id, t: Id) -> (r: Option<Id>)
+        requires self.ok(), self.has(s), self.has(t),
+        ensures r matches Some(u) ==> self.has(u) && crate::unfolding::leading_bits(self.at(u))
+            == crate::unfolding::leading_bits(self.at(s)) + crate::unfolding::leading_bits(self.at(t)),
+    {
+        let is_short = |t: Id| -> (short: bool)
+            requires t.entry < self.entries@.len(),
+            ensures short ==> !(self.entries@[t.entry as int].shape is Block),
+        {
+            match self.entries[t.entry as usize].shape {
+                Shape::Block(..) => false,
+                _ => true,
+            }
+        };
+        if !is_short(s) || !is_short(t) {
+            return None;
+        }
+        let n = words::count(s.bits);
+        proof {
+            lemma_pow2_strictly_increases(n as nat, 64);
+            lemma2_to64_rest();
+            vstd::bits::lemma_u64_shl_is_mul(1, n as u64);
+            lemma_pow2_unfold(n as nat + 1);
+            words::marked_front((s.bits - pow2(n as nat)) as nat, n as nat, 1);
+            assert(1 * pow2(n as nat) == pow2(n as nat));
+            assert(marked(1) =~= seq![]);
+            assert(marked(s.bits as nat) =~= lowest((s.bits - pow2(n as nat)) as nat, n as nat));
+        }
+        let front = s.bits - (1u64 << n);
+        let (bits, block) = words::join(front, n, t.bits);
+        if block.is_some() {
+            return None;
+        }
+        proof {
+            let (x, y) = (entry_term(self.entries@, s.entry as nat), entry_term(self.entries@, t.entry as nat));
+            assert(!(x is Bit) && !(y is Bit));
+            crate::unfolding::leading_bits_are(marked(s.bits as nat), x);
+            crate::unfolding::leading_bits_are(marked(t.bits as nat), y);
+            crate::unfolding::leading_bits_are(marked(bits as nat), x);
+            assert(marked(bits as nat) =~= marked(s.bits as nat) + marked(t.bits as nat));
+        }
+        Some(Id { bits, entry: s.entry })
+    }
+
     /// The lowest `n` bits of a word, the first lowest, followed by `t`. The
     /// others have to be 0.
     fn word(&mut self, word: u64, n: u32, t: Id) -> (r: Id)

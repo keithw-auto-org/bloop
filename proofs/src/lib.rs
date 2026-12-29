@@ -18,3 +18,8 @@ pub fn proved_ascii() -> Result<ProvedLayer> {
 pub fn proved_ascii_by(proof: Vec<Command>) -> Result<ProvedLayer> {
     ProvedLayer::new(LAYER, definitions(), proof)
 }
+
+/// The same, with the bytes of a file that the proof is in.
+pub fn proved_ascii_from(proof: &[u8]) -> Result<ProvedLayer> {
+    ProvedLayer::from_bytes(LAYER, definitions(), proof)
+}

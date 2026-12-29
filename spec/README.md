@@ -186,9 +186,9 @@ reject them. To use a newer one, change it there, the version of its macro in
 
 About 25 functions in the crate aren't checked by Verus, and are marked
 `external_body`. Most belong to hash tables, and whatever those say is checked. The
-others decide when to collect terms or make a leap, make the text of errors, or stop
-the program. None has a contract, so nothing is proved with them, but they do have
-to be safe Rust: the crate forbids unsafe code.
+others decide when to collect terms, forget a theorem, or make a leap, make the text of
+errors, or stop the program. None has a contract, so nothing is proved with them, but
+they do have to be safe Rust: the crate forbids unsafe code.
 
 Tests in `tests/verus.rs` make sure of all this: that there is no `assume` or
 `admit`, which functions aren't checked, that those promise nothing, and that Cargo

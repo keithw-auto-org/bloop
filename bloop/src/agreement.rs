@@ -61,6 +61,22 @@ proof fn body_calls(fs: Functions, f: nat, x: Bits, p: Bits)
     reveal_with_fuel(body, 2);
 }
 
+pub proof fn same_is(fs: Functions, x: Bits)
+    requires on_bloop(fs),
+    ensures call(fs, SAME as nat, x, seq![]) == x,
+{
+    defined(fs, SAME);
+    let (f, e): (nat, Bits) = (SAME as nat, seq![]);
+    body_calls(fs, f, x, e);
+    if x.len() > 0 {
+        assert(body(fs, f, x, e, bit(x[0], v0())) == seq![x[0]] + body(fs, f, x, e, v0()));
+        assert(call(fs, f, x, e) == body(fs, f, x, e, bit(x[0], v0())));
+        assert(seq![x[0]] + x.drop_first() =~= x);
+    } else {
+        assert(call(fs, f, x, e) =~= x);
+    }
+}
+
 proof fn and_is(fs: Functions, x: Bits, y: Bits)
     requires on_bloop(fs),
     ensures call(fs, AND as nat, x, y) == if x.len() == 0 { seq![] } else { y },
@@ -1518,7 +1534,8 @@ proof fn from_nothing(fs: Functions, x: Bits)
 
 proof fn from_is(fs: Functions, x: Bits, items: Seq<Item>)
     requires on_bloop(fs), is_stack(items),
-    ensures (call(fs, FROM as nat, x, stack(items)).len() > 0) == follows(items, x),
+    ensures
+        call(fs, FROM as nat, x, stack(items)) == if follows(items, x) { seq![true] } else { seq![] },
     decreases x.len(),
 {
     let (f, p) = (FROM as nat, stack(items));
@@ -1562,7 +1579,8 @@ proof fn from_is(fs: Functions, x: Bits, items: Seq<Item>)
 /// `WELL_FORMED` says yes exactly to what the decoder accepts.
 pub proof fn they_agree(fs: Functions, x: Bits)
     requires on_bloop(fs),
-    ensures (call(fs, WELL_FORMED as nat, x, seq![]).len() > 0) == is_program(x),
+    ensures
+        call(fs, WELL_FORMED as nat, x, seq![]) == if is_program(x) { seq![true] } else { seq![] },
 {
     let (f, e): (nat, Bits) = (WELL_FORMED as nat, seq![]);
     let start = seq![Item::Kind(COMMANDS)];

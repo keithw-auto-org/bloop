@@ -26,14 +26,15 @@ mod table;
 mod term;
 #[cfg(verus_only)]
 mod unfolding;
+mod uses;
 mod words;
 
 #[cfg(test)]
 mod tests;
 
 pub use check::{Checker, check_bits, check_bytes, check_commands};
-pub use claims::check_claims;
-pub use decode::{decode, decode_bytes, split_first, unpad};
+pub use claims::{check_claims, check_claims_in};
+pub use decode::{Packed, decode, decode_bytes, split_first, unpad};
 pub use encode::{encode, pack};
 pub use grammar::{AND, SAME, WELL_FORMED, definitions};
 pub use layer::{Layer, ProvedLayer, Wrong, read_text};
@@ -106,31 +107,6 @@ pub enum Command {
 
 } // verus!
 
-/// For each theorem a program makes, the last command that cites it, or the
-/// command that makes it if none does.
-fn last_uses(commands: &[Command]) -> Vec<usize> {
-    let mut last = Vec::new();
-    for (i, cmd) in commands.iter().enumerate() {
-        for n in cmd.theorems() {
-            // Citing a theorem that doesn't exist yet is an error, found later.
-            if let Some(last) = last.get_mut(n as usize) {
-                *last = i;
-            }
-        }
-        if cmd.makes_theorem() {
-            last.push(i);
-        }
-    }
-    last
-}
-
-/// Every theorem with the last command that cites it, or that makes it if none
-/// does, in order of those commands.
-fn last_cited(commands: &[Command]) -> Vec<(usize, u32)> {
-    let mut last: Vec<(usize, u32)> = last_uses(commands).into_iter().zip(0..).collect();
-    last.sort_unstable();
-    last
-}
 
 impl Command {
     /// Whether this command makes a theorem.

@@ -101,13 +101,11 @@ pub fn unpad(bytes: &[u8]) -> (r: Result<Vec<bool>>)
     Ok(bits)
 }
 
-/// Decodes a program stored in bytes. Its bits, which take eight times as much
-/// memory, are gone once this returns.
+/// Decodes a program stored in bytes.
 pub fn decode_bytes(bytes: &[u8]) -> (r: Result<Vec<Command>>)
     ensures r matches Ok(p) ==> holds(bytes@, encode(proof::program(p@))),
 {
-    let bits = unpad(bytes)?;
-    decode(bits.as_slice())
+    read_all(Packed::new(bytes)?)
 }
 
 /// Splits off the bits of a program's first command.
@@ -135,42 +133,281 @@ pub fn decode(bits: &[bool]) -> (r: Result<Vec<Command>>)
         Err(_) => forall|p: Program| #[trigger] encode(p) == bits@ ==> !proof::has_paths(p),
     },
 {
-    let mut r = Reader { bits, pos: 0 };
+    read_all(bits)
+}
+
+fn read_all<S: Source>(bits: S) -> (r: Result<Vec<Command>>)
+    ensures match r {
+        Ok(p) => encode(proof::program(p@)) == bits.all() && proof::has_paths(proof::program(p@)),
+        Err(_) => forall|p: Program| #[trigger] encode(p) == bits.all() ==> !proof::has_paths(p),
+    },
+{
+    let mut stream = Stream::new(bits);
     let mut commands: Vec<Command> = Vec::new();
-    proof {
-        assert(r.rest() =~= bits@);
-        assert(proof::program(commands@) =~= seq![]);
-        assert(encode(proof::program(commands@)) + r.rest() =~= bits@);
-    }
-    while r.pos < r.bits.len()
+    proof { assert(proof::program(commands@) =~= seq![]); }
+    loop
         invariant
-            r.ok(),
-            r.bits == bits,
-            encode(proof::program(commands@)) + r.rest() == bits@,
-            proof::has_paths(proof::program(commands@)),
-        decreases bits.len() - r.pos,
+            stream.ok(), stream.bits() == bits.all(), stream.done() == proof::program(commands@),
+        decreases stream.left(),
     {
-        let ghost (before, rest) = (proof::program(commands@), r.rest());
+        let ghost before = proof::program(commands@);
+        match stream.next()? {
+            Some(command) => {
+                commands.push(command);
+                proof {
+                    assert(proof::program(commands@) =~= before.push(proof::command(command)));
+                }
+            }
+            None => return Ok(commands),
+        }
+    }
+}
+
+/// Whether these bits are a program, without keeping it.
+pub fn is_program(bits: &[bool]) -> (yes: bool)
+    ensures yes == exists|p: Program| bits@ == #[trigger] encode(p) && proof::has_paths(p),
+{
+    let mut stream = Stream::new(bits);
+    loop
+        invariant stream.ok(), stream.bits() == bits@,
+        decreases stream.left(),
+    {
+        match stream.next() {
+            Ok(Some(_)) => {}
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+/// The commands of a program, one at a time.
+pub struct Stream<S: Source> {
+    reader: Reader<S>,
+    /// Those that were read.
+    #[cfg(verus_only)]
+    done: Ghost<Program>,
+}
+
+impl<S: Source> Stream<S> {
+    pub closed spec fn ok(self) -> bool {
+        &&& self.reader.ok()
+        &&& encode(self.done@) + self.reader.rest() == self.bits()
+        &&& proof::has_paths(self.done@)
+    }
+
+    pub closed spec fn bits(self) -> Bits {
+        self.reader.bits.all()
+    }
+
+    pub closed spec fn done(self) -> Program {
+        self.done@
+    }
+
+    pub closed spec fn left(self) -> nat {
+        self.reader.rest().len()
+    }
+
+    pub fn new(bits: S) -> (s: Stream<S>)
+        ensures s.ok(), s.bits() == bits.all(), s.done() == Seq::<language::Command>::empty(),
+    {
+        let ghost none: Program = seq![];
+        let s = Stream {
+            reader: Reader { bits, pos: 0 },
+            #[cfg(verus_only)]
+            done: Ghost(none),
+        };
+        proof {
+            assert(s.reader.rest() =~= bits.all());
+            assert(encode(s.done@) + s.reader.rest() =~= bits.all());
+        }
+        s
+    }
+
+    /// The next command, or nothing at the end.
+    pub fn next(&mut self) -> (r: Result<Option<Command>>)
+        requires old(self).ok(),
+        ensures
+            r is Ok ==> final(self).bits() == old(self).bits(),
+            r matches Ok(Some(c)) ==> final(self).ok() && final(self).left() < old(self).left()
+                && final(self).done() == old(self).done().push(proof::command(c)),
+            r matches Ok(None) ==> final(self).done() == old(self).done()
+                && encode(final(self).done()) == final(self).bits()
+                && proof::has_paths(final(self).done()),
+            r is Err ==> forall|p: Program| #[trigger] encode(p) == old(self).bits()
+                ==> !proof::has_paths(p),
+    {
+        if self.reader.pos == self.reader.bits.len() {
+            proof {
+                assert(self.reader.rest() =~= seq![]);
+                assert(encode(self.done@) + self.reader.rest() =~= encode(self.done@));
+            }
+            return Ok(None);
+        }
+        let ghost (before, rest) = (self.done@, self.reader.rest());
         proof { proof::no_command_no_program(before, rest); }
-        let command = r.command()?;
+        let command = self.reader.command()?;
         proof {
             let c = proof::command(command);
             proof::encode_push(before, c);
-            assert(before.push(c) =~= proof::program(commands@.push(command)));
-            assert(encode(before) + rest =~= encode(before) + encode_command(c) + r.rest());
+            self.done@ = before.push(c);
+            assert(encode(before) + rest =~= encode(before) + encode_command(c) + self.reader.rest());
+            assert(rest.len() == encode_command(c).len() + self.reader.rest().len());
         }
-        commands.push(command);
+        Ok(Some(command))
     }
-    proof {
-        assert(r.rest() =~= seq![]);
-        assert(encode(proof::program(commands@)) + r.rest() =~= encode(proof::program(commands@)));
+}
+
+/// Bits that can be read, wherever they are.
+pub trait Source: Copy {
+    spec fn all(self) -> Bits;
+
+    fn len(&self) -> (n: usize)
+        ensures n == self.all().len();
+
+    fn at(&self, i: usize) -> (b: bool)
+        requires i < self.all().len(),
+        ensures b == self.all()[i as int];
+}
+
+impl<'a> Source for &'a [bool] {
+    open spec fn all(self) -> Bits {
+        self@
     }
-    Ok(commands)
+
+    fn len(&self) -> usize {
+        (**self).len()
+    }
+
+    #[inline(always)]
+    fn at(&self, i: usize) -> bool {
+        self[i]
+    }
+}
+
+/// The bits of a program, in the bytes of a file. They don't have to be unpacked, which
+/// would take eight times as much memory.
+#[derive(Clone, Copy)]
+#[verifier::external_derive]
+pub struct Packed<'a> {
+    bytes: &'a [u8],
+    len: usize,
+}
+
+impl<'a> Packed<'a> {
+    #[verifier::type_invariant]
+    spec fn ok(self) -> bool {
+        self.len <= 8 * self.bytes@.len()
+    }
+
+    pub closed spec fn in_bytes(self) -> Bits {
+        bits_in(self.bytes@).take(self.len as int)
+    }
+
+    /// The program in a file: all bits before the last 1.
+    pub fn new(bytes: &'a [u8]) -> (r: Result<Packed<'a>>)
+        ensures match r {
+            Ok(bits) => holds(bytes@, bits.in_bytes()),
+            Err(_) => bytes@.len() <= usize::MAX / 8 ==> forall|bits: Bits| !holds(bytes@, bits),
+        },
+    {
+        let count = bytes.len();
+        let ghost all = bits_in(bytes@);
+        if count == 0 || count > usize::MAX / 8 || bytes[count - 1] == 0 {
+            proof {
+                if count == 0 {
+                    assert forall|b: Bits| !holds(bytes@, b) by {
+                        if holds(bytes@, b) { assert(all.len() > 0); }
+                    }
+                } else if bytes@[count - 1] == 0 {
+                    assert forall|b: Bits| !holds(bytes@, b) by {
+                        if holds(bytes@, b) {
+                            let i = b.len() as int;
+                            let m = choose|m: nat| m < 8 && all == b + seq![true] + #[trigger] zeros(m);
+                            assert(all.len() == i + 1 + m && all.len() == 8 * count);
+                            assert(all[i]);
+                            assert(i / 8 == count - 1);
+                            let k = (i % 8) as u8;
+                            assert((0u8 >> k) & 1 == 0) by (bit_vector);
+                        }
+                    }
+                }
+            }
+            return Err(error("missing or misplaced end-of-program marker"));
+        }
+        let last = bytes[count - 1];
+        let mut j: u8 = 7;
+        proof {
+            assert forall|k: u8| #[trigger] (last >> k) & 1 == 0 || (last >> k) & 1 == 1 by {
+                assert((last >> k) & 1 == 0 || (last >> k) & 1 == 1) by (bit_vector);
+            }
+        }
+        while last >> j & 1 == 0
+            invariant_except_break
+                j <= 7,
+            invariant
+                j <= 7, last != 0, forall|k: u8| j < k <= 7 ==> #[trigger] (last >> k) & 1 == 0,
+                forall|k: u8| #[trigger] (last >> k) & 1 == 0 || (last >> k) & 1 == 1,
+            ensures last >> j & 1 == 1,
+            decreases j,
+        {
+            if j == 0 {
+                proof {
+                    assert(last == 0) by {
+                        assert((last >> 1) & 1 == 0 && (last >> 2) & 1 == 0 && (last >> 3) & 1 == 0);
+                        assert((last >> 4) & 1 == 0 && (last >> 5) & 1 == 0 && (last >> 6) & 1 == 0);
+                        assert((last >> 7) & 1 == 0 && (last >> 0) & 1 == 0);
+                        assert(last == 0) by (bit_vector)
+                            requires
+                                (last >> 0u8) & 1 == 0, (last >> 1u8) & 1 == 0, (last >> 2u8) & 1 == 0,
+                                (last >> 3u8) & 1 == 0, (last >> 4u8) & 1 == 0, (last >> 5u8) & 1 == 0,
+                                (last >> 6u8) & 1 == 0, (last >> 7u8) & 1 == 0;
+                    }
+                }
+                break;
+            }
+            j -= 1;
+        }
+        let len = 8 * (count - 1) + j as usize;
+        proof {
+            let rest = (7 - j) as nat;
+            assert(all.len() == 8 * count);
+            assert(all[len as int]) by {
+                assert(len as int / 8 == count - 1 && len as int % 8 == j);
+            }
+            assert(all =~= all.take(len as int) + seq![true] + zeros(rest)) by {
+                assert forall|i: int| len < i < all.len() implies !#[trigger] all[i] by {
+                    assert(i / 8 == count - 1);
+                    let k = (i % 8) as u8;
+                    assert((last >> k) & 1 == 0);
+                }
+            }
+        }
+        Ok(Packed { bytes, len })
+    }
+}
+
+impl<'a> Source for Packed<'a> {
+    open spec fn all(self) -> Bits {
+        self.in_bytes()
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        proof { use_type_invariant(self); }
+        self.len
+    }
+
+    #[inline(always)]
+    fn at(&self, i: usize) -> bool {
+        proof { use_type_invariant(self); }
+        let bit = (i % 8) as u8;
+        self.bytes[i / 8] >> bit & 1 == 1
+    }
 }
 
 /// Some bits, and how many of them have been read.
-struct Reader<'a> {
-    bits: &'a [bool],
+struct Reader<S: Source> {
+    bits: S,
     pos: usize,
 }
 
@@ -186,24 +423,24 @@ fn truncated() -> String {
 // Each of these reads one thing. If it can, the bits are the encoding of that,
 // followed by what is left. If it can't, no encoding of such a thing, followed
 // by anything, is what the bits are.
-impl<'a> Reader<'a> {
+impl<S: Source> Reader<S> {
     spec fn ok(self) -> bool {
-        self.pos <= self.bits@.len()
+        self.pos <= self.bits.all().len()
     }
 
     /// The bits that are left.
     spec fn rest(self) -> Bits {
-        self.bits@.skip(self.pos as int)
+        self.bits.all().skip(self.pos as int)
     }
 
     /// Whether this is what is left of `before` after reading `read`.
-    spec fn after(self, before: Reader<'a>, read: Bits) -> bool {
+    spec fn after(self, before: Reader<S>, read: Bits) -> bool {
         self.ok() && self.bits == before.bits && before.pos <= self.pos
             && before.rest() == read + self.rest()
     }
 
     proof fn is_after(self, read: Bits, all: Bits)
-        requires self.ok(), all == self.bits@, all == read + self.rest(),
+        requires self.ok(), all == self.bits.all(), all == read + self.rest(),
         ensures all.subrange(0, self.pos as int) == read,
     {
         assert(all.len() == read.len() + self.rest().len());
@@ -220,7 +457,7 @@ impl<'a> Reader<'a> {
         if self.pos == self.bits.len() {
             return Err(truncated());
         }
-        let b = self.bits[self.pos];
+        let b = self.bits.at(self.pos);
         self.pos += 1;
         proof { assert(old(self).rest() =~= seq![b] + self.rest()); }
         Ok(b)
@@ -236,7 +473,7 @@ impl<'a> Reader<'a> {
         if self.bits.len() - self.pos < 2 {
             return Err(truncated());
         }
-        let (a, b) = (self.bits[self.pos], self.bits[self.pos + 1]);
+        let (a, b) = (self.bits.at(self.pos), self.bits.at(self.pos + 1));
         self.pos += 2;
         proof { assert(old(self).rest() =~= seq![a, b] + self.rest()); }
         Ok((a, b))
@@ -270,7 +507,7 @@ impl<'a> Reader<'a> {
                 worth == pow2(w),
                 n < worth,
                 last <==> (w > 0 ==> n >= pow2((w - 1) as nat)),
-            decreases self.bits.len() - self.pos,
+            decreases self.bits.all().len() - self.pos,
         {
             let ghost (rest, m) = (self.rest(), n as nat);
             proof {
@@ -342,17 +579,17 @@ impl<'a> Reader<'a> {
         let mut bits: Vec<bool> = Vec::new();
         let ghost start = self.rest();
         proof { assert(start =~= proof::literal(bits@) + self.rest()); }
-        while self.bits.len() - self.pos > 2 && !self.bits[self.pos] && self.bits[self.pos + 1]
+        while self.bits.len() - self.pos > 2 && !self.bits.at(self.pos) && self.bits.at(self.pos + 1)
             invariant
                 self.ok(),
                 self.bits == old(self).bits,
                 old(self).pos <= self.pos,
                 start == old(self).rest(),
                 start == proof::literal(bits@) + self.rest(),
-            decreases self.bits.len() - self.pos,
+            decreases self.bits.all().len() - self.pos,
         {
             let ghost rest = self.rest();
-            let b = self.bits[self.pos + 2];
+            let b = self.bits.at(self.pos + 2);
             proof { proof::literal_push(bits@, b); }
             bits.push(b);
             self.pos += 3;
@@ -415,7 +652,7 @@ impl<'a> Reader<'a> {
                 old(self).pos <= self.pos,
                 start == old(self).rest(),
                 start == term.so_far() + self.rest(),
-            decreases self.bits.len() - self.pos,
+            decreases self.bits.all().len() - self.pos,
         {
             let ghost (rest, before) = (self.rest(), term);
             proof {
@@ -533,7 +770,7 @@ impl<'a> Reader<'a> {
                 old(self).pos <= self.pos,
                 start == old(self).rest(),
                 start == proof::letters(proof::path(path@)) + self.rest(),
-            decreases self.bits.len() - self.pos,
+            decreases self.bits.all().len() - self.pos,
         {
             let ghost (rest, before) = (self.rest(), proof::path(path@));
             proof {
@@ -725,7 +962,7 @@ mod tests {
 
     fn index(s: &str) -> Result<u32> {
         let bits = bits(s);
-        let mut r = Reader { bits: &bits, pos: 0 };
+        let mut r = Reader { bits: bits.as_slice(), pos: 0 };
         let n = r.index()?;
         assert_eq!(r.pos, bits.len(), "index must use every bit");
         Ok(n)

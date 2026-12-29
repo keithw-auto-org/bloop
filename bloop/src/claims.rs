@@ -2,11 +2,14 @@
 
 #[cfg(verus_only)]
 use crate::check::follows_rules;
-use crate::check::check_commands;
+use crate::check::{Checking, check_commands};
+use crate::decode::{Packed, Stream};
+#[cfg(verus_only)]
+use crate::decode::Source;
 use crate::decode::error;
 use crate::store::{Id, Pair, Store};
 use crate::table::{Key, Table};
-use crate::{Command, Result};
+use crate::{Command, Result, Term};
 #[cfg(verus_only)]
 use crate::{
     eval::functions,
@@ -28,6 +31,9 @@ pub struct Said {
     pub statements: Vec<Pair>,
     /// Whether each statement only calls functions defined before it.
     pub can_be_understood: bool,
+    /// The program that said it.
+    #[cfg(verus_only)]
+    pub program: Ghost<language::Program>,
 }
 
 impl Said {
@@ -153,7 +159,7 @@ pub proof fn only_calls_what_is_defined(program: language::Program)
     }
 }
 
-proof fn functions_in_two(some: language::Program, rest: language::Program)
+pub proof fn functions_in_two(some: language::Program, rest: language::Program)
     ensures functions_of(some + rest) == functions_of(some) + functions_of(rest),
     decreases some.len(),
 {
@@ -201,92 +207,204 @@ pub proof fn states_push(program: language::Program, c: language::Command)
     }
 }
 
+impl Said {
+    pub fn new() -> (said: Said)
+        ensures
+            forall|store: Store| #[trigger] said.ok(store, seq![]),
+            said.program@ == Seq::<language::Command>::empty(),
+    {
+        let ghost none: language::Program = seq![];
+        let said = Said {
+            functions: Vec::new(),
+            statements: Vec::new(),
+            can_be_understood: true,
+            #[cfg(verus_only)]
+            program: Ghost(none),
+        };
+        proof {
+            assert forall|store: Store| #[trigger] said.ok(store, none) by {
+                assert(functions(store, said.functions@) =~= functions_of(none));
+            }
+        }
+        said
+    }
+
+    /// What is added for one more command is right, if this is what it says.
+    proof fn added(self, was: Said, before: Store, store: Store, c: language::Command)
+        requires
+            was.ok(before, was.program@), store.grew(before), self.program@ == was.program@.push(c),
+            self.functions_ok(store, self.program@),
+            was.functions@.len() <= self.functions@.len(),
+            self.can_be_understood ==> was.can_be_understood,
+            self.can_be_understood && c is Qed ==> valid_term(c->Qed_1, functions_of(was.program@).len())
+                && valid_term(c->Qed_2, functions_of(was.program@).len()),
+            c is Qed ==> self.statements@.len() == was.statements@.len() + 1
+                && self.statements@.drop_last() == was.statements@
+                && store.has(self.statements@.last().0) && store.has(self.statements@.last().1)
+                && store.at(self.statements@.last().0) == c->Qed_1
+                && store.at(self.statements@.last().1) == c->Qed_2,
+            !(c is Qed) ==> self.statements@ == was.statements@,
+        ensures self.ok(store, self.program@),
+    {
+        let (some, more) = (was.program@, self.program@);
+        states_push(some, c);
+        was.still(before, store, some);
+        if self.can_be_understood { understood_push(some, c); }
+        if c is Qed {
+            assert(states(more, c->Qed_1, c->Qed_2));
+            if self.can_be_understood {
+                assert(was.functions@.len() == functions_of(some).len());
+                let (m, n) = (functions_of(some).len(), self.functions@.len());
+                soundness::more_functions(c->Qed_1, m, n);
+                soundness::more_functions(c->Qed_2, m, n);
+            }
+            assert(self.statement_ok(store, more, self.statements@.last()));
+        }
+        self.more(was, store, some, more);
+    }
+
+    /// Adds what one more command says.
+    pub fn add(&mut self, store: &mut Store, command: &Command)
+        requires old(store).ok(), old(self).ok(*old(store), old(self).program@),
+        ensures
+            final(store).ok(), final(store).grew(*old(store)),
+            final(self).program@ == old(self).program@.push(proof::command(*command)),
+            final(self).ok(*final(store), final(self).program@),
+    {
+        match command {
+            Command::Define(bodies) => self.add_function(store, bodies),
+            Command::Qed(_, l, r) => self.add_statement(store, l, r, command),
+            _ => {
+                let ghost (was, c) = (*self, proof::command(*command));
+                proof {
+                    store.grew_nothing();
+                    self.program@ = self.program@.push(c);
+                    soundness::functions_push(was.program@, c);
+                    assert(functions_of(self.program@) =~= functions_of(was.program@));
+                    self.added(was, *store, *store, c);
+                }
+            }
+        }
+    }
+
+    fn add_function(&mut self, store: &mut Store, bodies: &[Term; 3])
+        requires old(store).ok(), old(self).ok(*old(store), old(self).program@),
+        ensures
+            final(store).ok(), final(store).grew(*old(store)),
+            final(self).program@ == old(self).program@.push(proof::command(Command::Define(*bodies))),
+            final(self).ok(*final(store), final(self).program@),
+    {
+        let ghost (was, before) = (*self, *store);
+        let base = store.add(&bodies[0]);
+        let ghost one = *store;
+        let step0 = store.add(&bodies[1]);
+        let ghost two = *store;
+        let step1 = store.add(&bodies[2]);
+        self.functions.push([base, step0, step1]);
+        proof {
+            two.still(one, base);
+            store.still(two, base);
+            store.still(two, step0);
+            two.grew_twice(one, before);
+            store.grew_twice(two, before);
+            let c = proof::command(Command::Define(*bodies));
+            self.program@ = self.program@.push(c);
+            soundness::functions_push(was.program@, c);
+            was.still(before, *store, was.program@);
+            assert(functions(*store, self.functions@) =~= functions_of(self.program@));
+            self.added(was, before, *store, c);
+        }
+    }
+
+    fn add_statement(&mut self, store: &mut Store, l: &Term, r: &Term, _command: &Command)
+        requires
+            old(store).ok(), old(self).ok(*old(store), old(self).program@),
+            proof::command(*_command) matches language::Command::Qed(_, a, b)
+                && a == proof::term(*l) && b == proof::term(*r),
+        ensures
+            final(store).ok(), final(store).grew(*old(store)),
+            final(self).program@ == old(self).program@.push(proof::command(*_command)),
+            final(self).ok(*final(store), final(self).program@),
+    {
+        let ghost (was, before) = (*self, *store);
+        let l = store.add(l);
+        let ghost one = *store;
+        let r = store.add(r);
+        proof { store.still(one, l); }
+        let count = self.functions.len() as u64;
+        let (m, n) = (store.fns(l), store.fns(r));
+        if m > count || n > count {
+            self.can_be_understood = false;
+        }
+        self.statements.push(Pair(l, r));
+        proof {
+            store.grew_twice(one, before);
+            let c = proof::command(*_command);
+            self.program@ = self.program@.push(c);
+            assert(self.statements@.drop_last() =~= was.statements@);
+            self.added_statement(was, before, *store, c, m as nat, n as nat);
+        }
+    }
+
+    /// The part of that which is only about what it means.
+    proof fn added_statement(
+        self, was: Said, before: Store, store: Store, c: language::Command, m: nat, n: nat,
+    )
+        requires
+            was.ok(before, was.program@), store.grew(before), c is Qed,
+            self.program@ == was.program@.push(c), self.functions@ == was.functions@,
+            self.can_be_understood ==> was.can_be_understood && m <= self.functions@.len()
+                && n <= self.functions@.len(),
+            valid_term(c->Qed_1, m), valid_term(c->Qed_2, n),
+            self.statements@.len() == was.statements@.len() + 1,
+            self.statements@.drop_last() == was.statements@,
+            store.has(self.statements@.last().0), store.has(self.statements@.last().1),
+            store.at(self.statements@.last().0) == c->Qed_1,
+            store.at(self.statements@.last().1) == c->Qed_2,
+        ensures self.ok(store, self.program@),
+    {
+        soundness::functions_push(was.program@, c);
+        assert(functions_of(self.program@) =~= functions_of(was.program@));
+        was.still(before, store, was.program@);
+        let count = functions_of(was.program@).len();
+        assert(was.functions@.len() == count);
+        if self.can_be_understood {
+            soundness::more_functions(c->Qed_1, m, count);
+            soundness::more_functions(c->Qed_2, n, count);
+        }
+        self.added(was, before, store, c);
+    }
+}
+
 /// Collects what a program defines and states, adding its terms to a store.
 pub fn said(store: &mut Store, commands: &[Command]) -> (said: Said)
     requires old(store).ok(),
     ensures
         final(store).ok(), final(store).grew(*old(store)),
-        said.ok(*final(store), proof::program(commands@)),
+        said.ok(*final(store), said.program@), said.program@ == proof::program(commands@),
 {
     let ghost first = *store;
     let ghost all = proof::program(commands@);
-    let mut said = Said {
-        functions: Vec::new(),
-        statements: Vec::new(),
-        can_be_understood: true,
-    };
+    let mut said = Said::new();
     let count = commands.len();
     let mut i = 0;
     proof {
         store.grew_nothing();
         assert(all.take(0) =~= seq![]);
-        assert(functions(*store, said.functions@) =~= functions_of(all.take(0)));
     }
     while i < count
         invariant
             i <= count, count == commands@.len(), all == proof::program(commands@),
-            store.ok(), store.grew(first), said.ok(*store, all.take(i as int)),
+            store.ok(), store.grew(first), said.ok(*store, said.program@),
+            said.program@ == all.take(i as int),
         decreases count - i,
     {
-        let ghost (before, was, some) = (*store, said, all.take(i as int));
-        let ghost command = proof::command(commands@[i as int]);
+        let ghost before = *store;
+        said.add(store, &commands[i]);
         proof {
-            assert(some.push(command) =~= all.take(i + 1));
-            states_push(some, command);
-            soundness::functions_push(some, command);
+            assert(all.take(i as int).push(proof::command(commands@[i as int])) =~= all.take(i + 1));
+            store.grew_twice(before, first);
         }
-        match &commands[i] {
-            Command::Define(bodies) => {
-                let base = store.add(&bodies[0]);
-                let ghost one = *store;
-                let step0 = store.add(&bodies[1]);
-                let ghost two = *store;
-                let step1 = store.add(&bodies[2]);
-                said.functions.push([base, step0, step1]);
-                proof {
-                    two.still(one, base);
-                    store.still(two, base);
-                    store.still(two, step0);
-                    two.grew_twice(one, before);
-                    store.grew_twice(two, before);
-                    was.still(before, *store, some);
-                    if said.can_be_understood { understood_push(some, command); }
-                    assert(functions(*store, said.functions@) =~= functions_of(all.take(i + 1)));
-                    said.more(was, *store, some, all.take(i + 1));
-                }
-            }
-            Command::Qed(_, l, r) => {
-                let l = store.add(l);
-                let ghost one = *store;
-                let r = store.add(r);
-                proof { store.still(one, l); }
-                let count = said.functions.len() as u64;
-                let (m, n) = (store.fns(l), store.fns(r));
-                if m > count || n > count {
-                    said.can_be_understood = false;
-                }
-                said.statements.push(Pair(l, r));
-                proof {
-                    assert(said.statements@.drop_last() =~= was.statements@);
-                    store.grew_twice(one, before);
-                    was.still(before, *store, some);
-                    if m <= count && n <= count {
-                        soundness::more_functions(store.at(l), m as nat, count as nat);
-                        soundness::more_functions(store.at(r), n as nat, count as nat);
-                    }
-                    if said.can_be_understood { understood_push(some, command); }
-                    said.more(was, *store, some, all.take(i + 1));
-                }
-            }
-            _ => {
-                proof {
-                    store.grew_nothing();
-                    if said.can_be_understood { understood_push(some, command); }
-                    said.more(was, *store, some, all.take(i + 1));
-                }
-            }
-        }
-        proof { store.grew_twice(before, first); }
         i += 1;
     }
     proof { assert(all.take(i as int) =~= all); }
@@ -369,7 +487,7 @@ pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>
         &&& follows_rules(program)
     },
 {
-    has_answers(claims, &program)?;
+    has_answers(claims, program.as_slice())?;
     let ghost (wanted, given) = (proof::program(claims@), proof::program(program@));
     check_commands(program)?;
     proof { answered(given, wanted); }
@@ -378,16 +496,24 @@ pub fn check_claims(claims: &[Command], program: Vec<Command>) -> (r: Result<()>
 
 /// Checks that a program states every claim, about the same functions. What this
 /// uses is gone by the time that the program is checked.
-pub fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>)
+pub fn has_answers(claims: &[Command], program: &[Command]) -> (r: Result<()>)
     ensures r is Ok ==> answers(proof::program(program@), proof::program(claims@)),
 {
     // In a store, the same ids are the same terms.
     let mut store = Store::new();
     let claimed = said(&mut store, claims);
     let ghost middle = store;
-    let proved = said(&mut store, program.as_slice());
-    let ghost (wanted, given) = (proof::program(claims@), proof::program(program@));
-    proof { claimed.still(middle, store, wanted); }
+    let proved = said(&mut store, program);
+    proof { claimed.still(middle, store, claimed.program@); }
+    compare(&store, &claimed, &proved)
+}
+
+/// Compares what some claims and a program say, in the same store.
+fn compare(_store: &Store, claimed: &Said, proved: &Said) -> (r: Result<()>)
+    requires claimed.ok(*_store, claimed.program@), proved.ok(*_store, proved.program@),
+    ensures r is Ok ==> answers(proved.program@, claimed.program@),
+{
+    let ghost (store, wanted, given) = (*_store, claimed.program@, proved.program@);
     if !claimed.can_be_understood {
         return Err(error("a claim is about a function without a definition"));
     }
@@ -424,8 +550,53 @@ pub fn has_answers(claims: &[Command], program: &Vec<Command>) -> (r: Result<()>
         }
         i += 1;
     }
-    proof { found_answers(store, claimed, wanted, proved, given); }
+    proof { found_answers(store, *claimed, wanted, *proved, given); }
     Ok(())
+}
+
+/// The same as `check_claims`, for a program in a file. That is read a command at a
+/// time, so this only keeps what it defines and states.
+pub fn check_claims_in(claims: &[Command], program: Packed) -> (r: Result<()>)
+    ensures r is Ok ==> exists|p: language::Program| {
+        &&& #[trigger] language::encode(p) == program.all()
+        &&& all_true(proof::program(claims@))
+        &&& soundness::valid_functions(functions_of(proof::program(claims@)))
+        &&& answers(p, proof::program(claims@))
+        &&& follows_rules(p)
+    },
+{
+    let mut store = Store::new();
+    let claimed = said(&mut store, claims);
+    let ghost wanted = proof::program(claims@);
+    let mut proved = Said::new();
+    let mut checking = Checking::of(program);
+    let mut stream = Stream::new(program);
+    loop
+        invariant
+            store.ok(), claimed.ok(store, wanted), claimed.program@ == wanted,
+            proved.ok(store, proved.program@), proved.program@ == stream.done(),
+            checking.ok(), stream.ok(), stream.bits() == program.all(),
+            checking.program() == stream.done(), wanted == proof::program(claims@),
+        decreases stream.left(),
+    {
+        let ghost before = store;
+        match stream.next()? {
+            Some(command) => {
+                proved.add(&mut store, &command);
+                proof { claimed.still(before, store, wanted); }
+                checking.next(&command)?;
+            }
+            None => {
+                let ghost given = stream.done();
+                compare(&store, &claimed, &proved)?;
+                proof {
+                    checking.all_checked();
+                    answered(given, wanted);
+                }
+                return Ok(());
+            }
+        }
+    }
 }
 
 proof fn found_answers(

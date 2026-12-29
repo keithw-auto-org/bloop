@@ -89,12 +89,17 @@ fn the_proofs_assume_nothing() {
         // Whether to collect terms now.
         "fn is_large(store: &Store, kept: usize) -> bool",
         // This stops the program.
+        // For that, which command is the last to cite each.
+        "fn last_uses(commands: &Vec<Command>) -> Vec<u32>",
+        "fn last_uses_in<S: Source>(bits: S) -> Vec<u32>",
         "fn lost_a_term() -> !",
         "fn new() -> Finder",
         "fn new() -> Finder",
         // Which theorems to forget, and which terms to keep. If these were wrong,
         // a later command would fail, or the program would stop.
-        "fn no_longer_cited(commands: &Vec<Command>) -> Vec<(usize, u32)>",
+        // Which theorems the checker can forget. Forgetting one can only make a later
+        // command fail.
+        "fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> Vec<u32>",
         "fn no_such_claim(i: usize) -> String", // The text of an error message.
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
         // Whether a leap would repeat work, and whether an argument may be

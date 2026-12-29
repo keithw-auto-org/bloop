@@ -150,7 +150,87 @@ impl<K: Key, V: Copy> Table<K, V> {
     }
 }
 
+/// How many keys each half of a `Recent` has at most.
+const RECENT: usize = 1 << 16;
+
+/// A table that only remembers what was used recently. When there's too much, it forgets
+/// what wasn't used since it was full before.
+#[derive(Clone)]
+#[verifier::external_derive]
+pub struct Recent<K, V> {
+    new: Table<K, V>,
+    old: Table<K, V>,
+}
+
+impl<K: Key, V: Copy> Recent<K, V> {
+    pub closed spec fn ok(self) -> bool {
+        self.new.ok() && self.old.ok()
+    }
+
+    pub closed spec fn has(self, key: K, value: V) -> bool {
+        self.new.has(key, value) || self.old.has(key, value)
+    }
+
+    pub fn new() -> (table: Recent<K, V>)
+        ensures table.ok(), forall|k: K, v: V| !table.has(k, v),
+    {
+        Recent { new: Table::new(), old: Table::new() }
+    }
+
+    pub fn get(&mut self, key: &K) -> (value: Option<V>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), value matches Some(v) ==> old(self).has(*key, v),
+            forall|k: K, v: V| #[trigger] final(self).has(k, v) ==> old(self).has(k, v),
+    {
+        if let Some(value) = self.new.get(key) {
+            return Some(value);
+        }
+        if self.old.len() == 0 {
+            return None;
+        }
+        let value = self.old.get(key)?;
+        self.insert(*key, value);
+        Some(value)
+    }
+
+    pub fn insert(&mut self, key: K, value: V)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(),
+            forall|k: K, v: V| #[trigger] final(self).has(k, v)
+                ==> old(self).has(k, v) || (k == key && v == value),
+    {
+        self.new.insert(key, value);
+        if self.new.len() >= RECENT {
+            std::mem::swap(&mut self.new, &mut self.old);
+            self.new.clear();
+        }
+    }
+
+    /// Takes out all keys, and the value of each.
+    pub fn take(&mut self) -> (r: (Vec<K>, Vec<V>))
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), forall|k: K, v: V| !final(self).has(k, v),
+            r.0@.len() == r.1@.len(),
+            forall|i: int| 0 <= i < r.0@.len() ==> old(self).has(#[trigger] r.0@[i], r.1@[i]),
+    {
+        let (mut keys, mut values) = self.old.take();
+        let (mut more_keys, mut more_values) = self.new.take();
+        keys.append(&mut more_keys);
+        values.append(&mut more_values);
+        (keys, values)
+    }
+}
+
 } // verus!
+
+impl<K: Key, V: Copy> Default for Recent<K, V> {
+    fn default() -> Recent<K, V> {
+        Recent::new()
+    }
+}
 
 impl<K: Key, V: Copy> Default for Table<K, V> {
     fn default() -> Table<K, V> {

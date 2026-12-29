@@ -1,10 +1,11 @@
 //! Validating and checking commands against the table of facts.
 
-use crate::decode::{decode_bytes, error};
+use crate::decode::{Packed, Source, Stream, error};
+
 use crate::eval::{Def, Memo, normalize};
 use crate::store::{Check, Id, Moved, Store, Subst};
 use crate::table::Key;
-use crate::{Case, Command, Eqn, Fact, Result, Step, Term, decode};
+use crate::{Case, Command, Eqn, Fact, Result, Step, Term};
 #[cfg(verus_only)]
 use crate::{
     eval::{defs_ok, functions, same_functions},
@@ -112,10 +113,20 @@ impl Checker {
             c.ok(),
             c.state() == (State { functions: seq![], theorems: seq![] }),
     {
+        Checker::with_room(0)
+    }
+
+    /// The same, for a program with this many theorems. A list that grows as needed is
+    /// copied again and again, and takes much more memory while it is.
+    fn with_room(theorems: usize) -> (c: Checker)
+        ensures
+            c.ok(),
+            c.state() == (State { functions: seq![], theorems: seq![] }),
+    {
         let c = Checker {
             store: Store::new(),
             defs: Vec::new(),
-            theorems: Vec::new(),
+            theorems: Vec::with_capacity(theorems),
             memo: Memo::new(),
             kept: 0,
             #[cfg(verus_only)]
@@ -154,6 +165,10 @@ impl Checker {
         ensures self.grew(before),
     {
         self.store.grew_twice(middle.store, before.store);
+    }
+
+    fn theorem_count(&self) -> usize {
+        self.theorems.len()
     }
 
     /// Validates and checks one command, adding the fact it makes, if any.
@@ -209,6 +224,31 @@ impl Checker {
                 old(self).state().functions, proof::term(*t), proof::term(v)),
     {
         let t = self.term(t)?;
+        self.normalize_id(t)
+    }
+
+    /// The same, for a term that isn't needed any more. It's gone while this runs.
+    /// This proves nothing, and is for running functions.
+    pub fn normalize_owned(&mut self, t: Term) -> (r: Result<Term>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), final(self).state() == old(self).state(),
+            r matches Ok(v) ==> rules::normal_form(
+                old(self).state().functions, proof::term(t), proof::term(v)),
+    {
+        let id = self.enter(t)?;
+        self.normalize_id(id)
+    }
+
+    /// The normal form of a term in the store.
+    fn normalize_id(&mut self, t: Id) -> (r: Result<Term>)
+        requires old(self).ok(), old(self).store.has(t),
+            rules::valid_term(old(self).store.at(t), old(self).defs@.len()),
+        ensures
+            final(self).ok(), final(self).state() == old(self).state(),
+            r matches Ok(v) ==> rules::normal_form(
+                old(self).state().functions, old(self).store.at(t), proof::term(v)),
+    {
         let ghost before = *self;
         let v = normalize(&mut self.store, &self.defs, &mut self.memo, t);
         proof { self.grew_ok(before); }
@@ -383,6 +423,16 @@ impl Checker {
     }
 
     /// Adds a term to the store, validating that its functions are all defined.
+    fn enter(&mut self, t: Term) -> (r: Result<Id>)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(), final(self).grew(*old(self)),
+            r matches Ok(r) ==> final(self).store.has(r) && final(self).store.at(r) == proof::term(t)
+                && rules::valid_term(proof::term(t), final(self).defs@.len()),
+    {
+        self.term(&t)
+    }
+
     fn term(&mut self, t: &Term) -> (r: Result<Id>)
         requires old(self).ok(),
         ensures
@@ -738,16 +788,115 @@ impl Checker {
     }
 }
 
-/// Theorems to forget, each with the command after which none cites it, in order
-/// of those. Forgetting one can only make a later command fail.
+/// The last command to cite each theorem, or the one that makes it. This only decides
+/// what is forgotten, which can only make a later command fail.
 #[verifier::external_body]
-fn no_longer_cited(commands: &Vec<Command>) -> Vec<(usize, u32)> {
-    crate::last_cited(commands)
+fn last_uses(commands: &Vec<Command>) -> Vec<u32> {
+    crate::uses::last_uses(commands)
+}
+
+#[verifier::external_body]
+fn last_uses_in<S: Source>(bits: S) -> Vec<u32> {
+    crate::uses::last_uses_in(bits)
+}
+
+/// The theorems that no command after this one cites, of those that it cites or makes.
+#[verifier::external_body]
+fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> Vec<u32> {
+    crate::uses::no_longer_cited(command, number, made, last)
 }
 
 #[verifier::external_body]
 fn at_command(i: usize, why: String) -> String {
     format!("command {i}: {why}")
+}
+
+/// A program that is checked a command at a time.
+pub struct Checking {
+    checker: Checker,
+    /// For each theorem, the last command that cites it.
+    last: Vec<u32>,
+    count: usize,
+    /// The commands so far.
+    #[cfg(verus_only)]
+    program: Ghost<language::Program>,
+}
+
+impl Checking {
+    pub closed spec fn ok(self) -> bool {
+        &&& self.checker.ok()
+        &&& rules::runs(State { functions: seq![], theorems: seq![] }, self.program@, self.checker.state())
+    }
+
+    pub closed spec fn program(self) -> language::Program {
+        self.program@
+    }
+
+    fn new(last: Vec<u32>) -> (c: Checking)
+        ensures c.ok(), c.program() == Seq::<language::Command>::empty(),
+    {
+        let ghost none: language::Program = seq![];
+        Checking {
+            checker: Checker::with_room(last.len()),
+            last,
+            count: 0,
+            #[cfg(verus_only)]
+            program: Ghost(none),
+        }
+    }
+
+    /// For a program in a file. The file has to be read once before.
+    pub fn of<S: Source>(bits: S) -> (c: Checking)
+        ensures c.ok(), c.program() == Seq::<language::Command>::empty(),
+    {
+        Checking::new(last_uses_in(bits))
+    }
+
+    /// Checks one more command.
+    pub fn next(&mut self, command: &Command) -> (r: Result<()>)
+        requires old(self).ok(),
+        ensures r is Ok ==> final(self).ok()
+            && final(self).program() == old(self).program().push(proof::command(*command)),
+    {
+        let ghost (start, before) = (State { functions: seq![], theorems: seq![] }, self.checker.state());
+        let made = self.checker.theorem_count();
+        match self.checker.run(command) {
+            Ok(()) => {}
+            Err(why) => return Err(at_command(self.count, why)),
+        }
+        proof {
+            let c = proof::command(*command);
+            runs_further(start, self.program@, before, c, self.checker.state());
+            self.program@ = self.program@.push(c);
+        }
+        let done = no_longer_cited(command, self.count, made, &self.last);
+        let mut i = 0;
+        while i < done.len()
+            invariant
+                self.checker.ok(), rules::runs(start, self.program@, self.checker.state()),
+                self.program@ == old(self).program@.push(proof::command(*command)),
+                self.count == old(self).count,
+            decreases done@.len() - i,
+        {
+            self.checker.forget(done[i]);
+            i += 1;
+        }
+        // Only for errors, and for what to forget.
+        self.count = self.count.wrapping_add(1);
+        Ok(())
+    }
+
+    /// If every command was accepted, everything that the program states is true.
+    pub proof fn all_checked(self)
+        requires self.ok(),
+        ensures
+            follows_rules(self.program()), all_true(self.program()),
+            soundness::valid_functions(language::functions_of(self.program())),
+    {
+        assert(rules::accepted(self.program@, self.checker.state()));
+        soundness::all_is_true(self.program@, self.checker.state());
+        self.checker.has_valid_functions();
+    }
 }
 
 /// Checks a program given as its commands. If this accepts it, it follows the
@@ -759,52 +908,56 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
             && soundness::valid_functions(language::functions_of(program))
     },
 {
-    let done = no_longer_cited(&commands);
+    let mut checking = Checking::new(last_uses(&commands));
     let ghost (all, program) = (commands@, proof::program(commands@));
     let count = commands.len();
     let mut todo = commands;
-    let mut checker = Checker::new();
-    let ghost start = checker.state();
-    let (mut i, mut forgotten) = (0, 0);
+    let mut i = 0;
     proof { assert(program.take(0) =~= seq![]); }
     while i < count
         invariant
-            i <= count, count == all.len(), checker.ok(), program == proof::program(all),
+            i <= count, count == all.len(), checking.ok(), program == proof::program(all),
             todo@.len() == count, forall|k: int| i <= k < count ==> #[trigger] todo@[k] == all[k],
-            start == (State { functions: seq![], theorems: seq![] }),
-            rules::runs(start, program.take(i as int), checker.state()),
+            checking.program() == program.take(i as int),
         decreases count - i,
     {
-        let ghost before = checker.state();
         // Take it out of the list, so that it's gone once it's checked.
         let mut command = nothing();
         std::mem::swap(&mut todo[i], &mut command);
         proof { assert(command == all[i as int]); }
-        match checker.run(&command) {
-            Ok(()) => {}
-            Err(why) => return Err(at_command(i, why)),
-        }
-        proof {
-            runs_further(start, program.take(i as int), before, program[i as int], checker.state());
-            assert(program.take(i as int).push(program[i as int]) =~= program.take(i + 1));
-        }
-        while forgotten < done.len() && done[forgotten].0 <= i
-            invariant
-                checker.ok(), rules::runs(start, program.take(i + 1), checker.state()),
-            decreases done@.len() - forgotten,
-        {
-            checker.forget(done[forgotten].1);
-            forgotten += 1;
-        }
+        checking.next(&command)?;
+        proof { assert(program.take(i as int).push(program[i as int]) =~= program.take(i + 1)); }
         i += 1;
     }
     proof {
         assert(program.take(i as int) =~= program);
-        assert(rules::accepted(program, checker.state()));
-        soundness::all_is_true(program, checker.state());
-        checker.has_valid_functions();
+        checking.all_checked();
     }
     Ok(())
+}
+
+/// Checks a program, reading a command at a time. So it takes no more memory than what
+/// the checker has to remember.
+fn check_source<S: Source>(bits: S) -> (r: Result<()>)
+    ensures r is Ok ==> exists|program: language::Program|
+        #[trigger] language::encode(program) == bits.all() && follows_rules(program) && all_true(program),
+{
+    let mut checking = Checking::of(bits);
+    let mut stream = Stream::new(bits);
+    loop
+        invariant
+            checking.ok(), stream.ok(), stream.bits() == bits.all(),
+            checking.program() == stream.done(),
+        decreases stream.left(),
+    {
+        match stream.next()? {
+            Some(command) => checking.next(&command)?,
+            None => {
+                proof { checking.all_checked(); }
+                return Ok(());
+            }
+        }
+    }
 }
 
 /// A command that takes no memory of its own.
@@ -844,8 +997,7 @@ pub fn check_bits(bits: &[bool]) -> (r: Result<()>)
     ensures r is Ok ==> exists|program: language::Program|
         #[trigger] language::encode(program) == bits@ && follows_rules(program) && all_true(program),
 {
-    let commands = decode(bits)?;
-    check_commands(commands)
+    check_source(bits)
 }
 
 /// Checks a program stored in bytes: its bits, least significant first within
@@ -862,10 +1014,11 @@ pub fn check_bytes(bytes: &[u8]) -> (r: Result<()>)
         &&& follows_rules(program) && all_true(program)
     },
 {
-    let commands = decode_bytes(bytes)?;
-    let ghost program = proof::program(commands@);
-    check_commands(commands)?;
+    let bits = Packed::new(bytes)?;
+    check_source(bits)?;
     proof {
+        let program = choose|program: language::Program| #[trigger] language::encode(program)
+            == bits.all() && follows_rules(program) && all_true(program);
         assert forall|other: language::Program|
             language::holds(bytes@, #[trigger] language::encode(other)) implies other == program by {
             crate::unambiguous::holds_one_program(bytes@, program, other);

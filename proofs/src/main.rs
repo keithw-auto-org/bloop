@@ -28,7 +28,7 @@
 //! and written as canonical ASCII, and any other in the binary format.
 
 use bloop::{Command, ProvedLayer, Wrong};
-use bloop_proofs::{ascii, proved_ascii, proved_ascii_by};
+use bloop_proofs::{ascii, proved_ascii, proved_ascii_by, proved_ascii_from};
 use std::{env, fs, process::ExitCode};
 
 const USAGE: &str = "usage: bloop-proofs verify TEXT [PROGRAM] [--with PROOF]
@@ -65,8 +65,18 @@ fn export(path: &str) -> Result<String, String> {
     Ok(format!("{path}: {} commands, {} bytes", proof.len(), bytes.len()))
 }
 
+/// Canonical ASCII as a layer, with the proof in a file.
+fn proved_by_file(path: &str) -> Result<ProvedLayer, String> {
+    let layer = if is_text(path) {
+        proved_ascii_by(read_program(path)?)
+    } else {
+        proved_ascii_from(&read(path)?)
+    };
+    layer.map_err(|e| format!("{path}: {e}"))
+}
+
 fn check(path: &str) -> Result<String, String> {
-    proved_ascii_by(read_program(path)?).map_err(|e| format!("{path}: {e}"))?;
+    proved_by_file(path)?;
     Ok(format!("{path}: verified that canonical ASCII is a layer"))
 }
 
@@ -102,7 +112,7 @@ fn run(args: &[&str]) -> Result<String, String> {
         ["export", path] => export(path),
         ["check", path] => check(path),
         ["verify", files @ .., "--with", proof] if matches!(files.len(), 1 | 2) => {
-            verify(proved_ascii_by(read_program(proof)?)?, files[0], files.get(1).copied())
+            verify(proved_by_file(proof)?, files[0], files.get(1).copied())
         }
         ["verify", files @ ..] if matches!(files.len(), 1 | 2) => {
             verify(proved_ascii()?, files[0], files.get(1).copied())

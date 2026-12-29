@@ -49,9 +49,11 @@
 //! program has no other meaning than the one that lowering it gives.
 
 use crate::check::check_commands;
-use crate::claims::{check_claims, has_answers};
+use crate::claims::{check_claims, check_claims_in, has_answers};
 use crate::grammar::{self, AND, WELL_FORMED, after_bit, call, empty, of, var};
-use crate::decode::{bits_of, decode, decode_bytes, error};
+use crate::decode::{Packed, bits_of, decode, error};
+#[cfg(verus_only)]
+use crate::decode::Source;
 use crate::runner::Runner;
 use crate::{Command, Eqn, Result, Term};
 #[cfg(verus_only)]
@@ -516,6 +518,48 @@ fn when(n: Layer, t: Term) -> (r: Term)
     call(AND, of(n.well_formed, var(0)), t)
 }
 
+/// Makes sure that a layer's definitions start with those of the one below.
+fn starts_below(definitions: &[Command]) -> (r: Result<()>)
+    ensures r is Ok ==> on_bloop(functions_of(proof::program(definitions@))),
+{
+    if has_answers(grammar::definitions().as_slice(), definitions).is_err() {
+        return Err(error("the layer doesn't start with the definitions of the one below"));
+    }
+    Ok(())
+}
+
+/// What has to be proved about a layer, as a program without a proof.
+fn equations(n: Layer, definitions: Vec<Command>) -> (claims: Vec<Command>)
+    requires on_bloop(functions_of(proof::program(definitions@))),
+    ensures
+        functions_of(proof::program(claims@)) == functions_of(proof::program(definitions@)),
+        all_true(proof::program(claims@))
+            ==> is_right(functions_of(proof::program(definitions@)), n),
+{
+    let mut claims = definitions;
+    claim(&mut claims, when(n, of(n.parse, of(n.print, var(0)))), when(n, var(0)));
+    claim(&mut claims, when(n, of(n.tokenize, of(n.print, var(0)))),
+        when(n, of(n.print, var(0))));
+    claim(&mut claims, when(n, of(n.canonicalize, var(0))),
+        when(n, of(n.lift, of(n.lower, var(0)))));
+    claim(&mut claims, when(n, of(n.lower, of(n.canonicalize, var(0)))),
+        when(n, of(n.lower, var(0))));
+    let answer = of(n.well_formed, of(n.canonicalize, var(0)));
+    claim(&mut claims, when(n, is_yes(answer)), when(n, after_bit(true, empty())));
+    let answer = of(WELL_FORMED, of(n.lower, var(0)));
+    claim(&mut claims, when(n, is_yes(answer)), when(n, after_bit(true, empty())));
+    proof {
+        let p = proof::program(claims@);
+        assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
+        assert(states(p, printed_is_text(n).0, printed_is_text(n).1));
+        assert(states(p, lift_undoes_lower(n).0, lift_undoes_lower(n).1));
+        assert(states(p, canonical_is_same(n).0, canonical_is_same(n).1));
+        assert(states(p, canonical_is_well_formed(n).0, canonical_is_well_formed(n).1));
+        assert(states(p, lowered_is_program(n).0, lowered_is_program(n).1));
+    }
+    claims
+}
+
 /// A layer whose equations are proved.
 pub struct ProvedLayer {
     runner: Runner,
@@ -557,33 +601,24 @@ impl ProvedLayer {
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
-        let n = layer;
-        if has_answers(grammar::definitions().as_slice(), &definitions).is_err() {
-            return Err(error("the layer doesn't start with the definitions of the one below"));
-        }
+        starts_below(definitions.as_slice())?;
         let runner = Runner::new(definitions.as_slice())?;
-        let mut claims = definitions;
-        claim(&mut claims, when(n, of(n.parse, of(n.print, var(0)))), when(n, var(0)));
-        claim(&mut claims, when(n, of(n.tokenize, of(n.print, var(0)))),
-            when(n, of(n.print, var(0))));
-        claim(&mut claims, when(n, of(n.canonicalize, var(0))),
-            when(n, of(n.lift, of(n.lower, var(0)))));
-        claim(&mut claims, when(n, of(n.lower, of(n.canonicalize, var(0)))),
-            when(n, of(n.lower, var(0))));
-        let answer = of(n.well_formed, of(n.canonicalize, var(0)));
-        claim(&mut claims, when(n, is_yes(answer)), when(n, after_bit(true, empty())));
-        let answer = of(WELL_FORMED, of(n.lower, var(0)));
-        claim(&mut claims, when(n, is_yes(answer)), when(n, after_bit(true, empty())));
+        let claims = equations(layer, definitions);
         check_claims(claims.as_slice(), proof)?;
-        proof {
-            let p = proof::program(claims@);
-            assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
-            assert(states(p, printed_is_text(n).0, printed_is_text(n).1));
-            assert(states(p, lift_undoes_lower(n).0, lift_undoes_lower(n).1));
-            assert(states(p, canonical_is_same(n).0, canonical_is_same(n).1));
-            assert(states(p, canonical_is_well_formed(n).0, canonical_is_well_formed(n).1));
-            assert(states(p, lowered_is_program(n).0, lowered_is_program(n).1));
-        }
+        Ok(ProvedLayer { runner, layer })
+    }
+
+    /// The same for a proof in the binary format, as the bytes of a file. That is read a
+    /// command at a time.
+    pub fn from_bytes(layer: Layer, definitions: Vec<Command>, proof: &[u8])
+        -> (r: Result<ProvedLayer>)
+        ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
+            && c.functions() == functions_of(proof::program(definitions@)),
+    {
+        starts_below(definitions.as_slice())?;
+        let runner = Runner::new(definitions.as_slice())?;
+        let claims = equations(layer, definitions);
+        check_claims_in(claims.as_slice(), Packed::new(proof)?)?;
         Ok(ProvedLayer { runner, layer })
     }
 
@@ -670,8 +705,10 @@ impl ProvedLayer {
             r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).has_reading(text@),
             r != Err::<Vec<Command>, Wrong>(Wrong::Lowered),
     {
-        let proof = running(decode_bytes(proof))?;
-        self.verify(text, proof)
+        let bits = running(Packed::new(proof))?;
+        let bloop = self.read(text)?;
+        running(check_claims_in(bloop.as_slice(), bits))?;
+        Ok(bloop)
     }
 }
 

@@ -1,8 +1,8 @@
 //! How long the complete check of a text takes, and its parts.
 
 use bloop::Command;
-use bloop_proofs::{ascii, proved_ascii, proved_ascii_by};
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use bloop_proofs::{ascii, proved_ascii, proved_ascii_from};
+use criterion::{Criterion, criterion_group, criterion_main};
 
 const SMALL: &str = include_str!("../../ascii/tests/examples/append_associative.txt");
 
@@ -12,13 +12,8 @@ fn proved(c: &mut Criterion) {
     // To make the proof about canonical ASCII and check it, and only to check it.
     group.bench_function("build", |b| b.iter(|| proved_ascii().unwrap()));
     let proof = ascii::prove();
-    group.bench_function("load", |b| {
-        b.iter_batched(
-            || proof.clone(),
-            |proof| proved_ascii_by(proof).unwrap(),
-            BatchSize::LargeInput,
-        );
-    });
+    let packed = bloop::pack(&bloop::encode(&proof));
+    group.bench_function("load", |b| b.iter(|| proved_ascii_from(&packed).unwrap()));
 
     // Then to verify a text. The claims are what that proof states, with all the
     // definitions of the layer.

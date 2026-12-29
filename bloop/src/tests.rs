@@ -812,3 +812,18 @@ fn leaps_that_need_the_second_argument_are_not_given_up() {
     let steps = memo.leaps.steps;
     assert!(steps < count, "{steps} steps for {count} bits");
 }
+
+#[test]
+fn shared_work_is_done_once_however_long_it_is() {
+    // This calls itself twice with the same argument. Without remembering calls, that
+    // would double the work with each bit. With so many, most are forgotten again.
+    let mut s = Store::new();
+    let twice = || call(0, call(1, var(0), e()), call(1, var(0), e()));
+    let and = [e(), var(1), var(1)];
+    let both = [bits("1", e()), twice(), twice()];
+    let defs = [and, both].map(|bodies| bodies.each_ref().map(|t| s.add(t)));
+    let long = Term::literal((0..300_000).map(|i| i % 3 == 0).collect());
+    let t = s.add(&call(1, long, e()));
+    let value = normalize(&mut s, &defs, &mut Memo::new(), t);
+    assert_eq!(value, s.add(&bits("1", e())));
+}

@@ -17,7 +17,7 @@
 
 use crate::leap::{LENGTHS, Leap, Leaps, Part};
 use crate::store::{Call, Id, Moved, Node, Store};
-use crate::table::{Key, Table};
+use crate::table::{Key, Recent, Table};
 #[cfg(verus_only)]
 use crate::{language::*, proof::with_bits, leap::*, rules::*, soundness::valid_functions, store::no_variables, unfolding::*};
 #[cfg(not(verus_only))]
@@ -37,8 +37,9 @@ pub type Def = [Id; 3];
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Memo {
-    /// For calls `fN a b` of normal terms.
-    calls: Table<Call, Id>,
+    /// For calls `fN a b` of normal terms. A long string has a call for each bit, most
+    /// of which never come again, so this only has recent ones.
+    calls: Recent<Call, Id>,
     /// For calls outside any body, so that a shared subterm of the term
     /// being normalized is evaluated once.
     terms: Table<Id, Id>,
@@ -49,7 +50,7 @@ impl Memo {
     pub fn new() -> (memo: Memo)
         ensures forall|store: Store, fs: Functions| #[trigger] memo.ok(store, fs),
     {
-        Memo { calls: Table::new(), terms: Table::new(), leaps: Leaps::new() }
+        Memo { calls: Recent::new(), terms: Table::new(), leaps: Leaps::new() }
     }
 
     pub closed spec fn tables_ok(self) -> bool {
@@ -115,17 +116,12 @@ impl Memo {
         }
     }
 
-    /// Forgets the normal forms of calls if there are many. Those of short
-    /// strings would otherwise pile up forever, since a collection keeps them.
-    /// This is only for between normalizations: one may rely on remembering
-    /// its own calls to finish in reasonable time.
+    /// Forgets leaps if there are many. This is only for between normalizations: one may
+    /// rely on remembering its own to finish in reasonable time.
     pub fn limit(&mut self)
         ensures forall|store: Store, fs: Functions| old(self).ok(store, fs)
             ==> #[trigger] final(self).ok(store, fs),
     {
-        if self.calls.len() > 1 << 16 {
-            self.calls.clear();
-        }
         self.leaps.limit();
     }
 
@@ -691,6 +687,19 @@ impl<'a> Machine<'a> {
     /// Whether only the stack, and what it copies, may have changed at the end.
     #[verifier::prophetic]
     spec fn same_data(self, before: Machine<'a>) -> bool {
+        self.same_but_copies(before) && self.copies_as(before, before.copies@.len() as int)
+    }
+
+    /// Whether the first n copies are the same.
+    spec fn copies_as(self, before: Machine<'a>, n: int) -> bool {
+        &&& n <= before.copies@.len()
+        &&& n <= self.copies@.len()
+        &&& forall|i: int| 0 <= i < n ==> #[trigger] self.copies@[i] == before.copies@[i]
+    }
+
+    /// Whether only the stack, and what it copies, may have changed.
+    #[verifier::prophetic]
+    spec fn same_but_copies(self, before: Machine<'a>) -> bool {
         &&& self.end() == before.end()
         &&& self.at_store() == before.at_store()
         &&& self.defs@ == before.defs@
@@ -700,8 +709,6 @@ impl<'a> Machine<'a> {
         &&& self.thunks@ == before.thunks@
         &&& self.known@.thunks == before.known@.thunks
         &&& self.known@.goal == before.known@.goal
-        &&& before.copies@.len() <= self.copies@.len()
-        &&& self.copies@.take(before.copies@.len() as int) == before.copies@
     }
 
     proof fn copies_from_grows(self, j: int, k: int)
@@ -716,7 +723,8 @@ impl<'a> Machine<'a> {
     /// Then the first k frames mean the same, if they are.
     proof fn same_frames(self, before: Machine<'a>, k: int)
         requires
-            before.stack_ok(), self.same_data(before),
+            before.stack_ok(), self.same_but_copies(before),
+            self.copies_as(before, before.copies_from(k)),
             0 <= k <= before.stack@.len(), k <= self.stack@.len(), k <= self.known@.waiting.len(),
             forall|j: int| 0 <= j < k ==> #[trigger] self.stack@[j] == before.stack@[j],
             forall|j: int| 0 <= j < k ==> #[trigger] self.known@.waiting[j] == before.known@.waiting[j],
@@ -728,6 +736,7 @@ impl<'a> Machine<'a> {
     {
         if k > 0 {
             let j = k - 1;
+            before.copies_from_grows(j, k);
             self.same_frames(before, j);
             assert(before.frame_ok(j));
             assert(self.stack@[j] == before.stack@[j]);
@@ -742,20 +751,20 @@ impl<'a> Machine<'a> {
 
     proof fn same_copied(self, before: Machine<'a>, k: int, n: int)
         requires
-            self.same_data(before), self.copies_from(k) == before.copies_from(k),
-            0 <= before.copies_from(k), before.copies_from(k) + n <= before.copies@.len(),
+            self.same_but_copies(before), self.copies_from(k) == before.copies_from(k),
+            0 <= before.copies_from(k), self.copies_as(before, before.copies_from(k) + n),
         ensures self.copied(k, n) == before.copied(k, n),
         decreases n,
     {
         if n > 0 {
             self.same_copied(before, k, n - 1);
             let i = before.copies_from(k) + n - 1;
-            assert(self.copies@.take(before.copies@.len() as int)[i] == self.copies@[i]);
+            assert(self.copies@[i] == before.copies@[i]);
         }
     }
 
     proof fn same_data_ok(self, before: Machine<'a>)
-        requires before.data_ok(), self.same_data(before),
+        requires before.data_ok(), self.same_but_copies(before),
         ensures self.data_ok(), self.fs() == before.fs(),
     {
         assert forall|e: int| 0 <= e < self.bindings@.len() implies #[trigger] self.bindings_ok(e) by {
@@ -854,13 +863,12 @@ impl<'a> Machine<'a> {
                 with_bits(leading_bits(old(self).at_store().at(t)), old(self).known@.then)),
         ensures
             final(self).ok(), final(self).wanted() == old(self).known@.then,
-            final(self).same_data(*old(self)),
+            final(self).same_but_copies(*old(self)),
             // Only the last frame may be another, which copies bits.
             forall|j: int| 0 <= j < final(self).stack@.len() ==> #[trigger] final(self).stack@[j] is Copy
                 || (j < old(self).stack@.len() && final(self).stack@[j] == old(self).stack@[j]),
     {
         let ghost (before, w) = (*self, self.known@.then);
-        self.copies.push(t);
         let count = self.stack.len();
         let mut n = 0;
         if count > 0 {
@@ -868,6 +876,25 @@ impl<'a> Machine<'a> {
                 n = m;
             }
         }
+        if n > 0 {
+            // Often the last ones are only a few bits. Those of both may fit together.
+            let end = self.copies.len();
+            proof {
+                assert(before.frame_ok(count - 1));
+                before.copies_from_grows(0, count - 1);
+                assert(end == before.copies_from(count - 1) + n);
+            }
+            if let Some(both) = self.store.both_leading(self.copies[end - 1], t) {
+                let ghost s = self.copies@[end - 1];
+                self.copies[end - 1] = both;
+                proof {
+                    self.known@.waiting = self.known@.waiting.drop_last().push(w);
+                    self.copied_together(before, s, t, w, n as int);
+                }
+                return;
+            }
+        }
+        self.copies.push(t);
         if n > 0 && n < usize::MAX {
             self.stack[count - 1] = Frame::Copy(n + 1);
             proof { self.known@.waiting = self.known@.waiting.drop_last().push(w); }
@@ -878,7 +905,7 @@ impl<'a> Machine<'a> {
         proof {
             let last = self.stack@.len() - 1;
             let (lead, n) = (leading_bits(self.at_store().at(t)), n as int);
-            assert(self.copies@.take(before.copies@.len() as int) =~= before.copies@);
+            before.copies_from_grows(last, before.stack@.len() as int);
             self.same_frames(before, last);
             self.same_data_ok(before);
             if n > 0 && n < usize::MAX {
@@ -897,6 +924,48 @@ impl<'a> Machine<'a> {
             }
             assert(self.frame_ok(last));
             assert(self.copies_from(last + 1) == self.copies@.len());
+        }
+    }
+
+    /// Joining the last piece that a frame copies with one more is as good as adding that.
+    proof fn copied_together(self, before: Machine<'a>, s: Id, t: Id, w: Term, n: int)
+        requires
+            before.ok(), before.at_store().has(t), self.same_but_copies(before), n > 0,
+            before.stack@.len() > 0, before.stack@.last() matches Frame::Copy(m) && m == n,
+            reaches(before.fs(), before.wanted(),
+                with_bits(leading_bits(before.at_store().at(t)), w)),
+            before.copies@.len() > 0, s == before.copies@.last(),
+            self.copies@.len() == before.copies@.len(),
+            forall|i: int| 0 <= i < before.copies@.len() - 1
+                ==> #[trigger] self.copies@[i] == before.copies@[i],
+            self.at_store().has(self.copies@.last()),
+            leading_bits(self.at_store().at(self.copies@.last()))
+                == leading_bits(before.at_store().at(s)) + leading_bits(before.at_store().at(t)),
+            self.stack@ == before.stack@,
+            self.known@.waiting == before.known@.waiting.drop_last().push(w),
+        ensures self.ok(), self.wanted() == w,
+    {
+        let last = self.stack@.len() - 1;
+        let end = before.copies@.len() - 1;
+        let lead = leading_bits(before.at_store().at(t));
+        assert(before.frame_ok(last));
+        before.copies_from_grows(0, last);
+        before.copies_from_grows(last, last + 1);
+        assert(before.copies_from(last + 1) == before.copies_from(last) + n);
+        self.same_frames(before, last);
+        self.same_data_ok(before);
+        self.same_copied(before, last, n - 1);
+        let bits = before.copied(last, n);
+        assert(self.copied(last, n) =~= bits + lead);
+        crate::store::bits_twice(bits, lead, w);
+        reaches_after_bits(self.fs(), bits, before.known@.waiting[last], with_bits(lead, w));
+        reaches_further(self.fs(), self.wanted_by(last),
+            with_bits(bits, before.known@.waiting[last]), with_bits(bits + lead, w));
+        assert(self.frame_ok(last));
+        assert(self.copies_from(last + 1) == self.copies@.len());
+        assert forall|i: int| 0 <= i < self.copies@.len()
+            implies self.at_store().has(#[trigger] self.copies@[i]) by {
+            if i < end { assert(before.at_store().has(before.copies@[i])); }
         }
     }
 
@@ -2037,7 +2106,10 @@ impl<'a> Machine<'a> {
                 _ => None,
             };
             if let Some(call) = call {
-                if let Some(v) = self.memo.calls.get(&call) {
+                let ghost there = *self;
+                let known = self.memo.calls.get(&call);
+                proof { self.memo_changed(there); }
+                if let Some(v) = known {
                     proof {
                         assert(call_known(self.at_store(), self.fs(), call, v));
                         reaches_further(self.fs(), self.wanted(), whole, self.at_store().at(v));
@@ -2133,7 +2205,7 @@ impl<'a> Machine<'a> {
     /// `copy` leaves what may be dropped.
     proof fn copied_may_drop(self, before: Machine<'a>, b: int, t: int)
         requires
-            before.may_drop(b, t), self.same_data(before), self.ok(), before.ok(),
+            before.may_drop(b, t), self.same_but_copies(before), self.ok(), before.ok(),
             self.bindings@.len() == b,
             forall|j: int| 0 <= j < self.stack@.len() ==> #[trigger] self.stack@[j] is Copy
                 || (j < before.stack@.len() && self.stack@[j] == before.stack@[j]),

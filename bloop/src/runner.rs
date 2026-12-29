@@ -1,11 +1,16 @@
 //! Running functions written in Bloop.
 
 use crate::check::Checker;
-use crate::decode::error;
+use crate::claims::has_answers;
+use crate::decode::{error, is_program};
+use crate::grammar::{self, SAME, WELL_FORMED};
 use crate::{Command, Result, Tail, Term};
 #[cfg(verus_only)]
 use crate::{
+    agreement::{on_bloop, same_is, they_agree},
     check::runs_further,
+    claims::functions_in_two,
+    grammar::bloop_functions,
     language::{self, Bits, Functions, call, functions_of, value},
     proof::{self, with_bits},
     rules::{self, State},
@@ -18,18 +23,22 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Some definitions, whose functions are run by having a checker normalize
-/// calls of them.
-pub struct Runner(Checker);
+/// Some definitions, whose functions are run by having a checker normalize calls of them.
+pub struct Runner {
+    checker: Checker,
+    /// Whether they start with Bloop's own functions. What some of those compute is proved
+    /// in `agreement.rs`, so that can be done without running them.
+    on_bloop: bool,
+}
 
 impl Runner {
     /// The functions that this can run.
     pub closed spec fn functions(self) -> Functions {
-        self.0.state().functions
+        self.checker.state().functions
     }
 
     pub closed spec fn ok(self) -> bool {
-        self.0.ok()
+        self.checker.ok() && (self.on_bloop ==> on_bloop(self.checker.state().functions))
     }
 
     pub fn new(definitions: &[Command]) -> (r: Result<Runner>)
@@ -60,7 +69,22 @@ impl Runner {
             assert(all.take(i as int) =~= all);
             soundness::all_is_true(all, checker.state());
         }
-        Ok(Runner(checker))
+        // Only its first definitions matter for that.
+        let bloops = grammar::definitions();
+        let most = if definitions.len() < bloops.len() { definitions.len() } else { bloops.len() };
+        let (first, _rest) = definitions.split_at(most);
+        let on_bloop = has_answers(bloops.as_slice(), first).is_ok();
+        proof {
+            let (some, others) = (proof::program(first@), proof::program(_rest@));
+            assert(all =~= some + others);
+            functions_in_two(some, others);
+            if on_bloop {
+                let (fs, bloop) = (functions_of(all), bloop_functions());
+                assert(functions_of(some).take(bloop.len() as int) == bloop);
+                assert(fs.take(bloop.len() as int) =~= bloop);
+            }
+        }
+        Ok(Runner { checker, on_bloop })
     }
 
     /// The value of `f x e`.
@@ -71,17 +95,32 @@ impl Runner {
             r matches Ok(v) ==> v@ == call(old(self).functions(), f as nat, x@, seq![]),
     {
         let ghost (fs, bits) = (self.functions(), x@);
+        if self.on_bloop && f == SAME {
+            proof { same_is(fs, bits); }
+            return Ok(x);
+        }
+        if self.on_bloop && f == WELL_FORMED {
+            proof { they_agree(fs, bits); }
+            let mut answer = Vec::new();
+            if is_program(x.as_slice()) {
+                answer.push(true);
+                proof { assert(answer@ =~= seq![true]); }
+            } else {
+                proof { assert(answer@ =~= seq![]); }
+            }
+            return Ok(answer);
+        }
         let a = Term { bits: x, tail: Tail::E };
         let b = Term { bits: Vec::new(), tail: Tail::E };
         let t = Term { bits: Vec::new(), tail: Tail::Call(f, Box::new(a), Box::new(b)) };
-        let mut v = self.0.normalize(&t)?;
+        let mut v = self.checker.normalize_owned(t)?;
         let literal = match v.tail { Tail::E => true, _ => false };
         if !literal {
             return Err(error("a call without variables gives a literal"));
         }
         proof {
             let vars: language::Values = |n: u32| seq![];
-            self.0.has_valid_functions();
+            self.checker.has_valid_functions();
             let (s, u) = (proof::term(t), proof::term(v));
             let n = choose|n: nat| rules::unfolds_in(fs, s, u, n);
             soundness::unfolds_value(fs, s, u, n, vars);
