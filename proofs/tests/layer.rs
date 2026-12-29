@@ -2,7 +2,7 @@
 //! variants that ignore more than they say.
 
 use bloop::{Command, Eqn, Fact, Layer, ProvedLayer, Step, Term, Wrong};
-use bloop::{AND, SAME, basics, check_commands, encode};
+use bloop::{AND, SAME, basics, check_claims, check_commands, encode};
 use bloop_prove::*;
 
 /// The functions of a tiny layer. A text has one byte of comment, and then a program.
@@ -80,24 +80,37 @@ fn prove(tiny: &Tiny) -> Vec<Command> {
     prove_these(tiny, &[1, 2, 3, 4, 5])
 }
 
+/// Makes sure that a program proves these equations about a layer's functions, and not
+/// only that it's a proof of something.
+fn assert_proves(tiny: &Tiny, equations: Vec<[Term; 2]>, proof: Vec<Command>) {
+    let mut claims = tiny.definitions.clone();
+    claims.extend(equations.into_iter().map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
+    check_claims(&claims, proof).unwrap();
+}
+
 /// Makes sure that a layer satisfies every equation but this one, and that this isn't
 /// enough. So the equation doesn't follow from the other four.
 ///
 /// That it's false is proved by a program for which its sides are different strings.
-fn only_breaks(tiny: &Tiny, number: usize, program: &str, [left, right]: [&str; 2]) {
+fn only_breaks(tiny: &Tiny, number: usize, program: &str, values: [&str; 2]) {
     let others: Vec<usize> = (1..=5).filter(|&n| n != number).collect();
     let proof = prove_these(tiny, &others);
-    check_commands(proof.clone()).unwrap();
+    let equations = others.iter().map(|&n| equation(tiny, n)).collect();
+    assert_proves(tiny, equations, proof.clone());
     assert!(ProvedLayer::new(tiny.layer, tiny.definitions.clone(), proof).is_err());
 
-    assert_ne!(left, right);
-    let mut p = Prover::new(tiny.definitions.clone());
-    for (side, value) in equation(tiny, number).iter().zip([left, right]) {
-        let t = p.simp(&subst(side, &[(0, lit(program, &E))]));
-        assert_eq!(*t.r, lit(value, &E));
-        p.qed(&t);
+    // To work out both sides for one program takes no more than normalizing them.
+    assert_ne!(values[0], values[1]);
+    let sides = equation(tiny, number).map(|side| subst(&side, &[(0, lit(program, &E))]));
+    let mut proof = tiny.definitions.clone();
+    let mut equations = Vec::new();
+    for (n, (side, value)) in (0..).zip(sides.into_iter().zip(values)) {
+        let value = lit(value, &E);
+        proof.push(Command::Rewrite(Fact::Term(side.clone()), vec![Step::B], None));
+        proof.push(Command::Qed(Eqn::Thm(n), side.clone(), value.clone()));
+        equations.push([side, value]);
     }
-    check_commands(p.finish(tiny.definitions.len()).program).unwrap();
+    assert_proves(tiny, equations, proof);
 }
 
 /// A text with this comment and this bit, for a Bloop program that fits.

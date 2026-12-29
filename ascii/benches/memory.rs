@@ -16,10 +16,10 @@ fn main() {
         workloads.into_iter().map(|w| (w.name, w.program.len(), w))
     };
     peak::report(programs(workloads::checks()), |w| {
-        assert_eq!(bloop::check_bits(&w.program).is_ok(), w.is_program);
+        assert_eq!(bloop::check_bits(&w.program).is_ok(), w.should_succeed);
     });
     peak::report(programs(workloads::prints()), |w| {
-        assert_eq!(bloop_ascii::spell(&w.program).is_ok(), w.is_program);
+        assert_eq!(bloop_ascii::spell(&w.program).is_ok(), w.should_succeed);
     });
     let texts = workloads::parses().into_iter().map(|(name, text)| (name, 8 * text.len(), text));
     peak::report(texts, |text| drop(bloop_ascii::parse(text).unwrap()));

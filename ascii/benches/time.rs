@@ -11,7 +11,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 fn check(c: &mut Criterion) {
     let mut group = c.benchmark_group("check");
     for w in workloads::checks() {
-        group.bench_function(w.name, |b| b.iter(|| assert_eq!(bloop::check_bits(&w.program).is_ok(), w.is_program)));
+        group.bench_function(w.name, |b| b.iter(|| assert_eq!(bloop::check_bits(&w.program).is_ok(), w.should_succeed)));
     }
     group.finish();
 }
@@ -22,7 +22,7 @@ fn print(c: &mut Criterion) {
     group.sample_size(10);
     for w in workloads::prints() {
         group.bench_function(w.name, |b| {
-            b.iter(|| assert_eq!(bloop_ascii::spell(&w.program).is_ok(), w.is_program));
+            b.iter(|| assert_eq!(bloop_ascii::spell(&w.program).is_ok(), w.should_succeed));
         });
     }
     group.finish();

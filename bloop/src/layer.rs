@@ -578,8 +578,9 @@ impl ProvedLayer {
         self.ok() && self.functions() == before.functions() && self.layer() == before.layer()
     }
 
-    /// Whether a text is that of any program of this layer.
-    pub open spec fn reads(self, text: Seq<u8>) -> bool {
+    /// Whether a text is that of any program of this layer. Even then, `read` may refuse
+    /// it, if the program isn't lowered to a whole Bloop program.
+    pub open spec fn has_reading(self, text: Seq<u8>) -> bool {
         has_reading(self.functions(), self.layer(), bits_in(text))
     }
 
@@ -629,7 +630,7 @@ impl ProvedLayer {
         ensures
             final(self).same(*old(self)),
             r matches Ok(bloop) ==> old(self).says(text@, proof::program(bloop@)),
-            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).has_reading(text@),
     {
         let read = read_text(&mut self.runner, self.layer, text);
         proof {
@@ -657,7 +658,7 @@ impl ProvedLayer {
             r is Ok ==> exists|bloop: Program|
                 #[trigger] old(self).says(text@, bloop)
                 && all_true(bloop) && follows_rules(bloop),
-            r == Err::<(), Wrong>(Wrong::Text) ==> !old(self).reads(text@),
+            r == Err::<(), Wrong>(Wrong::Text) ==> !old(self).has_reading(text@),
     {
         let bloop = self.read(text)?;
         running(check_commands(bloop))
@@ -678,7 +679,7 @@ impl ProvedLayer {
                 &&& all_true(bloop)
                 &&& proves(proof::program(proof@), bloop)
             },
-            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).has_reading(text@),
     {
         let bloop = self.read(text)?;
         running(check_claims(bloop.as_slice(), proof))?;
@@ -697,7 +698,7 @@ impl ProvedLayer {
                 &&& all_true(bloop)
                 &&& exists|p: Program| language::holds(proof@, #[trigger] encode(p)) && proves(p, bloop)
             },
-            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).has_reading(text@),
     {
         let proof = running(decode_bytes(proof))?;
         self.verify(text, proof)
