@@ -802,7 +802,7 @@ fn last_uses_in<S: Source>(bits: S) -> Vec<u32> {
 
 /// The theorems that no command after this one cites, of those that it cites or makes.
 #[verifier::external_body]
-fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> Vec<u32> {
+fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> [Option<u32>; 4] {
     crate::uses::no_longer_cited(command, number, made, last)
 }
 
@@ -871,14 +871,16 @@ impl Checking {
         }
         let done = no_longer_cited(command, self.count, made, &self.last);
         let mut i = 0;
-        while i < done.len()
+        while i < 4
             invariant
                 self.checker.ok(), rules::runs(start, self.program@, self.checker.state()),
                 self.program@ == old(self).program@.push(proof::command(*command)),
                 self.count == old(self).count,
-            decreases done@.len() - i,
+            decreases 4 - i,
         {
-            self.checker.forget(done[i]);
+            if let Some(theorem) = done[i] {
+                self.checker.forget(theorem);
+            }
             i += 1;
         }
         // Only for errors, and for what to forget.
@@ -936,8 +938,9 @@ pub fn check_commands(commands: Vec<Command>) -> (r: Result<()>)
     Ok(())
 }
 
-/// Checks a program, reading a command at a time. So it takes no more memory than what
-/// the checker has to remember.
+/// Checks a program, reading a command at a time. So how much memory this takes depends
+/// on what the checker has to remember at once, and only a little on how long the program
+/// is: for each theorem, there are a few bytes to say where it is, if it isn't forgotten.
 fn check_source<S: Source>(bits: S) -> (r: Result<()>)
     ensures r is Ok ==> exists|program: language::Program|
         #[trigger] language::encode(program) == bits.all() && follows_rules(program) && all_true(program),

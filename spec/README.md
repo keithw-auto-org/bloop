@@ -106,6 +106,10 @@ the same tokens. It promises this:
 > canonical form, which is one of them. What is printed for
 > the program is a text of it as well.
 
+`says_one_thing` says the core of this about texts and programs alone, without any code
+that reads them: a text is that of some program of the layer exactly if there is one
+Bloop program that it says, and only that one.
+
 The proof of what is stated can be in the text itself (`check`), or a separate program
 (`verify`). In either case:
 

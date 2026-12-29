@@ -42,15 +42,10 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| format!("{path}: {e}"))
 }
 
-fn read_program(path: &str) -> Result<Vec<Command>, String> {
-    let bytes = read(path)?;
-    let program = if is_text(path) {
-        let text = String::from_utf8(bytes).map_err(|e| e.to_string());
-        text.and_then(|text| bloop_ascii::parse(&text))
-    } else {
-        bloop::decode_bytes(&bytes)
-    };
-    program.map_err(|e| format!("{path}: {e}"))
+/// A program in canonical ASCII.
+fn read_text(path: &str) -> Result<Vec<Command>, String> {
+    let text = String::from_utf8(read(path)?).map_err(|e| e.to_string());
+    text.and_then(|text| bloop_ascii::parse(&text)).map_err(|e| format!("{path}: {e}"))
 }
 
 fn export(path: &str) -> Result<String, String> {
@@ -68,7 +63,7 @@ fn export(path: &str) -> Result<String, String> {
 /// Canonical ASCII as a layer, with the proof in a file.
 fn proved_by_file(path: &str) -> Result<ProvedLayer, String> {
     let layer = if is_text(path) {
-        proved_ascii_by(read_program(path)?)
+        proved_ascii_by(read_text(path)?)
     } else {
         proved_ascii_from(&read(path)?)
     };

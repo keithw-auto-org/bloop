@@ -45,6 +45,15 @@ impl Runner {
         ensures r matches Ok(runner) ==> runner.ok()
             && runner.functions() == functions_of(proof::program(definitions@)),
     {
+        Runner::with(definitions, starts_with_bloop(definitions))
+    }
+
+    /// The same, if it's known whether the definitions start with Bloop's own.
+    pub fn with(definitions: &[Command], known: bool) -> (r: Result<Runner>)
+        requires known ==> on_bloop(functions_of(proof::program(definitions@))),
+        ensures r matches Ok(runner) ==> runner.ok()
+            && runner.functions() == functions_of(proof::program(definitions@)),
+    {
         let mut checker = Checker::new();
         let ghost (start, all) = (checker.state(), proof::program(definitions@));
         let count = definitions.len();
@@ -69,22 +78,15 @@ impl Runner {
             assert(all.take(i as int) =~= all);
             soundness::all_is_true(all, checker.state());
         }
-        // Only its first definitions matter for that.
-        let bloops = grammar::definitions();
-        let most = if definitions.len() < bloops.len() { definitions.len() } else { bloops.len() };
-        let (first, _rest) = definitions.split_at(most);
-        let on_bloop = has_answers(bloops.as_slice(), first).is_ok();
-        proof {
-            let (some, others) = (proof::program(first@), proof::program(_rest@));
-            assert(all =~= some + others);
-            functions_in_two(some, others);
-            if on_bloop {
-                let (fs, bloop) = (functions_of(all), bloop_functions());
-                assert(functions_of(some).take(bloop.len() as int) == bloop);
-                assert(fs.take(bloop.len() as int) =~= bloop);
-            }
-        }
-        Ok(Runner { checker, on_bloop })
+        Ok(Runner { checker, on_bloop: known })
+    }
+
+    /// Whether the functions start with Bloop's own.
+    pub fn is_on_bloop(&self) -> (yes: bool)
+        requires self.ok(),
+        ensures yes ==> on_bloop(self.functions()),
+    {
+        self.on_bloop
     }
 
     /// The value of `f x e`.
@@ -136,6 +138,29 @@ impl Runner {
         std::mem::swap(&mut bits, &mut v.bits);
         Ok(bits)
     }
+}
+
+/// Whether some definitions start with Bloop's own.
+pub fn starts_with_bloop(definitions: &[Command]) -> (yes: bool)
+    ensures yes ==> on_bloop(functions_of(proof::program(definitions@))),
+{
+    // Only the first ones matter for that.
+    let bloops = grammar::definitions();
+    let most = if definitions.len() < bloops.len() { definitions.len() } else { bloops.len() };
+    let (first, _rest) = definitions.split_at(most);
+    let yes = has_answers(bloops.as_slice(), first).is_ok();
+    proof {
+        let all = proof::program(definitions@);
+        let (some, others) = (proof::program(first@), proof::program(_rest@));
+        assert(all =~= some + others);
+        functions_in_two(some, others);
+        if yes {
+            let (fs, bloop) = (functions_of(all), bloop_functions());
+            assert(functions_of(some).take(bloop.len() as int) == bloop);
+            assert(fs.take(bloop.len() as int) =~= bloop);
+        }
+    }
+    yes
 }
 
 proof fn value_after_bits(fs: Functions, bits: Bits, t: language::Term, vars: language::Values)

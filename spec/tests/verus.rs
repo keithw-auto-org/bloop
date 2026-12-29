@@ -99,7 +99,7 @@ fn the_proofs_assume_nothing() {
         // a later command would fail, or the program would stop.
         // Which theorems the checker can forget. Forgetting one can only make a later
         // command fail.
-        "fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> Vec<u32>",
+        "fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> [Option<u32>; 4]",
         "fn no_such_claim(i: usize) -> String", // The text of an error message.
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
         // Whether a leap would repeat work, and whether an argument may be

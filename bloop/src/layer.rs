@@ -49,19 +49,19 @@
 //! program has no other meaning than the one that lowering it gives.
 
 use crate::check::check_commands;
-use crate::claims::{check_claims, check_claims_in, has_answers};
-use crate::grammar::{self, AND, WELL_FORMED, after_bit, call, empty, of, var};
+use crate::claims::{check_claims, check_claims_in};
+use crate::grammar::{AND, SAME, WELL_FORMED, after_bit, call, empty, of, var};
 use crate::decode::{Packed, bits_of, decode, error};
 #[cfg(verus_only)]
 use crate::decode::Source;
-use crate::runner::Runner;
+use crate::runner::{Runner, starts_with_bloop};
 use crate::{Command, Eqn, Result, Term};
 #[cfg(verus_only)]
 use crate::{
-    agreement::{is_program, they_agree},
+    agreement::{and_is, is_program, on_bloop, same_is, they_agree},
     check::follows_rules,
     claims::{answers, states_push},
-    grammar::{bloop_functions, one},
+    grammar::one,
     language::{
         self, Bits, Functions, Program, Values, all_true, bits_in, encode,
         functions_of, is_true, states, value,
@@ -195,6 +195,17 @@ pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
         },
 {
     let program = guess(runner, n, text)?;
+    if runner.is_on_bloop() && n.well_formed == WELL_FORMED && n.lower == SAME {
+        // Its programs are Bloop programs. So decoding this says all at once.
+        proof {
+            they_agree(runner.functions(), program@);
+            same_is(runner.functions(), program@);
+        }
+        return match decode(program.as_slice()) {
+            Ok(bloop) => Ok((program, bloop)),
+            Err(_) => Err(Wrong::Text),
+        };
+    }
     let well_formed = running(runner.call(n.well_formed, copy(&program)))?;
     if well_formed.len() == 0 {
         return Err(Wrong::Text);
@@ -335,11 +346,6 @@ spec fn lowered_is_program(n: Layer) -> (language::Term, language::Term) {
     when_well_formed(n, is_yes, yes)
 }
 
-/// Whether the functions start with those of Bloop itself, the layer below.
-spec fn on_bloop(fs: Functions) -> bool {
-    crate::unfolding::has_more(fs, bloop_functions())
-}
-
 spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
     is_true(fs, sides.0, sides.1)
 }
@@ -353,13 +359,6 @@ spec fn is_right(fs: Functions, n: Layer) -> bool {
 }
 
 // -------------------------------------------------- What those equations mean
-
-proof fn and_is(fs: Functions, x: Bits, y: Bits)
-    requires on_bloop(fs),
-    ensures language::call(fs, AND as nat, x, y) == if x.len() == 0 { seq![] } else { y },
-{
-    assert(fs.take(bloop_functions().len() as int)[0] == fs[0]);
-}
 
 /// The value of an equation's sides for a program.
 spec fn with(program: Bits) -> Values {
@@ -518,16 +517,6 @@ fn when(n: Layer, t: Term) -> (r: Term)
     call(AND, of(n.well_formed, var(0)), t)
 }
 
-/// Makes sure that a layer's definitions start with those of the one below.
-fn starts_below(definitions: &[Command]) -> (r: Result<()>)
-    ensures r is Ok ==> on_bloop(functions_of(proof::program(definitions@))),
-{
-    if has_answers(grammar::definitions().as_slice(), definitions).is_err() {
-        return Err(error("the layer doesn't start with the definitions of the one below"));
-    }
-    Ok(())
-}
-
 /// What has to be proved about a layer, as a program without a proof.
 fn equations(n: Layer, definitions: Vec<Command>) -> (claims: Vec<Command>)
     requires on_bloop(functions_of(proof::program(definitions@))),
@@ -579,6 +568,31 @@ impl ProvedLayer {
         self.layer
     }
 
+    /// The point of it all: a text has a reading exactly if there is one Bloop program that
+    /// it says, and only that one. This is about texts and programs alone, whether a
+    /// computer has enough time and memory to find it or not.
+    pub proof fn says_one_thing(self, text: Seq<u8>)
+        requires self.ok(),
+        ensures
+            self.has_reading(text) <==> exists|bloop: Program| #[trigger] self.says(text, bloop),
+            forall|a: Program, b: Program| #[trigger] self.says(text, a) && #[trigger] self.says(text, b)
+                ==> a == b,
+    {
+        let (fs, n, bits) = (self.functions(), self.layer(), bits_in(text));
+        if self.has_reading(text) {
+            let program = choose|program: Bits| is_text_of(fs, n, bits, program);
+            lowering_gives_program(fs, n, program);
+            let bloop = choose|p: Program| run(fs, n.lower, program) == #[trigger] encode(p)
+                && proof::has_paths(p);
+            read_is_said(fs, n, bits, program, bloop);
+            assert(self.says(text, bloop));
+        }
+        assert forall|a: Program, b: Program| #[trigger] self.says(text, a)
+            && #[trigger] self.says(text, b) implies a == b by {
+            crate::unambiguous::unambiguous(a, b);
+        }
+    }
+
     /// Whether this is the same layer. Reading a text changes what is remembered.
     pub open spec fn same(self, before: ProvedLayer) -> bool {
         self.ok() && self.functions() == before.functions() && self.layer() == before.layer()
@@ -601,8 +615,10 @@ impl ProvedLayer {
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
-        starts_below(definitions.as_slice())?;
-        let runner = Runner::new(definitions.as_slice())?;
+        if !starts_with_bloop(definitions.as_slice()) {
+            return Err(error("the layer doesn't start with the definitions of the one below"));
+        }
+        let runner = Runner::with(definitions.as_slice(), true)?;
         let claims = equations(layer, definitions);
         check_claims(claims.as_slice(), proof)?;
         Ok(ProvedLayer { runner, layer })
@@ -615,8 +631,10 @@ impl ProvedLayer {
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
-        starts_below(definitions.as_slice())?;
-        let runner = Runner::new(definitions.as_slice())?;
+        if !starts_with_bloop(definitions.as_slice()) {
+            return Err(error("the layer doesn't start with the definitions of the one below"));
+        }
+        let runner = Runner::with(definitions.as_slice(), true)?;
         let claims = equations(layer, definitions);
         check_claims_in(claims.as_slice(), Packed::new(proof)?)?;
         Ok(ProvedLayer { runner, layer })

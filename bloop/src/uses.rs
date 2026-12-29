@@ -6,6 +6,10 @@
 use crate::decode::Source;
 use crate::Command;
 
+/// The number of a command, for what isn't forgotten. There can be more commands than
+/// numbers, and what this many cite is just kept.
+const NEVER: u32 = u32::MAX;
+
 /// For each theorem, the last command that cites it, or the one that makes it if none
 /// does.
 #[derive(Default)]
@@ -26,7 +30,7 @@ impl Uses {
         if makes_theorem {
             self.last.push(self.command);
         }
-        self.command = self.command.wrapping_add(1);
+        self.command = self.command.saturating_add(1);
     }
 }
 
@@ -51,10 +55,18 @@ pub fn last_uses_in<S: Source>(bits: S) -> Vec<u32> {
 }
 
 /// The theorems that no command after this one cites, of those that it cites or makes.
-pub fn no_longer_cited(command: &Command, number: usize, made: usize, last: &[u32]) -> Vec<u32> {
+/// There are at most four.
+pub fn no_longer_cited(
+    command: &Command, number: usize, made: usize, last: &[u32],
+) -> [Option<u32>; 4] {
     let made = command.makes_theorem().then_some(made as u32);
-    let is_last = |n: &u32| last.get(*n as usize).is_some_and(|&last| last as usize == number);
-    command.theorems().chain(made).filter(is_last).collect()
+    let is_last = |n: &u32| {
+        last.get(*n as usize).is_some_and(|&last| last != NEVER && last as usize == number)
+    };
+    let mut done = [None; 4];
+    let theorems = command.theorems().chain(made).filter(is_last);
+    done.iter_mut().zip(theorems).for_each(|(done, n)| *done = Some(n));
+    done
 }
 
 /// Goes over a program, and only looks at which theorems it cites.
@@ -167,6 +179,22 @@ mod tests {
                 last_uses_in(bits);
             }
         }
-        assert_eq!(no_longer_cited(&program[3], 3, 2, &last), [0, 2]);
+        assert_eq!(no_longer_cited(&program[3], 3, 2, &last), [Some(0), Some(2), None, None]);
+    }
+
+    #[test]
+    fn what_more_commands_cite_than_can_be_counted_is_kept() {
+        // As if there had been almost 2^32 commands before these.
+        let mut uses = Uses { last: Vec::new(), command: NEVER - 2 };
+        uses.end(true);
+        for _ in 0..5 {
+            uses.cite(0);
+            uses.end(true);
+        }
+        assert_eq!(uses.last, [NEVER, NEVER - 1, NEVER, NEVER, NEVER, NEVER]);
+        let qed = Command::Qed(Eqn::Thm(0), Term::e(), Term::e());
+        for number in [NEVER as usize - 1, NEVER as usize, NEVER as usize + 1, 0] {
+            assert_eq!(no_longer_cited(&qed, number, 6, &uses.last), [None; 4]);
+        }
     }
 }

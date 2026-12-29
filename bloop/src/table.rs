@@ -150,21 +150,32 @@ impl<K: Key, V: Copy> Table<K, V> {
     }
 }
 
-/// How many keys each half of a `Recent` has at most.
+/// How many keys each half of a `Recent` has at first, at most.
 const RECENT: usize = 1 << 16;
+
+/// How often it can be full before it gets twice as large.
+const TIMES_FULL: u32 = 4;
 
 /// A table that only remembers what was used recently. When there's too much, it forgets
 /// what wasn't used since it was full before.
+///
+/// What is forgotten may be needed again. In a computation with many levels, that could
+/// happen at each of them, and double the work each time. So this gets larger whenever it
+/// has been full a few times. If something needs n keys at once, there is room for them
+/// after it was filled with a few times n. From then on, nothing is done twice. And if
+/// nothing is ever needed again, this has a fraction of all keys.
 #[derive(Clone)]
 #[verifier::external_derive]
 pub struct Recent<K, V> {
     new: Table<K, V>,
     old: Table<K, V>,
+    limit: usize,
+    times_full: u32,
 }
 
 impl<K: Key, V: Copy> Recent<K, V> {
     pub closed spec fn ok(self) -> bool {
-        self.new.ok() && self.old.ok()
+        self.new.ok() && self.old.ok() && self.times_full < TIMES_FULL
     }
 
     pub closed spec fn has(self, key: K, value: V) -> bool {
@@ -174,7 +185,7 @@ impl<K: Key, V: Copy> Recent<K, V> {
     pub fn new() -> (table: Recent<K, V>)
         ensures table.ok(), forall|k: K, v: V| !table.has(k, v),
     {
-        Recent { new: Table::new(), old: Table::new() }
+        Recent { new: Table::new(), old: Table::new(), limit: RECENT, times_full: 0 }
     }
 
     pub fn get(&mut self, key: &K) -> (value: Option<V>)
@@ -202,9 +213,25 @@ impl<K: Key, V: Copy> Recent<K, V> {
                 ==> old(self).has(k, v) || (k == key && v == value),
     {
         self.new.insert(key, value);
-        if self.new.len() >= RECENT {
+        if self.new.len() >= self.limit {
             std::mem::swap(&mut self.new, &mut self.old);
             self.new.clear();
+            self.times_full += 1;
+            if self.times_full >= TIMES_FULL {
+                self.times_full = 0;
+                self.limit = self.limit.saturating_mul(2);
+            }
+        }
+    }
+
+    /// Forgets everything if this got larger, to start again.
+    pub fn restart(&mut self)
+        ensures
+            old(self).ok() ==> final(self).ok(),
+            forall|k: K, v: V| #[trigger] final(self).has(k, v) ==> old(self).has(k, v),
+    {
+        if self.limit > RECENT {
+            *self = Recent::new();
         }
     }
 
@@ -242,5 +269,44 @@ impl<K: Key, V: Copy> Table<K, V> {
     /// All keys, with their values.
     pub fn iter(&self) -> impl Iterator<Item = (K, V)> {
         self.keys.iter().copied().zip(self.values.iter().copied())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Pair, Store};
+    use crate::Term;
+
+    #[test]
+    fn recent_keys_get_room_when_they_are_needed() {
+        // This needs more keys at once than there is room for at first, again and again. If
+        // the room never grew, it wouldn't find a single one.
+        let mut store = Store::new();
+        let id = |n: usize, store: &mut Store| {
+            store.add(&Term::literal((0..20).map(|i| n >> i & 1 == 1).collect()))
+        };
+        let count = 3 * RECENT;
+        let ids: Vec<_> = (0..count).map(|n| id(n, &mut store)).collect();
+        let mut recent: Recent<Pair, usize> = Recent::new();
+        let mut missing = Vec::new();
+        for _ in 0..12 {
+            missing.push(0);
+            for (n, &id) in ids.iter().enumerate() {
+                match recent.get(&Pair(id, id)) {
+                    Some(value) => assert_eq!(value, n),
+                    None => {
+                        *missing.last_mut().unwrap() += 1;
+                        recent.insert(Pair(id, id), n);
+                    }
+                }
+            }
+        }
+        assert_eq!(missing.last(), Some(&0), "{missing:?}");
+        assert!(missing.iter().sum::<usize>() < 8 * count, "{missing:?}");
+        // What is only used once doesn't take much room.
+        let mut recent: Recent<Pair, usize> = Recent::new();
+        ids.iter().for_each(|&id| recent.insert(Pair(id, id), 0));
+        assert!(recent.new.len() + recent.old.len() <= 2 * RECENT);
     }
 }

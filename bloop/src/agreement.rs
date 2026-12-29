@@ -77,7 +77,7 @@ pub proof fn same_is(fs: Functions, x: Bits)
     }
 }
 
-proof fn and_is(fs: Functions, x: Bits, y: Bits)
+pub proof fn and_is(fs: Functions, x: Bits, y: Bits)
     requires on_bloop(fs),
     ensures call(fs, AND as nat, x, y) == if x.len() == 0 { seq![] } else { y },
 {

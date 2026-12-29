@@ -37,7 +37,7 @@ pub type Def = [Id; 3];
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Memo {
-    /// For calls `fN a b` of normal terms. A long string has a call for each bit, most
+    /// For calls `fN a b` of normal terms. Going over a long string makes very many, most
     /// of which never come again, so this only has recent ones.
     calls: Recent<Call, Id>,
     /// For calls outside any body, so that a shared subterm of the term
@@ -116,13 +116,13 @@ impl Memo {
         }
     }
 
-    /// Forgets leaps if there are many. This is only for between normalizations: one may
-    /// rely on remembering its own to finish in reasonable time.
+    /// Forgets leaps if there are many, and calls if one normalization needed many.
     pub fn limit(&mut self)
         ensures forall|store: Store, fs: Functions| old(self).ok(store, fs)
             ==> #[trigger] final(self).ok(store, fs),
     {
         self.leaps.limit();
+        self.calls.restart();
     }
 
     /// Updates the memo after a collection that `moved` each term, dropping
