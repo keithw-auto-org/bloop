@@ -37,20 +37,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bloop-ascii"
-version = "0.1.0"
-dependencies = [
- "bloop",
- "criterion",
-]
-
-[[package]]
 name = "bloop-proofs"
 version = "0.1.0"
 dependencies = [
  "bloop",
- "bloop-ascii",
  "bloop-prove",
+ "bloop-raw-text",
  "criterion",
 ]
 
@@ -59,7 +51,15 @@ name = "bloop-prove"
 version = "0.1.0"
 dependencies = [
  "bloop",
- "bloop-ascii",
+ "bloop-raw-text",
+]
+
+[[package]]
+name = "bloop-raw-text"
+version = "0.1.0"
+dependencies = [
+ "bloop",
+ "criterion",
 ]
 
 [[package]]

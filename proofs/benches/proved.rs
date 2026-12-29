@@ -1,27 +1,27 @@
 //! How long the complete check of a text takes, and its parts.
 
 use bloop::Command;
-use bloop_proofs::{ascii, proved_ascii, proved_ascii_from};
+use bloop_proofs::{raw_text, proved_raw_text, proved_raw_text_from};
 use criterion::{Criterion, criterion_group, criterion_main};
 
-const SMALL: &str = include_str!("../../ascii/tests/examples/append_associative.txt");
+const SMALL: &str = include_str!("../../raw-text/tests/examples/append_associative.txt");
 
 fn proved(c: &mut Criterion) {
     let mut group = c.benchmark_group("proved");
     group.sample_size(10);
-    // To make the proof about canonical ASCII and check it, and only to check it.
-    group.bench_function("build", |b| b.iter(|| proved_ascii().unwrap()));
-    let proof = ascii::prove();
+    // To make the proof about raw text and check it, and only to check it.
+    group.bench_function("build", |b| b.iter(|| proved_raw_text().unwrap()));
+    let proof = raw_text::prove();
     let packed = bloop::pack(&bloop::encode(&proof));
-    group.bench_function("load", |b| b.iter(|| proved_ascii_from(&packed).unwrap()));
+    group.bench_function("load", |b| b.iter(|| proved_raw_text_from(&packed).unwrap()));
 
     // Then to verify a text. The claims are what that proof states, with all the
     // definitions of the layer.
-    let mut layer = proved_ascii().unwrap();
-    let spell = |program: &[Command]| bloop_ascii::spell(&bloop::encode(program)).unwrap();
-    let claims = spell(&ascii::claims());
+    let mut layer = proved_raw_text().unwrap();
+    let spell = |program: &[Command]| bloop_raw_text::spell(&bloop::encode(program)).unwrap();
+    let claims = spell(&raw_text::claims());
     let malformed = format!("qed {} e e\n", "1".repeat(5000));
-    let small_proof = bloop_ascii::parse(SMALL).unwrap();
+    let small_proof = bloop_raw_text::parse(SMALL).unwrap();
     let pack = |program: &[Command]| bloop::pack(&bloop::encode(program));
     let texts = [
         ("small", SMALL, pack(&small_proof), true),

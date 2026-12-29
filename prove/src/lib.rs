@@ -729,13 +729,13 @@ fn hypothesis(f: u32, p: &Term, t: &Term, body: &Term) -> Term {
     tail.after(body.bits.clone())
 }
 
-/// A command in canonical ASCII.
+/// A command in raw text.
 fn spell(cmd: &Command) -> String {
     let program = encode(std::slice::from_ref(cmd));
-    bloop_ascii::spell(&program).expect("a command is a well-formed program")
+    bloop_raw_text::spell(&program).expect("a command is a well-formed program")
 }
 
-/// `t` in canonical ASCII.
+/// `t` in raw text.
 pub fn show(t: &Term) -> String {
     let text = spell(&Command::Define([t.clone(), E, E]));
     text.strip_prefix("define ").unwrap().strip_suffix(" e e\n").unwrap().to_string()

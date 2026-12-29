@@ -1,0 +1,24 @@
+[package]
+name = "bloop-raw-text"
+version = "0.1.0"
+edition = "2024"
+build = "build/main.rs"
+
+[dependencies]
+bloop = { path = "../bloop" }
+
+[build-dependencies]
+bloop = { path = "../bloop" }
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "time"
+harness = false
+test = true # Run each once, to see that it works.
+
+[[bench]]
+name = "memory"
+harness = false
+test = true # Run each once, to see that it works.

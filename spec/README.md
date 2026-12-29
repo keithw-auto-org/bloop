@@ -136,8 +136,9 @@ is a grammar of the binary format, written in Bloop. It's proved in `agreement.r
 this accepts exactly what the decoder in Rust does. So a text that has a reading is never
 refused for what it's lowered to.
 
-Canonical ASCII is the first layer. It ignores nothing: a text is exactly what is
-printed, and a program is what it's lowered to. So four of its functions are `same`. `ascii/lib/layer.md` explains it.
+Raw text is the first layer. It ignores nothing: a text is exactly what is
+printed, and a program is what it's lowered to. So four of its functions are `same`.
+`raw-text/lib/layer.md` explains it.
 
 ## What isn't proved yet
 
@@ -177,7 +178,7 @@ reject them. To use a newer one, change it there, the version of its macro in
 ## What has to be trusted
 
 - **What the promises say.** That is `language.rs`, and for a text also what defines
-  its layer. For canonical ASCII, that is the printer. The rules in `rules.rs`
+  its layer. For raw text, that is the printer. The rules in `rules.rs`
   don't have to be trusted, since they are proved sound.
 - **Verus, its library `vstd`, and the Z3 solver.** That includes what `vstd` says of
   Rust's own vectors, slices and sorted map.

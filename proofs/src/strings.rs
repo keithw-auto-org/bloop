@@ -2,7 +2,7 @@
 //! as rewriting rules.
 
 use bloop::Term;
-use bloop_ascii::functions::*;
+use bloop_raw_text::functions::*;
 use bloop_prove::*;
 
 pub fn app(a: &Term, b: &Term) -> Term {

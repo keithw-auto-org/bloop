@@ -15,20 +15,20 @@ jobs:
       - run: cargo test --release --locked
       # A debug build collects terms much more often, which tests that harder.
       - run: cargo test --locked
-      - name: Export the proof that canonical ASCII is a layer, and check it
+      - name: Export the proof that raw text is a layer, and check it
         run: |
-          for proof in ascii.bin ascii.bloop; do
+          for proof in raw-text.bin raw-text.bloop; do
             cargo run --release --locked -p bloop-proofs -- export $proof
             cargo run --release --locked -p bloop-proofs -- check $proof
           done
-          cargo run --release --locked -p bloop -- ascii.bin
+          cargo run --release --locked -p bloop -- raw-text.bin
       - name: Verify texts with it, with and without a proof of their own
         run: |
-          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" --with ascii.bin; }
-          ascii() { cargo run --release --locked -p bloop-ascii -- "$@"; }
-          cp ascii/tests/examples/append_associative.txt program.bloop
-          ascii to-binary program.bloop program.bin
-          ascii claims program.bloop claims.bloop
+          verify() { cargo run --release --locked -p bloop-proofs -- verify "$@" --with raw-text.bin; }
+          raw_text() { cargo run --release --locked -p bloop-raw-text -- "$@"; }
+          cp raw-text/tests/examples/append_associative.txt program.bloop
+          raw_text to-binary program.bloop program.bin
+          raw_text claims program.bloop claims.bloop
           verify program.bloop
           verify claims.bloop program.bin
           verify claims.bloop program.bloop

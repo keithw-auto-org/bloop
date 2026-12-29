@@ -1,7 +1,7 @@
 //! The tactics, on a small library: append, `and`, and reversing.
 
 use bloop::{Command, Term, check_bits, encode};
-use bloop_ascii::parse;
+use bloop_raw_text::parse;
 use bloop_prove::*;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

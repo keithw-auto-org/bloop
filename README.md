@@ -28,9 +28,9 @@ says what is proved, what isn't, and what has to be trusted.
 People read programs as text. A language for that is a *layer* on Bloop, made of a few
 functions written in Bloop. If it's proved that they fit together, the checker can also
 promise something about a text: that it's written like exactly one program, and that
-everything this states is true. The first layer is canonical ASCII, as in the example.
-[`spec/README.md`](spec/README.md) explains layers, and
-[`ascii/lib/layer.md`](ascii/lib/layer.md) this one.
+everything this states is true. The first layer is raw text, as in the example: the
+plainest way to write a Bloop program. [`spec/README.md`](spec/README.md) explains
+layers, and [`raw-text/lib/layer.md`](raw-text/lib/layer.md) this one.
 
 ## Using it
 
@@ -39,12 +39,12 @@ everything this states is true. The first layer is canonical ASCII, as in the ex
 cargo run --release -p bloop-proofs -- verify program.bloop
 
 # Convert between text and the binary format.
-cargo run --release -p bloop-ascii -- to-binary program.bloop program.bin
-cargo run --release -p bloop-ascii -- to-ascii program.bin program.bloop
+cargo run --release -p bloop-raw-text -- to-binary program.bloop program.bin
+cargo run --release -p bloop-raw-text -- to-text program.bin program.bloop
 
 # See what a text states, without its proof. Then verify that with another program,
 # whoever made it.
-cargo run --release -p bloop-ascii -- claims program.bloop claims.bloop
+cargo run --release -p bloop-raw-text -- claims program.bloop claims.bloop
 cargo run --release -p bloop-proofs -- verify claims.bloop program.bin
 
 # Check a program in the binary format. This needs nothing but the checker.
@@ -57,9 +57,9 @@ cargo run --release -p bloop -- program.bin
 | --- | --- |
 | `bloop` | The checker. It's linked with nothing but Rust's standard library |
 | `spec` | What Bloop is, formally, and a proof that its rules are sound |
-| `ascii` | Canonical ASCII, the first layer: programs as text. Its functions are written in Bloop |
+| `raw-text` | Raw text, the first layer: programs as text. Its functions are written in Bloop |
 | `prove` | A library for making proofs |
-| `proofs` | The proof in Bloop that canonical ASCII is a layer |
+| `proofs` | The proof in Bloop that raw text is a layer |
 
 `cargo test` runs the tests. `cargo test --all` also checks the proofs about the
 checker, and needs Verus.

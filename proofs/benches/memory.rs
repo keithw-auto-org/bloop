@@ -3,25 +3,25 @@
 //! top of what is there when it starts: all use the same layer, which remembers what it
 //! worked out for the parts before.
 
-#[path = "../../ascii/benches/peak/mod.rs"]
+#[path = "../../raw-text/benches/peak/mod.rs"]
 mod peak;
 
 use bloop::{Command, Eqn, Fact};
-use bloop_proofs::{ascii, proved_ascii_from};
+use bloop_proofs::{raw_text, proved_raw_text_from};
 
 fn main() {
     println!("{:<22} {:>12} {:>12}", "workload", "input", "peak heap");
-    let made = ascii::prove();
+    let made = raw_text::prove();
     let proof = bloop::pack(&bloop::encode(&made));
     // That proof as text, over a megabyte, and only what it states.
-    let spell = |program: &[Command]| bloop_ascii::spell(&bloop::encode(program)).unwrap();
-    let (text, claims) = (spell(&made), spell(&ascii::claims()));
+    let spell = |program: &[Command]| bloop_raw_text::spell(&bloop::encode(program)).unwrap();
+    let (text, claims) = (spell(&made), spell(&raw_text::claims()));
     drop(made);
 
     // To check the proof, from a file.
     let mut layer = None;
     peak::report([("load", 8 * proof.len(), ())], |()| {
-        layer = Some(proved_ascii_from(&proof).unwrap());
+        layer = Some(proved_raw_text_from(&proof).unwrap());
     });
     let mut layer = layer.unwrap();
     // The first time, as from the command line, and once more. By then it remembers

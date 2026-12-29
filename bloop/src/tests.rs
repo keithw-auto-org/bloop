@@ -1,5 +1,5 @@
 //! Unit tests of the checker's term operations and of `encode`. Tests that
-//! check whole programs, written in canonical ASCII, are in the `ascii` crate.
+//! check whole programs, written in raw text, are in the `raw-text` crate.
 
 mod encode;
 
