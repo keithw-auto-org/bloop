@@ -44,7 +44,7 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// The first equations, as many as this says, if they're true. There are three.
+/// The first equations, as many as this says, if they're true. There are four.
 fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
     let Layer { print, parse, well_formed, lower, canonicalize, lift, .. } = tiny.layer;
     let count = tiny.definitions.len();
@@ -55,6 +55,7 @@ fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
         (one(parse, &one(print, &V0)), V0),
         (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
         (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
+        (one(well_formed, &one(canonicalize, &V0)), one(well_formed, &V0)),
     ];
     for (l, r) in &all[..equations] {
         let t = p.prove(&when(l), &when(r), &[(0, 2)]);
@@ -64,7 +65,7 @@ fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
 }
 
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    prove_first(tiny, 3)
+    prove_first(tiny, 4)
 }
 
 /// Makes sure that a layer satisfies exactly the first equations, as many as this
@@ -145,6 +146,22 @@ fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
     only_satisfies(&careless, 2);
+}
+
+#[test]
+fn a_canonical_form_has_to_be_a_program() {
+    // Here the canonical form of a program that stands for nothing has no bits at all.
+    // That isn't a program, but it's lowered to nothing as well, so the first three
+    // equations hold.
+    let mut empty = honest();
+    let bodies = [E, lit("00", &V0), lit("01", &V0)];
+    empty.definitions.push(Command::Define(bodies));
+    let show_some = empty.definitions.len() as u32 - 1;
+    let shown = one(show_some, &V0);
+    empty.definitions.push(Command::Define([E, shown.clone(), shown]));
+    empty.layer.lift = show_some;
+    empty.layer.canonicalize = show_some + 1;
+    only_satisfies(&empty, 3);
 }
 
 #[test]

@@ -1,15 +1,16 @@
 //! A proof about canonical ASCII: that it's a layer.
 //!
-//! These are the three equations that every layer needs, for its own functions. See
+//! These are the four equations that every layer needs, for its own functions. See
 //! `bloop/src/layer.rs` for what they are for.
 //!
 //! ```text
 //! and (well_formed x) (parse (print x)) = and (well_formed x) x
 //! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 //! and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
+//! and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) (well_formed x)
 //! ```
 //!
-//! The second and third say little here, since the three functions in them do nothing.
+//! The others say little here, since `canonicalize`, `lower` and `lift` do nothing.
 //! The first is most of the work. It's proved that the parser undoes the printer unless
 //! that rejects its input, which it does by printing a NUL, and that it rejects exactly
 //! what isn't well-formed.
@@ -59,7 +60,8 @@ pub fn prove() -> Vec<Command> {
     let once = p.prove(&same(&V0), &V0, &[(0, 1)]);
     let twice = p.within(&same(&HOLE), &once);
     let back = p.sym(&twice);
-    for t in [&back, &twice] {
+    let still = p.within(&one(ASCII_WELL_FORMED, &HOLE), &once);
+    for t in [&back, &twice, &still] {
         let t = p.within(&and(&well_formed, &HOLE), t);
         p.qed(&t);
     }
@@ -75,7 +77,8 @@ pub fn claims() -> Vec<Command> {
     let equations = [
         [when(one(ASCII_PARSE, &one(ASCII_PRINT, &V0))), when(V0)],
         [when(once.clone()), when(same(&once))],
-        [when(same(&once)), when(once)],
+        [when(same(&once)), when(once.clone())],
+        [when(one(ASCII_WELL_FORMED, &once)), when(one(ASCII_WELL_FORMED, &V0))],
     ];
     claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims

@@ -14,7 +14,7 @@
 //!
 //! The ways back don't have to be trusted. `parse` is only a guess: the text and what
 //! is printed for the guess have to have the same tokens, which is checked for each
-//! text. Three equations have to be proved, in Bloop, for all programs P that are
+//! text. Four equations have to be proved, in Bloop, for all programs P that are
 //! well-formed:
 //!
 //! 1. `parse (print P) = P`, so a text can't be read in two ways.
@@ -22,9 +22,11 @@
 //!    what the text is lowered to, but for what `canonicalize` makes the same.
 //! 3. `lower (canonicalize P) = lower P`, so what `canonicalize` makes the same really
 //!    doesn't matter.
+//! 4. `well_formed (canonicalize P) = well_formed P`, so the canonical form of a program
+//!    is a program too.
 //!
-//! The last two together say that programs have the same canonical form exactly if they
-//! are lowered to the same.
+//! The second and third together say that programs have the same canonical form exactly
+//! if they are lowered to the same.
 //!
 //! Every layer's definitions start with the same two functions, `basics`: `and`, which
 //! the equations use to say when they have to hold, and `same`, which gives its
@@ -137,12 +139,14 @@ pub open spec fn stands_for(fs: Functions, n: Layer, program: Bits, bloop: Progr
 
 /// What a text says, in a layer that is proved right: it's written like exactly one
 /// program, and that stands for this Bloop program. The others that stand for the same
-/// are those with the same canonical form.
+/// are those with the same canonical form, which is one of them.
 pub open spec fn says(fs: Functions, n: Layer, text: Bits, bloop: Program) -> bool {
     exists|program: Bits| #[trigger] is_text_of(fs, n, text, program)
         && stands_for(fs, n, program, bloop)
         && only_reading(fs, n, text, program)
         && same_canonical_form(fs, n, program, bloop)
+        && is_well_formed(fs, n, run(fs, n.canonicalize, program))
+        && stands_for(fs, n, run(fs, n.canonicalize, program), bloop)
 }
 
 pub open spec fn only_reading(fs: Functions, n: Layer, text: Bits, program: Bits) -> bool {
@@ -297,6 +301,12 @@ spec fn canonical_is_same(n: Layer) -> (language::Term, language::Term) {
     when_well_formed(n, one(n.lower, one(n.canonicalize, x)), one(n.lower, x))
 }
 
+/// `well_formed (canonicalize x) = well_formed x`
+spec fn canonical_is_well_formed(n: Layer) -> (language::Term, language::Term) {
+    let x = language::Term::Var(0);
+    when_well_formed(n, one(n.well_formed, one(n.canonicalize, x)), one(n.well_formed, x))
+}
+
 /// Whether the functions start with the two basic ones.
 spec fn has_basics(fs: Functions) -> bool {
     crate::unfolding::has_more(fs, basic_functions())
@@ -311,7 +321,7 @@ spec fn is_right(fs: Functions, n: Layer) -> bool {
     // The equations say something about each of the others.
     &&& n.tokenize < fs.len()
     &&& holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
-    &&& holds(fs, canonical_is_same(n))
+    &&& holds(fs, canonical_is_same(n)) && holds(fs, canonical_is_well_formed(n))
 }
 
 // -------------------------------------------------- What those equations mean
@@ -367,12 +377,27 @@ proof fn canonical_stands_for_same(fs: Functions, n: Layer, program: Bits)
     and_is(fs, well_formed, run(fs, n.lower, program));
 }
 
+proof fn canonical_form_is_well_formed(fs: Functions, n: Layer, program: Bits)
+    requires is_right(fs, n), is_well_formed(fs, n, program),
+    ensures is_well_formed(fs, n, run(fs, n.canonicalize, program)),
+{
+    let (l, r) = canonical_is_well_formed(n);
+    let vars = with(program);
+    assert(value(fs, l, vars) == value(fs, r, vars));
+    reveal_with_fuel(value, 5);
+    let well_formed = run(fs, n.well_formed, program);
+    and_is(fs, well_formed, run(fs, n.well_formed, run(fs, n.canonicalize, program)));
+    and_is(fs, well_formed, well_formed);
+}
+
 /// So what was read from a text is all that it says.
 proof fn read_is_said(fs: Functions, n: Layer, text: Bits, program: Bits, bloop: Program)
     requires
         is_right(fs, n), is_text_of(fs, n, text, program), stands_for(fs, n, program, bloop),
     ensures says(fs, n, text, bloop),
 {
+    canonical_form_is_well_formed(fs, n, program);
+    canonical_stands_for_same(fs, n, program);
     assert forall|other: Bits| #[trigger] is_text_of(fs, n, text, other)
         implies other == program by {
         parsing_undoes_printing(fs, n, program);
@@ -508,12 +533,15 @@ impl ProvedLayer {
             when(n, of(n.lift, of(n.lower, var(0)))));
         claim(&mut claims, when(n, of(n.lower, of(n.canonicalize, var(0)))),
             when(n, of(n.lower, var(0))));
+        claim(&mut claims, when(n, of(n.well_formed, of(n.canonicalize, var(0)))),
+            when(n, of(n.well_formed, var(0))));
         check_claims(claims.as_slice(), proof)?;
         proof {
             let p = proof::program(claims@);
             assert(states(p, parse_undoes_print(n).0, parse_undoes_print(n).1));
             assert(states(p, lift_undoes_lower(n).0, lift_undoes_lower(n).1));
             assert(states(p, canonical_is_same(n).0, canonical_is_same(n).1));
+            assert(states(p, canonical_is_well_formed(n).0, canonical_is_well_formed(n).1));
         }
         Ok(ProvedLayer { runner, layer })
     }

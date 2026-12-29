@@ -76,12 +76,13 @@ what it ignores, and one that goes back:
 | What it ignores | `tokenize` | `canonicalize` |
 | The way back | `parse` | `lift` |
 
-The seventh is `well_formed`: which programs the layer has. Three equations have to be
+The seventh is `well_formed`: which programs the layer has. Four equations have to be
 proved, for all well-formed programs P:
 
 1. `parse (print P) = P`
 2. `canonicalize P = lift (lower P)`
 3. `lower (canonicalize P) = lower P`
+4. `well_formed (canonicalize P) = well_formed P`
 
 `ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these in
 Bloop. It checks that proof with the checker that is proved here, and what the equations
@@ -92,7 +93,7 @@ the same tokens. It promises this:
 > If it accepts a text, that is written like exactly one program of the layer, but for
 > what `tokenize` ignores. That stands for a Bloop program, and everything that this
 > states is true. The programs that stand for the same are exactly those with the same
-> canonical form.
+> canonical form, which is one of them.
 
 The proof of what is stated can be in the text itself (`check`), or a separate program
 (`verify`). In either case:
