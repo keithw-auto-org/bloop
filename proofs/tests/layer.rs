@@ -6,7 +6,8 @@ use bloop::{AND, SAME, basics, check_commands, encode};
 use bloop_prove::*;
 
 /// The functions of a tiny layer. A text has one byte of comment, and then a program.
-/// That has one bit that is just for show, like a name, and then a Bloop program.
+/// That has one bit that is just for show, like a name, and then a Bloop program. As
+/// tokens, and so as what is printed, a comment is blank: all zeros.
 struct Tiny {
     definitions: Vec<Command>,
     layer: Layer,
@@ -20,17 +21,19 @@ fn tiny(canonicalize: [Term; 3]) -> Tiny {
         definitions.len() as u32 - 1
     };
     let tail = define([E, V0, V0]);
-    let without_comment = {
-        let drop = |n| (0..n).fold(V0, |t, _| one(tail, &t));
-        define([E, drop(7), drop(7)])
-    };
+    // What is left of v0 after 7 bits. So with the one before, this is after a byte.
+    let after_byte = (0..7).fold(V0, |t, _| one(tail, &t));
+    let blank = |rest: &str, t: &Term| lit(&format!("00000000{rest}"), t);
+    let tokenize = define([E, blank("", &after_byte), blank("", &after_byte)]);
+    let print = define([blank("", &E), blank("0", &V0), blank("1", &V0)]);
+    let without_comment = define([E, after_byte.clone(), after_byte]);
     let nonempty = define([E, lit("1", &E), lit("1", &E)]);
     let show = define([lit("0", &E), lit("00", &V0), lit("01", &V0)]);
     let canonicalize = define(canonicalize);
     let layer = Layer {
-        tokenize: without_comment,
-        print: SAME,
-        parse: SAME,
+        tokenize,
+        print,
+        parse: without_comment,
         well_formed: nonempty,
         lower: tail,
         canonicalize,
@@ -44,18 +47,19 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// The first equations, as many as this says, if they're true. There are four.
+/// The first equations, as many as this says, if they're true. There are five.
 fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
-    let Layer { print, parse, well_formed, lower, canonicalize, lift, .. } = tiny.layer;
+    let Layer { tokenize, print, parse, well_formed, lower, canonicalize, lift } = tiny.layer;
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
     let when = |t: &Term| call(AND, &one(well_formed, &V0), t);
     // By cases on the first two bits, which is all that these functions look at.
     let all = [
         (one(parse, &one(print, &V0)), V0),
+        (one(tokenize, &one(print, &V0)), one(print, &V0)),
         (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
         (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
-        (one(well_formed, &one(canonicalize, &V0)), one(well_formed, &V0)),
+        (one(well_formed, &one(canonicalize, &V0)), lit("1", &E)),
     ];
     for (l, r) in &all[..equations] {
         let t = p.prove(&when(l), &when(r), &[(0, 2)]);
@@ -65,7 +69,7 @@ fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
 }
 
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    prove_first(tiny, 4)
+    prove_first(tiny, 5)
 }
 
 /// Makes sure that a layer satisfies exactly the first equations, as many as this
@@ -131,7 +135,7 @@ fn a_layer_cant_ignore_more_than_it_says() {
     // matters, since it's shown. So the second equation is false: a proof of it
     // can't be made, and that of the honest layer isn't about this one.
     let sneaky = tiny([E, lit("0", &V0), lit("1", &V0)]);
-    only_satisfies(&sneaky, 1);
+    only_satisfies(&sneaky, 2);
     let proofs = [prove(&honest()), sneaky.definitions.clone()];
     for proof in proofs {
         check_commands(proof.clone()).unwrap();
@@ -145,13 +149,13 @@ fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     // canonical form. But what they are lowered to isn't the same.
     let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
-    only_satisfies(&careless, 2);
+    only_satisfies(&careless, 3);
 }
 
 #[test]
 fn a_canonical_form_has_to_be_a_program() {
     // Here the canonical form of a program that stands for nothing has no bits at all.
-    // That isn't a program, but it's lowered to nothing as well, so the first three
+    // That isn't a program, but it's lowered to nothing as well, so the first four
     // equations hold.
     let mut empty = honest();
     let bodies = [E, lit("00", &V0), lit("01", &V0)];
@@ -161,7 +165,7 @@ fn a_canonical_form_has_to_be_a_program() {
     empty.definitions.push(Command::Define([E, shown.clone(), shown]));
     empty.layer.lift = show_some;
     empty.layer.canonicalize = show_some + 1;
-    only_satisfies(&empty, 3);
+    only_satisfies(&empty, 4);
 }
 
 #[test]
@@ -169,6 +173,19 @@ fn a_layer_cant_have_two_readings() {
     // Here the printer doesn't show the bit, so two programs have the same text, and
     // no parser can undo that.
     let mut hidden = honest();
-    hidden.layer.print = hidden.layer.canonicalize;
+    let zeros = lit(&"0".repeat(9), &V0);
+    hidden.definitions.push(Command::Define([E, zeros.clone(), zeros]));
+    hidden.layer.print = hidden.definitions.len() as u32 - 1;
     only_satisfies(&hidden, 0);
+}
+
+#[test]
+fn what_is_printed_has_to_be_a_text() {
+    // Here the tokens have no comment, not even a blank one. A text can still be read,
+    // but what is printed for a program isn't a text of it: its first byte would be
+    // taken for a comment.
+    let mut bare = honest();
+    bare.layer.tokenize = bare.layer.parse;
+    (bare.layer.print, bare.layer.parse) = (SAME, SAME);
+    only_satisfies(&bare, 1);
 }

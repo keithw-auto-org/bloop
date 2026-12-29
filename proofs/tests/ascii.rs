@@ -49,7 +49,7 @@ fn an_exported_proof_stands_alone() {
     let qeds: Vec<_> = program.iter().enumerate()
         .filter_map(|(i, cmd)| matches!(cmd, Command::Qed(..)).then_some(i))
         .collect();
-    assert_eq!(qeds.len(), 4);
+    assert_eq!(qeds.len(), 5);
     for (claim, i) in qeds.into_iter().enumerate() {
         let mut changed = program.clone();
         let Command::Qed(_, _, r) = &mut changed[i] else { unreachable!() };

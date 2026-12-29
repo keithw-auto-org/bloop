@@ -22,19 +22,22 @@ That leaves three functions:
 ## What is proved
 
 The proof is a Bloop program like any other, which the `proofs` crate makes. It starts
-with the definitions of these functions, and states four equations with `qed`:
+with the definitions of these functions, and states five equations with `qed`:
 
 ```
 and (well_formed x) (parse (print x)) = and (well_formed x) x
+and (well_formed x) (tokenize (print x)) = and (well_formed x) (print x)
 and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
-and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) (well_formed x)
+and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) 1
 ```
 
-`and c x` is x if c isn't empty, and otherwise nothing. So these are about programs that
-are well-formed. The first says that parsing undoes printing, so no text is that of two
-programs. The next two say that what is ignored is exactly what `canonicalize` makes the
-same, and the last that a canonical form is a program too. Those are easy here.
+`and c x` is x if c isn't empty, and otherwise nothing. So these say something about
+programs that are well-formed, and nothing about anything else. The first says that
+parsing undoes printing, so no text is that of two programs. The second says that what is
+printed is itself a text of the program. The next two say that what is ignored is exactly
+what `canonicalize` makes the same, and the last that a canonical form is a program too.
+All but the first are easy here.
 
 Every layer starts with the definitions of `and` and `same`, which are the same for all.
 

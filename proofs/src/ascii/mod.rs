@@ -1,16 +1,18 @@
 //! A proof about canonical ASCII: that it's a layer.
 //!
-//! These are the four equations that every layer needs, for its own functions. See
+//! These are the five equations that every layer needs, for its own functions. See
 //! `bloop/src/layer.rs` for what they are for.
 //!
 //! ```text
 //! and (well_formed x) (parse (print x)) = and (well_formed x) x
+//! and (well_formed x) (tokenize (print x)) = and (well_formed x) (print x)
 //! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 //! and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
-//! and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) (well_formed x)
+//! and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) 1
 //! ```
 //!
-//! The others say little here, since `canonicalize`, `lower` and `lift` do nothing.
+//! The others say little here, since `tokenize`, `canonicalize`, `lower` and `lift` do
+//! nothing.
 //! The first is most of the work. It's proved that the parser undoes the printer unless
 //! that rejects its input, which it does by printing a NUL, and that it rejects exactly
 //! what isn't well-formed.
@@ -59,12 +61,23 @@ pub fn prove() -> Vec<Command> {
     let same = |t: &Term| one(SAME, t);
     let once = p.prove(&same(&V0), &V0, &[(0, 1)]);
     let twice = p.within(&same(&HOLE), &once);
-    let back = p.sym(&twice);
+    let back_twice = p.sym(&twice);
+    let printed = one(ASCII_PRINT, &V0);
+    let printed_once = p.inst(&once, &[(0, printed)]);
+    // What is well-formed gives exactly a 1, like the test for a NUL.
     let still = p.within(&one(ASCII_WELL_FORMED, &HOLE), &once);
-    for t in [&back, &twice, &still] {
+    let still = p.within(&and(&well_formed, &HOLE), &still);
+    let clean = one(NUL_FREE, &one(ASCII_PRINT, &V0));
+    let clean_is_one = p.prove(&and(&clean, &clean), &and(&clean, &yes()), &[]);
+    let there = p.within(&and(&HOLE, &HOLE), &domain);
+    let back = p.within(&and(&HOLE, &yes()), &domain);
+    let back = p.sym(&back);
+    let is_yes = [&there, &clean_is_one, &back].into_iter().fold(still, |t, next| p.trans(&t, next));
+    for t in [&printed_once, &back_twice, &twice] {
         let t = p.within(&and(&well_formed, &HOLE), t);
         p.qed(&t);
     }
+    p.qed(&is_yes);
     p.finish(count).program
 }
 
@@ -73,12 +86,13 @@ pub fn claims() -> Vec<Command> {
     let mut claims = bloop_ascii::definitions();
     let when = |t: Term| and(&one(ASCII_WELL_FORMED, &V0), &t);
     let same = |t: &Term| one(SAME, t);
-    let once = same(&V0);
+    let (printed, once) = (one(ASCII_PRINT, &V0), same(&V0));
     let equations = [
-        [when(one(ASCII_PARSE, &one(ASCII_PRINT, &V0))), when(V0)],
+        [when(one(ASCII_PARSE, &printed)), when(V0)],
+        [when(same(&printed)), when(printed)],
         [when(once.clone()), when(same(&once))],
         [when(same(&once)), when(once.clone())],
-        [when(one(ASCII_WELL_FORMED, &once)), when(one(ASCII_WELL_FORMED, &V0))],
+        [when(one(ASCII_WELL_FORMED, &once)), when(yes())],
     ];
     claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims

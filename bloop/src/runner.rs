@@ -63,14 +63,6 @@ impl Runner {
         Ok(Runner(checker))
     }
 
-    /// How many functions there are.
-    pub fn count(&self) -> (count: usize)
-        requires self.ok(),
-        ensures count == self.functions().len(),
-    {
-        self.0.count()
-    }
-
     /// The value of `f x e`.
     pub fn call(&mut self, f: u32, x: Vec<bool>) -> (r: Result<Vec<bool>>)
         requires old(self).ok(),

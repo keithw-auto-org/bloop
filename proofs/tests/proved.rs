@@ -62,16 +62,14 @@ fn only_the_right_functions_and_proof_make_a_layer() {
     assert!(!is_accepted(|layer| layer.lower = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.canonicalize = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.lift = f::TAIL, proof()));
-    // Nothing has to be proved about `tokenize`, which says what a text is, but it has
-    // to be there.
-    assert!(is_accepted(|layer| layer.tokenize = f::TAIL, proof()));
+    assert!(!is_accepted(|layer| layer.tokenize = f::TAIL, proof()));
     assert!(!is_accepted(|layer| layer.tokenize = 1_000_000, proof()));
     // A proof that is right, and only lacks one of the equations.
-    for missing in 0..4 {
+    for missing in 0..5 {
         let mut proof = proof();
         let mut n = 0..;
         proof.retain(|c| !matches!(c, Command::Qed(..)) || n.next() != Some(missing));
-        assert_eq!(n.next(), Some(4));
+        assert_eq!(n.next(), Some(5));
         bloop::check_commands(proof.clone()).unwrap();
         assert!(!is_accepted(|_| {}, proof), "{missing}");
     }
