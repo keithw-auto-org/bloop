@@ -2,7 +2,7 @@
 //! that only that is measured, from decoding on.
 
 use bloop::{Command, Eqn, Fact, Step, Term};
-use bloop_ascii::{PRINTER, parse, print_proof};
+use bloop_ascii::{PRINTER, functions::DECIMAL, parse, print_proof};
 use std::fmt::Write;
 
 pub struct Workload {
@@ -135,8 +135,8 @@ fn rewrites(n: u32, distinct: u32) -> Vec<bool> {
     let mut src = PRINTER.to_string();
     for i in 0..n {
         let (numeral, printed) = (numeral(i % distinct), ascii(&(i % distinct).to_string()));
-        writeln!(src, "rewrite f16 {numeral} e B").unwrap();
-        writeln!(src, "qed t{i} f16 {numeral} e {printed}").unwrap();
+        writeln!(src, "rewrite f{DECIMAL} {numeral} e B").unwrap();
+        writeln!(src, "qed t{i} f{DECIMAL} {numeral} e {printed}").unwrap();
     }
     encode(&src)
 }

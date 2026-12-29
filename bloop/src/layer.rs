@@ -307,8 +307,11 @@ spec fn holds(fs: Functions, sides: (language::Term, language::Term)) -> bool {
 }
 
 spec fn is_right(fs: Functions, n: Layer) -> bool {
-    has_basics(fs) && holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
-        && holds(fs, canonical_is_same(n))
+    &&& has_basics(fs)
+    // The equations say something about each of the others.
+    &&& n.tokenize < fs.len()
+    &&& holds(fs, parse_undoes_print(n)) && holds(fs, lift_undoes_lower(n))
+    &&& holds(fs, canonical_is_same(n))
 }
 
 // -------------------------------------------------- What those equations mean
@@ -496,7 +499,6 @@ impl ProvedLayer {
             return Err(error("the layer doesn't start with the basic functions"));
         }
         let runner = Runner::new(definitions.as_slice())?;
-        // The equations say something about each of the others.
         if n.tokenize as usize >= runner.count() {
             return Err(error("a function of the layer isn't defined"));
         }

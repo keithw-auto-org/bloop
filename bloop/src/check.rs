@@ -157,7 +157,10 @@ impl Checker {
     }
 
     /// How many functions are defined.
-    pub fn count(&self) -> usize {
+    pub fn count(&self) -> (count: usize)
+        requires self.ok(),
+        ensures count == self.state().functions.len(),
+    {
         self.defs.len()
     }
 

@@ -1,5 +1,7 @@
 //! The most memory that the complete check of a text takes at once, for each of its
-//! parts. The sizes are of the files that go into it.
+//! parts. The sizes are of the files that go into it. This is what each part takes on
+//! top of what is there when it starts: all use the same layer, which remembers what it
+//! worked out for the parts before.
 
 #[path = "../../ascii/benches/peak/mod.rs"]
 mod peak;

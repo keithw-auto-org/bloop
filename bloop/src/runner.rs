@@ -64,7 +64,10 @@ impl Runner {
     }
 
     /// How many functions there are.
-    pub fn count(&self) -> usize {
+    pub fn count(&self) -> (count: usize)
+        requires self.ok(),
+        ensures count == self.functions().len(),
+    {
         self.0.count()
     }
 

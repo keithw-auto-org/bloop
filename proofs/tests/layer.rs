@@ -44,23 +44,37 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// The equations, as far as they're true.
-fn prove(tiny: &Tiny) -> Vec<Command> {
+/// The first equations, as many as this says, if they're true. There are three.
+fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
     let Layer { print, parse, well_formed, lower, canonicalize, lift, .. } = tiny.layer;
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
     let when = |t: &Term| call(AND, &one(well_formed, &V0), t);
     // By cases on the first two bits, which is all that these functions look at.
-    let equations = [
+    let all = [
         (one(parse, &one(print, &V0)), V0),
         (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
         (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
     ];
-    for (l, r) in equations {
-        let t = p.prove(&when(&l), &when(&r), &[(0, 2)]);
+    for (l, r) in &all[..equations] {
+        let t = p.prove(&when(l), &when(r), &[(0, 2)]);
         p.qed(&t);
     }
     p.finish(count).program
+}
+
+fn prove(tiny: &Tiny) -> Vec<Command> {
+    prove_first(tiny, 3)
+}
+
+/// Makes sure that a layer satisfies exactly the first equations, as many as this
+/// says, and that this isn't enough.
+fn only_satisfies(tiny: &Tiny, equations: usize) {
+    let proof = prove_first(tiny, equations);
+    check_commands(proof.clone()).unwrap();
+    assert!(ProvedLayer::new(tiny.layer, tiny.definitions.clone(), proof).is_err());
+    let more = std::panic::catch_unwind(|| prove_first(tiny, equations + 1));
+    assert!(more.is_err(), "it proved something false");
 }
 
 /// A text with this comment and this bit, for a Bloop program that fits.
@@ -116,8 +130,7 @@ fn a_layer_cant_ignore_more_than_it_says() {
     // matters, since it's shown. So the second equation is false: a proof of it
     // can't be made, and that of the honest layer isn't about this one.
     let sneaky = tiny([E, lit("0", &V0), lit("1", &V0)]);
-    let made = std::panic::catch_unwind(|| prove(&sneaky));
-    assert!(made.is_err(), "it proved something false");
+    only_satisfies(&sneaky, 1);
     let proofs = [prove(&honest()), sneaky.definitions.clone()];
     for proof in proofs {
         check_commands(proof.clone()).unwrap();
@@ -129,10 +142,9 @@ fn a_layer_cant_ignore_more_than_it_says() {
 fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     // This one says that no difference between programs matters: all have the same
     // canonical form. But what they are lowered to isn't the same.
-    let mut careless = tiny([E, lit("0", &E), lit("0", &E)]);
+    let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
-    let made = std::panic::catch_unwind(|| prove(&careless));
-    assert!(made.is_err(), "it proved something false");
+    only_satisfies(&careless, 2);
 }
 
 #[test]
@@ -141,6 +153,5 @@ fn a_layer_cant_have_two_readings() {
     // no parser can undo that.
     let mut hidden = honest();
     hidden.layer.print = hidden.layer.canonicalize;
-    let made = std::panic::catch_unwind(|| prove(&hidden));
-    assert!(made.is_err(), "it proved something false");
+    only_satisfies(&hidden, 0);
 }
