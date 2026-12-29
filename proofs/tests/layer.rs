@@ -27,7 +27,8 @@ fn tiny(canonicalize: [Term; 3]) -> Tiny {
     let tokenize = define([E, blank("", &after_byte), blank("", &after_byte)]);
     let print = define([blank("", &E), blank("0", &V0), blank("1", &V0)]);
     let without_comment = define([E, after_byte.clone(), after_byte]);
-    let nonempty = define([E, lit("1", &E), lit("1", &E)]);
+    // It doesn't matter what the answer is, as long as it isn't nothing.
+    let nonempty = define([E, lit("0", &E), lit("1101", &V0)]);
     let show = define([lit("0", &E), lit("00", &V0), lit("01", &V0)]);
     let canonicalize = define(canonicalize);
     let layer = Layer {
@@ -59,7 +60,7 @@ fn prove_these(tiny: &Tiny, equations: &[usize]) -> Vec<Command> {
         (one(tokenize, &one(print, &V0)), one(print, &V0)),
         (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
         (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
-        (one(well_formed, &one(canonicalize, &V0)), lit("1", &E)),
+        (call(AND, &one(well_formed, &one(canonicalize, &V0)), &lit("1", &E)), lit("1", &E)),
     ];
     for (l, r) in equations.iter().map(|&n| &all[n - 1]) {
         let t = p.prove(&when(l), &when(r), &[(0, 2)]);

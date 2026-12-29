@@ -29,7 +29,7 @@ and (well_formed x) (parse (print x)) = and (well_formed x) x
 and (well_formed x) (tokenize (print x)) = and (well_formed x) (print x)
 and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
-and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) 1
+and (well_formed x) (and (well_formed (canonicalize x)) 1) = and (well_formed x) 1
 ```
 
 `and c x` is x if c isn't empty, and otherwise nothing. So these say something about

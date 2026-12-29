@@ -76,15 +76,16 @@ what it ignores, and one that goes back:
 | What it ignores | `tokenize` | `canonicalize` |
 | The way back | `parse` | `lift` |
 
-The seventh is `well_formed`, which gives nothing for what isn't a program of the layer,
-and something for what is. Five equations have to be proved. They are only for programs P that are
+The seventh is `well_formed`, which says whether something is a program of the layer. As
+for any condition, nothing means no, and anything else means yes. Five equations have to be proved. They are only for programs P that are
 well-formed, and say nothing about anything else:
 
 1. `parse (print P) = P`
 2. `tokenize (print P) = print P`
 3. `canonicalize P = lift (lower P)`
 4. `lower (canonicalize P) = lower P`
-5. `well_formed (canonicalize P) = 1`
+5. `well_formed (canonicalize P)`, which as an equation is
+   `and (well_formed (canonicalize P)) 1 = 1`
 
 None is about texts in general. That a text has only one reading, and that `parse` finds
 it, follows from the first. So it's also proved that a text that is refused as such isn't

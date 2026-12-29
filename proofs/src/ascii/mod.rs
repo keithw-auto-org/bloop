@@ -8,7 +8,7 @@
 //! and (well_formed x) (tokenize (print x)) = and (well_formed x) (print x)
 //! and (well_formed x) (canonicalize x) = and (well_formed x) (lift (lower x))
 //! and (well_formed x) (lower (canonicalize x)) = and (well_formed x) (lower x)
-//! and (well_formed x) (well_formed (canonicalize x)) = and (well_formed x) 1
+//! and (well_formed x) (and (well_formed (canonicalize x)) 1) = and (well_formed x) 1
 //! ```
 //!
 //! The others say little here, since `tokenize`, `canonicalize`, `lower` and `lift` do
@@ -67,24 +67,14 @@ pub fn prove() -> Vec<Command> {
         let t = p.within(&and(&well_formed, &HOLE), t);
         p.qed(&t);
     }
-    let still = p.within(&one(ASCII_WELL_FORMED, &HOLE), &once);
-    let still = p.within(&and(&well_formed, &HOLE), &still);
-    let is_one = well_formed_is_one(&mut p, &domain);
-    let t = p.trans(&still, &is_one);
+    // Whether that is well-formed is the same question, and has the same answer.
+    let still = and(&well_formed, &and(&one(ASCII_WELL_FORMED, &HOLE), &yes()));
+    let still = p.within(&still, &once);
+    let twice = p.prove(&and(&V0, &and(&V0, &V1)), &and(&V0, &V1), &[(0, 1)]);
+    let twice = p.inst(&twice, &[(0, well_formed), (1, yes())]);
+    let t = p.trans(&still, &twice);
     p.qed(&t);
     p.finish(count).program
-}
-
-/// Proves `and (well_formed x) (well_formed x) = and (well_formed x) 1`: what isn't
-/// nothing is a 1. By `domain`, it's the test for a NUL, of which that is known.
-fn well_formed_is_one(p: &mut Prover, domain: &Thm) -> Thm {
-    let clean = one(NUL_FREE, &one(ASCII_PRINT, &V0));
-    let clean_is_one = p.prove(&and(&clean, &clean), &and(&clean, &yes()), &[]);
-    let there = p.within(&and(&HOLE, &HOLE), domain);
-    let back = p.within(&and(&HOLE, &yes()), domain);
-    let back = p.sym(&back);
-    let t = p.trans(&there, &clean_is_one);
-    p.trans(&t, &back)
 }
 
 /// What the proof has to say, as a program without a proof.
@@ -98,7 +88,7 @@ pub fn claims() -> Vec<Command> {
         [when(same(&printed)), when(printed)],
         [when(once.clone()), when(same(&once))],
         [when(same(&once)), when(once.clone())],
-        [when(one(ASCII_WELL_FORMED, &once)), when(yes())],
+        [when(and(&one(ASCII_WELL_FORMED, &once), &yes())), when(yes())],
     ];
     claims.extend(equations.map(|[l, r]| Command::Qed(Eqn::Thm(0), l, r)));
     claims

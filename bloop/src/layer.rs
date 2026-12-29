@@ -23,8 +23,9 @@
 //!    what the text is lowered to, but for what `canonicalize` makes the same.
 //! 4. `lower (canonicalize P) = lower P`, so what `canonicalize` makes the same really
 //!    doesn't matter.
-//! 5. `well_formed (canonicalize P) = 1`, so the canonical form of a program is a
-//!    program too.
+//! 5. `well_formed (canonicalize P)`, so the canonical form of a program is a program
+//!    too. As for any condition, everything but nothing means yes. As an equation, that
+//!    is `and (well_formed (canonicalize P)) 1 = 1`.
 //!
 //! The third and fourth together say that programs have the same canonical form exactly
 //! if they are lowered to the same.
@@ -76,8 +77,8 @@ pub struct Layer {
     pub print: u32,
     /// The program that some tokens may be for. For others, it doesn't matter.
     pub parse: u32,
-    /// Nothing for what isn't a program of this layer, and something for what is. That is
-    /// usually a 1, and has to be for a canonical form.
+    /// Whether something is a program of this layer: nothing means no, and anything else
+    /// means yes.
     pub well_formed: u32,
     /// The Bloop program that a program stands for. This defines what it means.
     pub lower: u32,
@@ -333,11 +334,12 @@ spec fn canonical_is_same(n: Layer) -> (language::Term, language::Term) {
     when_well_formed(n, one(n.lower, one(n.canonicalize, x)), one(n.lower, x))
 }
 
-/// `well_formed (canonicalize x) = 1`
+/// `and (well_formed (canonicalize x)) 1 = 1`
 spec fn canonical_is_well_formed(n: Layer) -> (language::Term, language::Term) {
-    let x = language::Term::Var(0);
+    let answer = one(n.well_formed, one(n.canonicalize, language::Term::Var(0)));
     let yes = language::Term::Bit(true, Box::new(language::Term::E));
-    when_well_formed(n, one(n.well_formed, one(n.canonicalize, x)), yes)
+    let is_yes = language::Term::Call(AND, Box::new(answer), Box::new(yes));
+    when_well_formed(n, is_yes, yes)
 }
 
 /// Whether the functions start with the two basic ones.
@@ -416,11 +418,14 @@ proof fn canonical_form_is_well_formed(fs: Functions, n: Layer, program: Bits)
     let (l, r) = canonical_is_well_formed(n);
     let vars = with(program);
     assert(value(fs, l, vars) == value(fs, r, vars));
-    reveal_with_fuel(value, 5);
+    reveal_with_fuel(value, 6);
     let well_formed = run(fs, n.well_formed, program);
-    and_is(fs, well_formed, run(fs, n.well_formed, run(fs, n.canonicalize, program)));
-    and_is(fs, well_formed, seq![true] + seq![]);
-    assert((seq![true] + Seq::<bool>::empty()).len() == 1);
+    let answer = run(fs, n.well_formed, run(fs, n.canonicalize, program));
+    let yes = seq![true] + Seq::<bool>::empty();
+    assert(yes.len() == 1);
+    and_is(fs, answer, yes);
+    and_is(fs, well_formed, call(fs, AND as nat, answer, yes));
+    and_is(fs, well_formed, yes);
 }
 
 proof fn printed_has_its_tokens(fs: Functions, n: Layer, program: Bits)
@@ -592,8 +597,8 @@ impl ProvedLayer {
             when(n, of(n.lift, of(n.lower, var(0)))));
         claim(&mut claims, when(n, of(n.lower, of(n.canonicalize, var(0)))),
             when(n, of(n.lower, var(0))));
-        claim(&mut claims, when(n, of(n.well_formed, of(n.canonicalize, var(0)))),
-            when(n, yes()));
+        let answer = of(n.well_formed, of(n.canonicalize, var(0)));
+        claim(&mut claims, when(n, call_of(AND, answer, yes())), when(n, yes()));
         check_claims(claims.as_slice(), proof)?;
         proof {
             let p = proof::program(claims@);
