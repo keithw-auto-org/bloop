@@ -24,6 +24,18 @@ use vstd::prelude::*;
 verus! {
 
 /// Some definitions, whose functions are run by having a checker normalize calls of them.
+///
+/// ```
+/// let mut runner = bloop::Runner::new(&bloop::definitions()).unwrap();
+/// assert_eq!(runner.call(bloop::SAME, vec![true]).unwrap(), [true]);
+/// ```
+///
+/// Nobody else can say that some definitions are Bloop's own. Only Verus would notice if
+/// they weren't, and then this would give wrong answers:
+///
+/// ```compile_fail,E0624
+/// let mut runner = bloop::Runner::with(&bloop::definitions(), true).unwrap();
+/// ```
 pub struct Runner {
     checker: Checker,
     /// Whether they start with Bloop's own functions. What some of those compute is proved

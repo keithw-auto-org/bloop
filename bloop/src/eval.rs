@@ -116,8 +116,10 @@ impl Memo {
         }
     }
 
-    /// Forgets leaps if there are many, and calls if one normalization needed many.
+    /// Forgets leaps if there are many, and makes less room for calls if one
+    /// normalization needed much.
     pub fn limit(&mut self)
+        requires old(self).tables_ok(),
         ensures forall|store: Store, fs: Functions| old(self).ok(store, fs)
             ==> #[trigger] final(self).ok(store, fs),
     {

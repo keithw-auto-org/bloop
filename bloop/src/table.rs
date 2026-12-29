@@ -214,8 +214,7 @@ impl<K: Key, V: Copy> Recent<K, V> {
     {
         self.new.insert(key, value);
         if self.new.len() >= self.limit {
-            std::mem::swap(&mut self.new, &mut self.old);
-            self.new.clear();
+            self.forget_old();
             self.times_full += 1;
             if self.times_full >= TIMES_FULL {
                 self.times_full = 0;
@@ -224,14 +223,32 @@ impl<K: Key, V: Copy> Recent<K, V> {
         }
     }
 
-    /// Forgets everything if this got larger, to start again.
-    pub fn restart(&mut self)
+    /// Forgets the old half, and makes the new one old. This leaves no unused memory, since
+    /// the next half may be much smaller.
+    fn forget_old(&mut self)
+        requires old(self).new.ok(),
         ensures
-            old(self).ok() ==> final(self).ok(),
+            final(self).new.ok(), final(self).old == old(self).new,
+            forall|k: K, v: V| !final(self).new.has(k, v),
+            final(self).limit == old(self).limit, final(self).times_full == old(self).times_full,
+    {
+        let mut half = Table::new();
+        std::mem::swap(&mut self.new, &mut half);
+        self.old = half;
+    }
+
+    /// Goes back to the room that there was at first. What was used last is kept until that
+    /// is full, since what comes next may need it.
+    pub fn restart(&mut self)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(),
             forall|k: K, v: V| #[trigger] final(self).has(k, v) ==> old(self).has(k, v),
     {
         if self.limit > RECENT {
-            *self = Recent::new();
+            self.forget_old();
+            self.limit = RECENT;
+            self.times_full = 0;
         }
     }
 

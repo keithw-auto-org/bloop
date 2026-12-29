@@ -16,6 +16,9 @@ const REVERSE_TWICE: &str = include_str!("../../tests/examples/reverse_twice.txt
 
 /// Programs to check.
 pub fn checks() -> Vec<Workload> {
+    // To need more calls at once than the evaluator has room for at first, it takes this
+    // many bits. That needs too much memory for each time that the tests are run.
+    let bits = if std::env::args().any(|arg| arg == "--bench") { 5_000_000 } else { 200_000 };
     [
         // A small hand-written proof: the cost of getting started.
         ("small_proof", encode(REVERSE_TWICE)),
@@ -33,7 +36,10 @@ pub fn checks() -> Vec<Workload> {
         // argument that isn't needed, and a shared one once for each use.
         ("unused_argument", encode(UNUSED_ARGUMENT)),
         ("shared_call", encode(SHARED_CALL)),
-        ("shared_by_rewrites", shared_by_rewrites(10)),
+        ("shared_term_x10", shared_by_rewrites(bits, 10, false)),
+        ("shared_call_x1", shared_by_rewrites(bits, 1, true)),
+        ("shared_call_x2", shared_by_rewrites(bits, 2, true)),
+        ("shared_call_x10", shared_by_rewrites(bits, 10, true)),
     ]
     .map(|(name, program)| Workload { name, program, should_succeed: true })
     .into()
@@ -124,30 +130,35 @@ pub fn long_numbers() -> [(&'static str, String); 2] {
     [("same_digits", line("9".repeat(20_000))), ("random_digits", line(random))]
 }
 
-/// Rewrites that all need the value of the same call, which goes over a million bits. That
-/// should be worked out once, not for each of them. The first theorem is cited at the end,
-/// so that the call isn't cleaned up.
-fn shared_by_rewrites(count: u32) -> Vec<bool> {
+/// Rewrites that all need the value of the same call, which goes over this many bits. That
+/// should be worked out once, not for each of them.
+///
+/// The call can be in each rewrite's own term, or only come up inside a function that each
+/// calls with something else. The evaluator remembers these two in different ways.
+fn shared_by_rewrites(bits: usize, count: usize, in_function: bool) -> Vec<bool> {
     let (e, one) = (Term::e, || Term::literal(vec![true]));
     let call = |f, a, b| Term::call(f, a, b);
-    let step = || call(0, call(1, Term::var(0), e()), one());
+    let (and, over, long, outer) = (0, 1, 2, 3);
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let long: Vec<bool> = std::iter::repeat_with(|| {
+    let random = std::iter::repeat_with(|| {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
         seed & 1 == 1
-    }).take(1_000_000).collect();
+    });
+    let step = || call(and, call(over, Term::var(0), e()), one());
+    let shared = |x: Term, then| call(and, call(over, x, e()), then);
     let mut program = vec![
         Command::Define([e(), Term::var(1), Term::var(1)]),
         Command::Define([one(), step(), step()]),
+        Command::Define([Term::literal(random.take(bits).collect()), e(), e()]),
+        Command::Define([e(), shared(Term::var(0), Term::var(1)), shared(Term::var(0), Term::var(1))]),
     ];
-    let normalize = |fact| Command::Rewrite(fact, vec![Step::B], None);
     program.extend((0..count).map(|n| {
-        let shared = call(1, Term::literal(long.clone()), e());
-        normalize(Fact::Term(call(0, shared, Term::literal(vec![true; n as usize]))))
+        let (long, own) = (call(long, e(), e()), Term::literal(vec![true; n]));
+        let term = if in_function { call(outer, long, own) } else { shared(long, own) };
+        Command::Rewrite(Fact::Term(term), vec![Step::B], None)
     }));
-    program.push(normalize(Fact::Eqn(Eqn::Thm(0))));
     bloop::encode(&program)
 }
 

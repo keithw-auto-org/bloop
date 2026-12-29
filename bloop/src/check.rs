@@ -264,6 +264,7 @@ impl Checker {
         ensures final(self).ok(), final(self).state() == old(self).state(),
     {
         let ghost first = *self;
+        proof { self.memo.ok_tables(self.store, self.known@.functions); }
         self.memo.limit();
         proof { self.store.grew_nothing(); self.grew_ok(first); }
         if !is_large(&self.store, self.kept) {
