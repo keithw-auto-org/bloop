@@ -153,6 +153,8 @@ fn shared_by_rewrites(bits: usize, count: usize, in_function: bool) -> Vec<bool>
         Command::Define([one(), step(), step()]),
         Command::Define([Term::literal(random.take(bits).collect()), e(), e()]),
         Command::Define([e(), shared(Term::var(0), Term::var(1)), shared(Term::var(0), Term::var(1))]),
+        // Nothing calls this. But it has the shared call in it, so that isn't cleaned up.
+        Command::Define([call(over, call(long, e(), e()), e()), e(), e()]),
     ];
     program.extend((0..count).map(|n| {
         let (long, own) = (call(long, e(), e()), Term::literal(vec![true; n]));

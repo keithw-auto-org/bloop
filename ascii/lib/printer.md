@@ -39,7 +39,7 @@ An index has at most 32 bits, so the largest number is 4294967295.
 
 On other inputs the result contains a NUL byte. For instance, both
 one-bit inputs `0` and `1` print exactly one NUL. It is proved that this happens
-exactly for the inputs that `ASCII_WELL_FORMED` doesn't accept, and that all
+exactly for the inputs that `WELL_FORMED` doesn't accept, and that all
 others can be parsed again.
 
 ## Converting

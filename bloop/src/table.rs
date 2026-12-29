@@ -238,7 +238,8 @@ impl<K: Key, V: Copy> Recent<K, V> {
     }
 
     /// Goes back to the room that there was at first. What was used last is kept until that
-    /// is full, since what comes next may need it.
+    /// is full, since what comes next may need it. If the new half was only just started,
+    /// that's in the old one, so then that stays too.
     pub fn restart(&mut self)
         requires old(self).ok(),
         ensures
@@ -246,7 +247,9 @@ impl<K: Key, V: Copy> Recent<K, V> {
             forall|k: K, v: V| #[trigger] final(self).has(k, v) ==> old(self).has(k, v),
     {
         if self.limit > RECENT {
-            self.forget_old();
+            if self.new.len() >= RECENT {
+                self.forget_old();
+            }
             self.limit = RECENT;
             self.times_full = 0;
         }
@@ -325,5 +328,31 @@ mod tests {
         let mut recent: Recent<Pair, usize> = Recent::new();
         ids.iter().for_each(|&id| recent.insert(Pair(id, id), 0));
         assert!(recent.new.len() + recent.old.len() <= 2 * RECENT);
+    }
+
+    #[test]
+    fn what_was_used_last_survives_a_restart() {
+        let mut store = Store::new();
+        let id = |n: usize, store: &mut Store| {
+            store.add(&Term::literal((0..20).map(|i| n >> i & 1 == 1).collect()))
+        };
+        // It has been full four times then, so it has twice the room, and is empty but for
+        // the old half. The next times are when that is full.
+        let full = [4 * RECENT, 6 * RECENT, 8 * RECENT];
+        let ids: Vec<_> = (0..=full[2] + 1).map(|n| id(n, &mut store)).collect();
+        let mut recent: Recent<Pair, usize> = Recent::new();
+        for (n, &id) in ids.iter().enumerate() {
+            recent.insert(Pair(id, id), n);
+            let count = n + 1;
+            if full.iter().any(|full| count.abs_diff(*full) <= 1) {
+                let mut after = recent.clone();
+                after.restart();
+                // At least as many as there is room for at first.
+                for (last, &id) in ids[..count].iter().enumerate().skip(count - RECENT) {
+                    let position = after.new.get(&Pair(id, id)).or(after.old.get(&Pair(id, id)));
+                    assert_eq!(position, Some(last), "after {count}");
+                }
+            }
+        }
     }
 }

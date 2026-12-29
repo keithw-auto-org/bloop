@@ -161,7 +161,7 @@ fn what_others_can_call_requires_nothing_they_could_get_wrong() {
     let lib = fs::read_to_string(folder.join("lib.rs")).unwrap();
     // What the crate offers by name, and the modules that are open as a whole.
     let mut offered: Vec<&str> = Vec::new();
-    let mut open: Vec<&str> = Vec::new();
+    let mut open = vec!["lib"];
     for line in lib.lines() {
         if let Some(names) = line.strip_prefix("pub use ") {
             assert!(names.ends_with(';'), "this looks at one line: {line}");
@@ -174,8 +174,11 @@ fn what_others_can_call_requires_nothing_they_could_get_wrong() {
     let mut found = Vec::new();
     for path in sources() {
         let text = fs::read_to_string(&path).unwrap();
-        let is_open = open.contains(&path.file_stem().unwrap().to_str().unwrap());
-        assert!(!is_open || !text.contains("\npub mod "), "{path:?} has modules of its own");
+        let module = path.file_stem().unwrap().to_str().unwrap();
+        let is_open = open.contains(&module);
+        // The modules of the crate's root are known already.
+        let is_known = module == "lib" || !text.contains("\npub mod ");
+        assert!(!is_open || is_known, "{path:?} has modules of its own");
         let mut of = "";
         let mut lines = text.lines().peekable();
         while let Some(line) = lines.next() {
