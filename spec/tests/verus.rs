@@ -137,3 +137,57 @@ fn verus_sees_the_code_that_cargo_compiles() {
         }
     }
 }
+
+/// Cargo doesn't know about `requires`, so nothing stops other code from ignoring it. What
+/// the crate offers may only require that a value is `ok`, which is true of all that other
+/// code can have: they are made that way, and stay that way whatever happens.
+#[test]
+fn what_others_can_call_requires_nothing_of_them() {
+    let read = |file: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bloop/src").join(file);
+        fs::read_to_string(path).unwrap()
+    };
+    // The names that the crate offers.
+    let offered: Vec<String> = read("lib.rs").lines()
+        .filter_map(|line| line.strip_prefix("pub use "))
+        .flat_map(|names| {
+            let names = names.split_once("::").unwrap().1;
+            let names = names.trim_matches(|c| "{};".contains(c));
+            names.split(", ").map(String::from).collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(["Checker", "Runner", "ProvedLayer"].iter().all(|n| offered.iter().any(|o| o == n)));
+    let mut seen = 0;
+    for path in sources() {
+        let text = fs::read_to_string(&path).unwrap();
+        let mut of = String::new();
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            if line.starts_with("impl") {
+                let name = line.trim_end_matches(" {").rsplit(' ').next().unwrap();
+                of = name.split('<').next().unwrap().to_string();
+            } else if line == "}" {
+                of.clear();
+            }
+            let Some(function) = line.trim_start().strip_prefix("pub fn ") else { continue };
+            let name = if of.is_empty() { function.split(['(', '<']).next().unwrap() } else { &of };
+            if !offered.iter().any(|o| o == name) {
+                continue;
+            }
+            // Its contract is up to the line with only a brace, if it has one.
+            if line.ends_with('{') {
+                continue;
+            }
+            let mut contract = String::new();
+            while let Some(line) = lines.next_if(|line| line.trim() != "{") {
+                contract += line;
+            }
+            let Some((_, required)) = contract.split_once("requires") else { continue };
+            let required = required.split("ensures").next().unwrap().trim().trim_end_matches(',');
+            let is_ok = ["self.ok()", "old(self).ok()", "old(runner).ok()"].contains(&required);
+            assert!(is_ok, "{path:?}: {function} requires {required}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 9, "only {seen} functions that require something were found");
+}

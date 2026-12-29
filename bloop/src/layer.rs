@@ -51,10 +51,10 @@
 use crate::check::check_commands;
 use crate::claims::{check_claims, check_claims_in};
 use crate::grammar::{AND, SAME, WELL_FORMED, after_bit, call, empty, of, var};
-use crate::decode::{Packed, bits_of, decode, error};
+use crate::decode::{Packed, bits_of, decode};
 #[cfg(verus_only)]
 use crate::decode::Source;
-use crate::runner::{Runner, starts_with_bloop};
+use crate::runner::Runner;
 use crate::{Command, Eqn, Result, Term};
 #[cfg(verus_only)]
 use crate::{
@@ -615,10 +615,7 @@ impl ProvedLayer {
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
-        if !starts_with_bloop(definitions.as_slice()) {
-            return Err(error("the layer doesn't start with the definitions of the one below"));
-        }
-        let runner = Runner::with(definitions.as_slice(), true)?;
+        let runner = Runner::for_layer(definitions.as_slice())?;
         let claims = equations(layer, definitions);
         check_claims(claims.as_slice(), proof)?;
         Ok(ProvedLayer { runner, layer })
@@ -631,10 +628,7 @@ impl ProvedLayer {
         ensures r matches Ok(c) ==> c.ok() && c.layer() == layer
             && c.functions() == functions_of(proof::program(definitions@)),
     {
-        if !starts_with_bloop(definitions.as_slice()) {
-            return Err(error("the layer doesn't start with the definitions of the one below"));
-        }
-        let runner = Runner::with(definitions.as_slice(), true)?;
+        let runner = Runner::for_layer(definitions.as_slice())?;
         let claims = equations(layer, definitions);
         check_claims_in(claims.as_slice(), Packed::new(proof)?)?;
         Ok(ProvedLayer { runner, layer })

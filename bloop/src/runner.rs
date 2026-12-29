@@ -48,8 +48,21 @@ impl Runner {
         Runner::with(definitions, starts_with_bloop(definitions))
     }
 
-    /// The same, if it's known whether the definitions start with Bloop's own.
-    pub fn with(definitions: &[Command], known: bool) -> (r: Result<Runner>)
+    /// The same for a layer, whose definitions have to start with Bloop's own.
+    pub(crate) fn for_layer(definitions: &[Command]) -> (r: Result<Runner>)
+        ensures r matches Ok(runner) ==> runner.ok()
+            && runner.functions() == functions_of(proof::program(definitions@))
+            && on_bloop(runner.functions()),
+    {
+        if !starts_with_bloop(definitions) {
+            return Err(error("the layer doesn't start with the definitions of the one below"));
+        }
+        Runner::with(definitions, true)
+    }
+
+    /// The same, if it's known whether the definitions start with Bloop's own. Only Verus
+    /// makes sure that this is right, so it's not for others to use.
+    fn with(definitions: &[Command], known: bool) -> (r: Result<Runner>)
         requires known ==> on_bloop(functions_of(proof::program(definitions@))),
         ensures r matches Ok(runner) ==> runner.ok()
             && runner.functions() == functions_of(proof::program(definitions@)),
@@ -141,7 +154,7 @@ impl Runner {
 }
 
 /// Whether some definitions start with Bloop's own.
-pub fn starts_with_bloop(definitions: &[Command]) -> (yes: bool)
+fn starts_with_bloop(definitions: &[Command]) -> (yes: bool)
     ensures yes ==> on_bloop(functions_of(proof::program(definitions@))),
 {
     // Only the first ones matter for that.

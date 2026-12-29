@@ -193,7 +193,8 @@ mod tests {
         }
         assert_eq!(uses.last, [NEVER, NEVER - 1, NEVER, NEVER, NEVER, NEVER]);
         let qed = Command::Qed(Eqn::Thm(0), Term::e(), Term::e());
-        for number in [NEVER as usize - 1, NEVER as usize, NEVER as usize + 1, 0] {
+        let after = (NEVER as usize).checked_add(1).unwrap_or(0);
+        for number in [NEVER as usize - 1, NEVER as usize, after, 0] {
             assert_eq!(no_longer_cited(&qed, number, 6, &uses.last), [None; 4]);
         }
     }

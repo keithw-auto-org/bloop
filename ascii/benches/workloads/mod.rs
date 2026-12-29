@@ -33,6 +33,7 @@ pub fn checks() -> Vec<Workload> {
         // argument that isn't needed, and a shared one once for each use.
         ("unused_argument", encode(UNUSED_ARGUMENT)),
         ("shared_call", encode(SHARED_CALL)),
+        ("shared_by_rewrites", shared_by_rewrites(10)),
     ]
     .map(|(name, program)| Workload { name, program, should_succeed: true })
     .into()
@@ -121,6 +122,33 @@ pub fn long_numbers() -> [(&'static str, String); 2] {
     };
     let random = (0..20_000).map(&mut digit).collect();
     [("same_digits", line("9".repeat(20_000))), ("random_digits", line(random))]
+}
+
+/// Rewrites that all need the value of the same call, which goes over a million bits. That
+/// should be worked out once, not for each of them. The first theorem is cited at the end,
+/// so that the call isn't cleaned up.
+fn shared_by_rewrites(count: u32) -> Vec<bool> {
+    let (e, one) = (Term::e, || Term::literal(vec![true]));
+    let call = |f, a, b| Term::call(f, a, b);
+    let step = || call(0, call(1, Term::var(0), e()), one());
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let long: Vec<bool> = std::iter::repeat_with(|| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed & 1 == 1
+    }).take(1_000_000).collect();
+    let mut program = vec![
+        Command::Define([e(), Term::var(1), Term::var(1)]),
+        Command::Define([one(), step(), step()]),
+    ];
+    let normalize = |fact| Command::Rewrite(fact, vec![Step::B], None);
+    program.extend((0..count).map(|n| {
+        let shared = call(1, Term::literal(long.clone()), e());
+        normalize(Fact::Term(call(0, shared, Term::literal(vec![true; n as usize]))))
+    }));
+    program.push(normalize(Fact::Eqn(Eqn::Thm(0))));
+    bloop::encode(&program)
 }
 
 fn encode(text: &str) -> Vec<bool> {

@@ -162,8 +162,8 @@ const TIMES_FULL: u32 = 4;
 /// What is forgotten may be needed again. In a computation with many levels, that could
 /// happen at each of them, and double the work each time. So this gets larger whenever it
 /// has been full a few times. If something needs n keys at once, there is room for them
-/// after it was filled with a few times n. From then on, nothing is done twice. And if
-/// nothing is ever needed again, this has a fraction of all keys.
+/// after it was filled with a few times n. From then on, nothing is done twice, until
+/// `restart`. And if nothing is ever needed again, this has a fraction of all keys.
 #[derive(Clone)]
 #[verifier::external_derive]
 pub struct Recent<K, V> {
