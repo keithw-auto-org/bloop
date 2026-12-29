@@ -76,8 +76,8 @@ what it ignores, and one that goes back:
 | What it ignores | `tokenize` | `canonicalize` |
 | The way back | `parse` | `lift` |
 
-The seventh is `well_formed`, which gives 1 for the layer's programs, and nothing for
-anything else. Five equations have to be proved. They are only for programs P that are
+The seventh is `well_formed`, which gives nothing for what isn't a program of the layer,
+and something for what is. Five equations have to be proved. They are only for programs P that are
 well-formed, and say nothing about anything else:
 
 1. `parse (print P) = P`
@@ -87,7 +87,9 @@ well-formed, and say nothing about anything else:
 5. `well_formed (canonicalize P) = 1`
 
 None is about texts in general. That a text has only one reading, and that `parse` finds
-it, follows from the first.
+it, follows from the first. So it's also proved that a text that is refused as such isn't
+that of any program. It can still be refused later, if its program isn't lowered to a
+whole Bloop program.
 
 `ProvedLayer` in `bloop/src/layer.rs` takes such functions, with a proof of these in
 Bloop. It checks that proof with the checker that is proved here, and what the equations

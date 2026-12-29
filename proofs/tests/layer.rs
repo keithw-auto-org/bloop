@@ -47,8 +47,8 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// The first equations, as many as this says, if they're true. There are five.
-fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
+/// A proof of some of the five equations, by their numbers, if they're true.
+fn prove_these(tiny: &Tiny, equations: &[usize]) -> Vec<Command> {
     let Layer { tokenize, print, parse, well_formed, lower, canonicalize, lift } = tiny.layer;
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
@@ -61,7 +61,7 @@ fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
         (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
         (one(well_formed, &one(canonicalize, &V0)), lit("1", &E)),
     ];
-    for (l, r) in &all[..equations] {
+    for (l, r) in equations.iter().map(|&n| &all[n - 1]) {
         let t = p.prove(&when(l), &when(r), &[(0, 2)]);
         p.qed(&t);
     }
@@ -69,17 +69,18 @@ fn prove_first(tiny: &Tiny, equations: usize) -> Vec<Command> {
 }
 
 fn prove(tiny: &Tiny) -> Vec<Command> {
-    prove_first(tiny, 5)
+    prove_these(tiny, &[1, 2, 3, 4, 5])
 }
 
-/// Makes sure that a layer satisfies exactly the first equations, as many as this
-/// says, and that this isn't enough.
-fn only_satisfies(tiny: &Tiny, equations: usize) {
-    let proof = prove_first(tiny, equations);
+/// Makes sure that a layer satisfies every equation but this one, and that this isn't
+/// enough. So none of the five follows from the others.
+fn only_breaks(tiny: &Tiny, equation: usize) {
+    let others: Vec<usize> = (1..=5).filter(|&n| n != equation).collect();
+    let proof = prove_these(tiny, &others);
     check_commands(proof.clone()).unwrap();
     assert!(ProvedLayer::new(tiny.layer, tiny.definitions.clone(), proof).is_err());
-    let more = std::panic::catch_unwind(|| prove_first(tiny, equations + 1));
-    assert!(more.is_err(), "it proved something false");
+    let made = std::panic::catch_unwind(|| prove_these(tiny, &[equation]));
+    assert!(made.is_err(), "it proved something false");
 }
 
 /// A text with this comment and this bit, for a Bloop program that fits.
@@ -127,15 +128,18 @@ fn a_layer_can_ignore_what_it_says_it_does() {
     // it is one, which stands for nothing.
     assert_eq!(layer.read(b"#"), Err(Wrong::Text));
     assert_eq!(layer.read(b""), Err(Wrong::Text));
+    // This is the text of a program, but what that is lowered to isn't a whole Bloop
+    // program. So it's refused, but not for being no text.
+    assert!(matches!(layer.read(&[0, 0]), Err(Wrong::Other(_))));
 }
 
 #[test]
 fn a_layer_cant_ignore_more_than_it_says() {
     // This one doesn't say that it ignores the bit. A person could think that it
-    // matters, since it's shown. So the second equation is false: a proof of it
+    // matters, since it's shown. So the third equation is false: a proof of it
     // can't be made, and that of the honest layer isn't about this one.
     let sneaky = tiny([E, lit("0", &V0), lit("1", &V0)]);
-    only_satisfies(&sneaky, 2);
+    only_breaks(&sneaky, 3);
     let proofs = [prove(&honest()), sneaky.definitions.clone()];
     for proof in proofs {
         check_commands(proof.clone()).unwrap();
@@ -149,13 +153,13 @@ fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     // canonical form. But what they are lowered to isn't the same.
     let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
-    only_satisfies(&careless, 3);
+    only_breaks(&careless, 4);
 }
 
 #[test]
 fn a_canonical_form_has_to_be_a_program() {
     // Here the canonical form of a program that stands for nothing has no bits at all.
-    // That isn't a program, but it's lowered to nothing as well, so the first four
+    // That isn't a program, but it's lowered to nothing as well, so the other
     // equations hold.
     let mut empty = honest();
     let bodies = [E, lit("00", &V0), lit("01", &V0)];
@@ -165,7 +169,7 @@ fn a_canonical_form_has_to_be_a_program() {
     empty.definitions.push(Command::Define([E, shown.clone(), shown]));
     empty.layer.lift = show_some;
     empty.layer.canonicalize = show_some + 1;
-    only_satisfies(&empty, 4);
+    only_breaks(&empty, 5);
 }
 
 #[test]
@@ -176,7 +180,7 @@ fn a_layer_cant_have_two_readings() {
     let zeros = lit(&"0".repeat(9), &V0);
     hidden.definitions.push(Command::Define([E, zeros.clone(), zeros]));
     hidden.layer.print = hidden.definitions.len() as u32 - 1;
-    only_satisfies(&hidden, 0);
+    only_breaks(&hidden, 1);
 }
 
 #[test]
@@ -187,5 +191,5 @@ fn what_is_printed_has_to_be_a_text() {
     let mut bare = honest();
     bare.layer.tokenize = bare.layer.parse;
     (bare.layer.print, bare.layer.parse) = (SAME, SAME);
-    only_satisfies(&bare, 1);
+    only_breaks(&bare, 2);
 }

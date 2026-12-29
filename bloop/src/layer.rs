@@ -30,8 +30,12 @@
 //! if they are lowered to the same.
 //!
 //! No equation is about texts in general. What there is to say about them follows from
-//! the first one. If a text is that of some program, then `parse` finds that program,
-//! so no text is refused by mistake.
+//! the first one. If a text is that of some program, then `parse` finds that program. So
+//! if a text is refused for not being one, there is no program that it's the text of.
+//!
+//! Two things aren't promised. What a program is lowered to may not be a whole Bloop
+//! program, and then its text is refused for that. And here, a text is any string of
+//! bits. That has to be whole bytes to be in a file, which a layer could forget.
 //!
 //! Every layer's definitions start with the same two functions, `basics`: `and`, which
 //! the equations use to say when they have to hold, and `same`, which gives its
@@ -72,7 +76,8 @@ pub struct Layer {
     pub print: u32,
     /// The program that some tokens may be for. For others, it doesn't matter.
     pub parse: u32,
-    /// 1 for the programs of this layer, and nothing for anything else.
+    /// Nothing for what isn't a program of this layer, and something for what is. That is
+    /// usually a 1, and has to be for a canonical form.
     pub well_formed: u32,
     /// The Bloop program that a program stands for. This defines what it means.
     pub lower: u32,
@@ -168,11 +173,16 @@ pub open spec fn same_canonical_form(
             <==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program))
 }
 
+/// What `parse` makes of a text.
+pub open spec fn guess_for(fs: Functions, n: Layer, text: Bits) -> Bits {
+    run(fs, n.parse, run(fs, n.tokenize, text))
+}
+
 /// What went wrong with a text.
 #[derive(Debug, PartialEq, Eq)]
 #[verifier::external_derive]
 pub enum Wrong {
-    /// It isn't the text of a program of the layer.
+    /// It isn't the text of any program of the layer.
     Text,
     /// Something else, such as that a program isn't a proof, or not of what the text
     /// states.
@@ -192,6 +202,10 @@ pub fn read_text(runner: &mut Runner, n: Layer, text: &[u8])
             &&& is_text_of(fs, n, bits_in(text@), program@)
             &&& stands_for(fs, n, program@, proof::program(bloop@))
         },
+        r == Err::<(Vec<bool>, Vec<Command>), Wrong>(Wrong::Text) ==> {
+            let fs = old(runner).functions();
+            !is_text_of(fs, n, bits_in(text@), guess_for(fs, n, bits_in(text@)))
+        },
 {
     let program = guess(runner, n, text)?;
     let well_formed = running(runner.call(n.well_formed, copy(&program)))?;
@@ -209,10 +223,13 @@ fn guess(runner: &mut Runner, n: Layer, text: &[u8]) -> (r: std::result::Result<
     requires old(runner).ok(),
     ensures
         final(runner).ok(), final(runner).functions() == old(runner).functions(),
-        r matches Ok(program) ==> {
-            let fs = old(runner).functions();
-            run(fs, n.print, program@) == run(fs, n.tokenize, bits_in(text@))
-        },
+        ({
+            let (fs, text) = (old(runner).functions(), bits_in(text@));
+            let program = guess_for(fs, n, text);
+            let fits = run(fs, n.print, program) == run(fs, n.tokenize, text);
+            &&& r matches Ok(p) ==> p@ == program && fits
+            &&& r == Err::<Vec<bool>, Wrong>(Wrong::Text) ==> !fits
+        }),
 {
     proof { assert(text@.subrange(0, text@.len() as int) =~= text@); }
     let tokens = running(runner.call(n.tokenize, bits_of(text, 0, text.len())))?;
@@ -226,8 +243,10 @@ fn guess(runner: &mut Runner, n: Layer, text: &[u8]) -> (r: std::result::Result<
 
 fn running<T>(r: Result<T>) -> (s: std::result::Result<T, Wrong>)
     ensures
-        r matches Ok(x) ==> s == Ok::<T, Wrong>(x),
-        r is Err ==> s is Err,
+        match r {
+            Ok(x) => s == Ok::<T, Wrong>(x),
+            Err(why) => s == Err::<T, Wrong>(Wrong::Other(why)),
+        },
 {
     match r {
         Ok(x) => Ok(x),
@@ -254,7 +273,7 @@ fn copy(bits: &Vec<bool>) -> (v: Vec<bool>)
 }
 
 fn same_bits(a: &Vec<bool>, b: &Vec<bool>) -> (same: bool)
-    ensures same ==> a@ == b@,
+    ensures same == (a@ == b@),
 {
     if a.len() != b.len() {
         return false;
@@ -587,14 +606,26 @@ impl ProvedLayer {
         Ok(ProvedLayer { runner, layer })
     }
 
-    /// Reads a text, and gives the Bloop program that it stands for.
+    /// Reads a text, and gives the Bloop program that it stands for. If this refuses it as
+    /// a text, it isn't the text of any program.
     pub fn read(&mut self, text: &[u8]) -> (r: std::result::Result<Vec<Command>, Wrong>)
         requires old(self).ok(),
         ensures
             final(self).same(*old(self)),
             r matches Ok(bloop) ==> old(self).says(text@, proof::program(bloop@)),
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> forall|program: Bits|
+                !#[trigger] is_text_of(old(self).functions(), old(self).layer(), bits_in(text@), program),
     {
-        let (_program, bloop) = read_text(&mut self.runner, self.layer, text)?;
+        let read = read_text(&mut self.runner, self.layer, text);
+        proof {
+            // If it were the text of a program, that would have been the guess.
+            let (fs, n, text) = (self.runner.functions(), self.layer, bits_in(text@));
+            assert forall|program: Bits| #[trigger] is_text_of(fs, n, text, program)
+                implies guess_for(fs, n, text) == program by {
+                parsing_undoes_printing(fs, n, program);
+            }
+        }
+        let (_program, bloop) = read?;
         proof {
             read_is_said(self.runner.functions(), self.layer, bits_in(text@), _program@,
                 proof::program(bloop@));

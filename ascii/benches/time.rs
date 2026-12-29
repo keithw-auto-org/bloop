@@ -21,7 +21,10 @@ fn print(c: &mut Criterion) {
     // Printing takes longer, so repeat it as few times as criterion allows.
     group.sample_size(10);
     for w in workloads::prints() {
-        group.bench_function(w.name, |b| b.iter(|| bloop_ascii::spell(&w.program)));
+        let is_program = w.name != "print_malformed_end";
+        group.bench_function(w.name, |b| {
+            b.iter(|| assert_eq!(bloop_ascii::spell(&w.program).is_ok(), is_program));
+        });
     }
     group.finish();
 }

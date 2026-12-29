@@ -57,28 +57,34 @@ pub fn prove() -> Vec<Command> {
     assert_eq!((&*t.l, &*t.r), (&and(&well_formed, &read), &and(&well_formed, &V0)));
     p.qed(&t);
 
-    // Nothing is ignored.
+    // Nothing is ignored, and a program is its own canonical form.
     let same = |t: &Term| one(SAME, t);
     let once = p.prove(&same(&V0), &V0, &[(0, 1)]);
+    let printed_once = p.inst(&once, &[(0, one(ASCII_PRINT, &V0))]);
     let twice = p.within(&same(&HOLE), &once);
-    let back_twice = p.sym(&twice);
-    let printed = one(ASCII_PRINT, &V0);
-    let printed_once = p.inst(&once, &[(0, printed)]);
-    // What is well-formed gives exactly a 1, like the test for a NUL.
-    let still = p.within(&one(ASCII_WELL_FORMED, &HOLE), &once);
-    let still = p.within(&and(&well_formed, &HOLE), &still);
-    let clean = one(NUL_FREE, &one(ASCII_PRINT, &V0));
-    let clean_is_one = p.prove(&and(&clean, &clean), &and(&clean, &yes()), &[]);
-    let there = p.within(&and(&HOLE, &HOLE), &domain);
-    let back = p.within(&and(&HOLE, &yes()), &domain);
-    let back = p.sym(&back);
-    let is_yes = [&there, &clean_is_one, &back].into_iter().fold(still, |t, next| p.trans(&t, next));
-    for t in [&printed_once, &back_twice, &twice] {
+    let back = p.sym(&twice);
+    for t in [&printed_once, &back, &twice] {
         let t = p.within(&and(&well_formed, &HOLE), t);
         p.qed(&t);
     }
-    p.qed(&is_yes);
+    let still = p.within(&one(ASCII_WELL_FORMED, &HOLE), &once);
+    let still = p.within(&and(&well_formed, &HOLE), &still);
+    let is_one = well_formed_is_one(&mut p, &domain);
+    let t = p.trans(&still, &is_one);
+    p.qed(&t);
     p.finish(count).program
+}
+
+/// Proves `and (well_formed x) (well_formed x) = and (well_formed x) 1`: what isn't
+/// nothing is a 1. By `domain`, it's the test for a NUL, of which that is known.
+fn well_formed_is_one(p: &mut Prover, domain: &Thm) -> Thm {
+    let clean = one(NUL_FREE, &one(ASCII_PRINT, &V0));
+    let clean_is_one = p.prove(&and(&clean, &clean), &and(&clean, &yes()), &[]);
+    let there = p.within(&and(&HOLE, &HOLE), domain);
+    let back = p.within(&and(&HOLE, &yes()), domain);
+    let back = p.sym(&back);
+    let t = p.trans(&there, &clean_is_one);
+    p.trans(&t, &back)
 }
 
 /// What the proof has to say, as a program without a proof.
