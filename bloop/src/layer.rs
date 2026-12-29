@@ -174,6 +174,11 @@ pub open spec fn same_canonical_form(
             <==> run(fs, n.canonicalize, other) == run(fs, n.canonicalize, program))
 }
 
+/// Whether a text is that of any program.
+pub open spec fn has_reading(fs: Functions, n: Layer, text: Bits) -> bool {
+    exists|program: Bits| is_text_of(fs, n, text, program)
+}
+
 /// What `parse` makes of a text.
 pub open spec fn guess_for(fs: Functions, n: Layer, text: Bits) -> Bits {
     run(fs, n.parse, run(fs, n.tokenize, text))
@@ -183,7 +188,8 @@ pub open spec fn guess_for(fs: Functions, n: Layer, text: Bits) -> Bits {
 #[derive(Debug, PartialEq, Eq)]
 #[verifier::external_derive]
 pub enum Wrong {
-    /// It isn't the text of any program of the layer.
+    /// What `parse` guessed isn't a program with this text. In a layer that is proved
+    /// right, no program has it then.
     Text,
     /// Something else, such as that a program isn't a proof, or not of what the text
     /// states.
@@ -572,6 +578,11 @@ impl ProvedLayer {
         self.ok() && self.functions() == before.functions() && self.layer() == before.layer()
     }
 
+    /// Whether a text is that of any program of this layer.
+    pub open spec fn reads(self, text: Seq<u8>) -> bool {
+        has_reading(self.functions(), self.layer(), bits_in(text))
+    }
+
     /// What a text says in this layer.
     pub open spec fn says(self, text: Seq<u8>, bloop: Program) -> bool {
         says(self.functions(), self.layer(), bits_in(text), bloop)
@@ -618,8 +629,7 @@ impl ProvedLayer {
         ensures
             final(self).same(*old(self)),
             r matches Ok(bloop) ==> old(self).says(text@, proof::program(bloop@)),
-            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> forall|program: Bits|
-                !#[trigger] is_text_of(old(self).functions(), old(self).layer(), bits_in(text@), program),
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
     {
         let read = read_text(&mut self.runner, self.layer, text);
         proof {
@@ -647,6 +657,7 @@ impl ProvedLayer {
             r is Ok ==> exists|bloop: Program|
                 #[trigger] old(self).says(text@, bloop)
                 && all_true(bloop) && follows_rules(bloop),
+            r == Err::<(), Wrong>(Wrong::Text) ==> !old(self).reads(text@),
     {
         let bloop = self.read(text)?;
         running(check_commands(bloop))
@@ -667,6 +678,7 @@ impl ProvedLayer {
                 &&& all_true(bloop)
                 &&& proves(proof::program(proof@), bloop)
             },
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
     {
         let bloop = self.read(text)?;
         running(check_claims(bloop.as_slice(), proof))?;
@@ -685,6 +697,7 @@ impl ProvedLayer {
                 &&& all_true(bloop)
                 &&& exists|p: Program| language::holds(proof@, #[trigger] encode(p)) && proves(p, bloop)
             },
+            r == Err::<Vec<Command>, Wrong>(Wrong::Text) ==> !old(self).reads(text@),
     {
         let proof = running(decode_bytes(proof))?;
         self.verify(text, proof)

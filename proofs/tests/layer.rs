@@ -48,22 +48,29 @@ fn honest() -> Tiny {
     tiny([E, lit("0", &V0), lit("0", &V0)])
 }
 
-/// A proof of some of the five equations, by their numbers, if they're true.
-fn prove_these(tiny: &Tiny, equations: &[usize]) -> Vec<Command> {
+/// The two sides of an equation that a layer has to satisfy, by its number.
+fn equation(tiny: &Tiny, number: usize) -> [Term; 2] {
     let Layer { tokenize, print, parse, well_formed, lower, canonicalize, lift } = tiny.layer;
+    let (yes, printed) = (lit("1", &E), one(print, &V0));
+    let sides = match number {
+        1 => [one(parse, &printed), V0],
+        2 => [one(tokenize, &printed), printed],
+        3 => [one(canonicalize, &V0), one(lift, &one(lower, &V0))],
+        4 => [one(lower, &one(canonicalize, &V0)), one(lower, &V0)],
+        5 => [call(AND, &one(well_formed, &one(canonicalize, &V0)), &yes), yes],
+        _ => panic!("there are five equations"),
+    };
+    sides.map(|t| call(AND, &one(well_formed, &V0), &t))
+}
+
+/// A proof of some of the equations, if they're true.
+fn prove_these(tiny: &Tiny, numbers: &[usize]) -> Vec<Command> {
     let count = tiny.definitions.len();
     let mut p = Prover::new(tiny.definitions.clone());
-    let when = |t: &Term| call(AND, &one(well_formed, &V0), t);
-    // By cases on the first two bits, which is all that these functions look at.
-    let all = [
-        (one(parse, &one(print, &V0)), V0),
-        (one(tokenize, &one(print, &V0)), one(print, &V0)),
-        (one(canonicalize, &V0), one(lift, &one(lower, &V0))),
-        (one(lower, &one(canonicalize, &V0)), one(lower, &V0)),
-        (call(AND, &one(well_formed, &one(canonicalize, &V0)), &lit("1", &E)), lit("1", &E)),
-    ];
-    for (l, r) in equations.iter().map(|&n| &all[n - 1]) {
-        let t = p.prove(&when(l), &when(r), &[(0, 2)]);
+    for &number in numbers {
+        // By cases on the first two bits, which is all that these functions look at.
+        let [l, r] = equation(tiny, number);
+        let t = p.prove(&l, &r, &[(0, 2)]);
         p.qed(&t);
     }
     p.finish(count).program
@@ -74,14 +81,23 @@ fn prove(tiny: &Tiny) -> Vec<Command> {
 }
 
 /// Makes sure that a layer satisfies every equation but this one, and that this isn't
-/// enough. So none of the five follows from the others.
-fn only_breaks(tiny: &Tiny, equation: usize) {
-    let others: Vec<usize> = (1..=5).filter(|&n| n != equation).collect();
+/// enough. So the equation doesn't follow from the other four.
+///
+/// That it's false is proved by a program for which its sides are different strings.
+fn only_breaks(tiny: &Tiny, number: usize, program: &str, [left, right]: [&str; 2]) {
+    let others: Vec<usize> = (1..=5).filter(|&n| n != number).collect();
     let proof = prove_these(tiny, &others);
     check_commands(proof.clone()).unwrap();
     assert!(ProvedLayer::new(tiny.layer, tiny.definitions.clone(), proof).is_err());
-    let made = std::panic::catch_unwind(|| prove_these(tiny, &[equation]));
-    assert!(made.is_err(), "it proved something false");
+
+    assert_ne!(left, right);
+    let mut p = Prover::new(tiny.definitions.clone());
+    for (side, value) in equation(tiny, number).iter().zip([left, right]) {
+        let t = p.simp(&subst(side, &[(0, lit(program, &E))]));
+        assert_eq!(*t.r, lit(value, &E));
+        p.qed(&t);
+    }
+    check_commands(p.finish(tiny.definitions.len()).program).unwrap();
 }
 
 /// A text with this comment and this bit, for a Bloop program that fits.
@@ -140,7 +156,7 @@ fn a_layer_cant_ignore_more_than_it_says() {
     // matters, since it's shown. So the third equation is false: a proof of it
     // can't be made, and that of the honest layer isn't about this one.
     let sneaky = tiny([E, lit("0", &V0), lit("1", &V0)]);
-    only_breaks(&sneaky, 3);
+    only_breaks(&sneaky, 3, "1", ["1", "0"]);
     let proofs = [prove(&honest()), sneaky.definitions.clone()];
     for proof in proofs {
         check_commands(proof.clone()).unwrap();
@@ -154,7 +170,7 @@ fn a_layer_cant_say_that_it_ignores_what_it_doesnt() {
     // canonical form. But what they are lowered to isn't the same.
     let mut careless = tiny([0; 3].map(|_| lit("0", &E)));
     careless.layer.lift = careless.layer.canonicalize;
-    only_breaks(&careless, 4);
+    only_breaks(&careless, 4, "00", ["", "0"]);
 }
 
 #[test]
@@ -170,7 +186,7 @@ fn a_canonical_form_has_to_be_a_program() {
     empty.definitions.push(Command::Define([E, shown.clone(), shown]));
     empty.layer.lift = show_some;
     empty.layer.canonicalize = show_some + 1;
-    only_breaks(&empty, 5);
+    only_breaks(&empty, 5, "0", ["", "1"]);
 }
 
 #[test]
@@ -181,7 +197,7 @@ fn a_layer_cant_have_two_readings() {
     let zeros = lit(&"0".repeat(9), &V0);
     hidden.definitions.push(Command::Define([E, zeros.clone(), zeros]));
     hidden.layer.print = hidden.definitions.len() as u32 - 1;
-    only_breaks(&hidden, 1);
+    only_breaks(&hidden, 1, "1", ["0", "1"]);
 }
 
 #[test]
@@ -192,5 +208,5 @@ fn what_is_printed_has_to_be_a_text() {
     let mut bare = honest();
     bare.layer.tokenize = bare.layer.parse;
     (bare.layer.print, bare.layer.parse) = (SAME, SAME);
-    only_breaks(&bare, 2);
+    only_breaks(&bare, 2, "0", ["", "0"]);
 }

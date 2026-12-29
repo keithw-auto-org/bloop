@@ -8,6 +8,8 @@ use std::fmt::Write;
 pub struct Workload {
     pub name: &'static str,
     pub program: Vec<bool>,
+    /// Whether it's a program at all. If not, it has to be refused.
+    pub is_program: bool,
 }
 
 const REVERSE_TWICE: &str = include_str!("../../tests/examples/reverse_twice.txt");
@@ -32,7 +34,7 @@ pub fn checks() -> Vec<Workload> {
         ("unused_argument", encode(UNUSED_ARGUMENT)),
         ("shared_call", encode(SHARED_CALL)),
     ]
-    .map(|(name, program)| Workload { name, program })
+    .map(|(name, program)| Workload { name, program, is_program: true })
     .into()
 }
 
@@ -42,11 +44,11 @@ pub fn checks() -> Vec<Workload> {
 pub fn prints() -> Vec<Workload> {
     let malformed = [rewrites(2000, 2000), vec![true]].concat();
     [
-        ("print_500_rewrites", rewrites(500, 500)),
-        ("print_2000_rewrites", rewrites(2000, 2000)),
-        ("print_malformed_end", malformed),
+        ("print_500_rewrites", rewrites(500, 500), true),
+        ("print_2000_rewrites", rewrites(2000, 2000), true),
+        ("print_malformed_end", malformed, false),
     ]
-    .map(|(name, program)| Workload { name, program })
+    .map(|(name, program, is_program)| Workload { name, program, is_program })
     .into()
 }
 

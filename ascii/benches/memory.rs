@@ -13,14 +13,14 @@ use workloads::Workload;
 fn main() {
     println!("{:<22} {:>12} {:>12}", "workload", "input", "peak heap");
     let programs = |workloads: Vec<Workload>| {
-        workloads.into_iter().map(|w| (w.name, w.program.len(), w.program))
+        workloads.into_iter().map(|w| (w.name, w.program.len(), w))
     };
-    peak::report(programs(workloads::checks()), |program| bloop::check_bits(program).unwrap());
-    // All but the last are programs.
-    let mut prints = workloads::prints();
-    let malformed = prints.pop().into_iter().collect();
-    peak::report(programs(prints), |program| drop(bloop_ascii::spell(program).unwrap()));
-    peak::report(programs(malformed), |program| drop(bloop_ascii::spell(program).unwrap_err()));
+    peak::report(programs(workloads::checks()), |w| {
+        assert_eq!(bloop::check_bits(&w.program).is_ok(), w.is_program);
+    });
+    peak::report(programs(workloads::prints()), |w| {
+        assert_eq!(bloop_ascii::spell(&w.program).is_ok(), w.is_program);
+    });
     let texts = workloads::parses().into_iter().map(|(name, text)| (name, 8 * text.len(), text));
     peak::report(texts, |text| drop(bloop_ascii::parse(text).unwrap()));
     let long = workloads::long_numbers().map(|(name, text)| (name, 8 * text.len(), text));
