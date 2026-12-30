@@ -2054,7 +2054,6 @@ impl<'a> Machine<'a> {
     {
         let ghost first_ = *self;
         let (mut a, mut b, mut thunks) = (a, b, thunks);
-        self.memo.leaps.count(f);
         let plan = self.memo.leaps.plan_of(f);
         proof { self.store.grew_nothing(); }
         if plan.copies && self.store.is_long(a) && self.gives_second_at_end(f) {
@@ -2122,7 +2121,7 @@ impl<'a> Machine<'a> {
         let (base, step0, step1) = (bodies[0], bodies[1], bodies[2]);
         // A leap may lead to the same function again, and so to another leap.
         // This is where a state machine written in Bloop runs. Only the first
-        // call is looked up and remembered.
+        // call is looked up and remembered, and some later ones.
         let mut first = true;
         loop
             invariant
@@ -2164,8 +2163,12 @@ impl<'a> Machine<'a> {
                     return control;
                 }
             };
+            self.memo.leaps.count(f);
+            // On its way through a long string, it also looks and remembers now and then. Another
+            // call may start further on in the same string, and would go through all of that again.
+            let worth = (first || self.store.is_milestone(a)) && !plan.is_simple;
             let call = match b {
-                Arg::Value(b) if first && !plan.is_simple => Some(Call { f, a, b }),
+                Arg::Value(b) if worth => Some(Call { f, a, b }),
                 _ => None,
             };
             if let Some(call) = call {

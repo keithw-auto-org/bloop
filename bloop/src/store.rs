@@ -788,6 +788,16 @@ impl Store {
         self.is_closed(t) && self.fns(t) == 0
     }
 
+    /// Whether `t` starts at one of some places in a long string, about every 1000 bits. For
+    /// all strings that end like this one, they are the same places.
+    pub fn is_milestone(&self, t: Id) -> bool
+        requires self.ok(), self.has(t),
+    {
+        // With less than 8 bits left of a piece. The most that is taken at once is 8, so this
+        // doesn't miss any.
+        t.bits < 256 && t.entry % 16 == 0 && self.is_long(t)
+    }
+
     /// Whether `t` starts with more bits than are kept in an id.
     pub fn is_long(&self, t: Id) -> bool
         requires self.ok(), self.has(t),
