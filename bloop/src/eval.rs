@@ -1483,6 +1483,18 @@ impl<'a> Machine<'a> {
             // This was dealt with above.
             Frame::Copy(_) => Return(v),
             Frame::Apply(f, b, env) => {
+                if self.gives_second(f, v) {
+                    // Then go on with that, instead of putting it off and coming back to it.
+                    proof {
+                        let t = there.meaning(b, env);
+                        reaches_itself(self.fs(), t);
+                        reaches_in_call(self.fs(), f, w, t, self.at_store().at(v), t);
+                        let call = Term::Call(f, Box::new(self.at_store().at(v)), Box::new(t));
+                        reaches_further(self.fs(), self.wanted(), before.given(last, w), call);
+                        reaches_further(self.fs(), self.wanted(), call, t);
+                    }
+                    return Eval(b, env);
+                }
                 let thunks = self.thunks.len();
                 proof { self.may_drop_nothing(); }
                 let b_ = self.suspend(b, env);
@@ -2104,7 +2116,7 @@ impl<'a> Machine<'a> {
                 }
             };
             let call = match b {
-                Arg::Value(b) if first => Some(Call { f, a, b }),
+                Arg::Value(b) if first && !plan.is_simple => Some(Call { f, a, b }),
                 _ => None,
             };
             if let Some(call) = call {
@@ -2119,7 +2131,15 @@ impl<'a> Machine<'a> {
                     return Return(v);
                 }
             }
+            let is_lazy = match b {
+                Arg::Lazy(_) => true,
+                Arg::Value(_) => false,
+            };
             let step = self.leap(f, a, b);
+            let get_it = match step {
+                Step::Need | Step::Unfold => needs_b && is_lazy,
+                _ => false,
+            };
             proof {
                 self.still_may_drop(start, self.bindings@.len() as int, thunks as int);
                 self.store.still(*start.store, a);
@@ -2129,9 +2149,10 @@ impl<'a> Machine<'a> {
             }
             let ghost there = *self;
             let (code, v0, v1) = match step {
-                // To leap, it takes the value of b. Get that only if the body is
-                // certain to need it as well.
-                Step::Need if needs_b => {
+                // If the body is certain to need the value of b, get it now. It takes that to
+                // leap. And if this didn't, a function that goes over a string would put it
+                // off again and again, and keep all of that until the end.
+                _ if get_it => {
                     let bindings = self.bindings.len();
                     let frame = Frame::Needed(f, a, bindings, thunks);
                     self.stack.push(frame);
@@ -2235,6 +2256,38 @@ impl<'a> Machine<'a> {
     }
 
     /// A call with a known shape reaches its body.
+    /// Whether a call of `fN` with this first argument unfolds to its second one: `and` is
+    /// like this if the first one isn't empty, and `append` if it is.
+    fn gives_second(&self, f: u32, a: Id) -> (yes: bool)
+        requires self.ok(), f < self.defs@.len(), self.normal(a),
+        ensures yes ==> forall|t: Term| #[trigger] reaches(
+            self.fs(), Term::Call(f, Box::new(self.at_store().at(a)), Box::new(t)), t),
+    {
+        let bodies = self.defs[f as usize];
+        let body = match self.store.node(a) {
+            Node::E => bodies[0],
+            Node::Bit(bit, _) => if bit { bodies[2] } else { bodies[1] },
+            _ => return false,
+        };
+        let yes = match self.store.node(body) {
+            Node::Var(x) => x == 1,
+            _ => false,
+        };
+        proof {
+            if yes {
+                let fs = self.fs();
+                assert(valid_definition(fs[f as int], f as nat));
+                assert forall|t: Term| #[trigger] reaches(
+                    fs, Term::Call(f, Box::new(self.at_store().at(a)), Box::new(t)), t) by {
+                    let call = Term::Call(f, Box::new(self.at_store().at(a)), Box::new(t));
+                    assert(unfold(fs, call) == Some(t));
+                    reaches_body(fs, call);
+                }
+            }
+        }
+        yes
+    }
+
     proof fn unfolds_to(self, f: u32, a: Id, b: Arg, body: Id, v0: Id)
         requires
             self.ok(), f < self.defs@.len(), self.normal(a),
@@ -2470,10 +2523,6 @@ impl<'a> Machine<'a> {
             if let Leap::Wanted(times) = leap {
                 let times = if times < u32::MAX { times + 1 } else { times };
                 if self.depth == MOST_MAKING || times < part.enough() {
-                    let ghost there = *self;
-                    proof { self.memo.ok_tables(self.at_store(), self.fs()); }
-                    self.memo.leaps.set(call, Leap::Wanted(times));
-                    proof { self.memo_changed(there); self.extends_twice(there, first); }
                     return Step::Unfold;
                 }
                 let ghost there = *self;
@@ -2604,16 +2653,20 @@ impl<'a> Machine<'a> {
     {
         let head = self.store.skip_bits(v);
         if let Node::Call(g, a, b) = self.store.node(head) {
-            let then = self.store.skip_bits(b);
-            if g == f && a.same(&self.vars[0]) && (then.same(&self.vars[1]) || self.store.is_closed(b)) {
+            // This may be a long string. Then there's no need to find its end.
+            let is_closed = self.store.is_closed(b);
+            let then = if is_closed { b } else { self.store.skip_bits(b) };
+            if g == f && a.same(&self.vars[0]) && (is_closed || then.same(&self.vars[1])) {
                 proof {
                     let s = self.at_store();
                     let bits = choose|bits: Bits| s.at(v) == #[trigger] with_bits(bits, s.at(head));
                     leading_bits_are(bits, s.at(head));
                     valid_after_bits(bits, s.at(head), self.fs().len());
                     settled_after_bits(self.fs(), bits, s.at(head));
-                    let more = choose|more: Bits| s.at(b) == #[trigger] with_bits(more, s.at(then));
-                    leading_bits_are(more, s.at(then));
+                    if !is_closed {
+                        let more = choose|more: Bits| s.at(b) == #[trigger] with_bits(more, s.at(then));
+                        leading_bits_are(more, s.at(then));
+                    }
                 }
                 return Some(Leap::Again(v, b));
             }
@@ -2662,8 +2715,7 @@ impl<'a> Machine<'a> {
                 };
             }
         }
-        // Whatever this function does, it isn't good at leaping.
-        self.memo.leaps.stop(call.f);
+        self.memo.leaps.failed(call.f);
         proof { self.memo_changed(there); self.extends_twice(there, first); }
         Leap::More
     }

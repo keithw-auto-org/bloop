@@ -1,7 +1,7 @@
 //! A map for large keys that are mostly not found, which takes no look at the
 //! keys. It has a hash table that isn't proved, and checks what that says.
 
-use crate::hash::Index;
+use crate::hash::{Index, Sketch};
 use std::hash::Hash;
 #[cfg(not(verus_only))]
 use verus_builtin_macros::verus;
@@ -151,31 +151,54 @@ impl<K: Key, V: Copy> Table<K, V> {
 }
 
 /// How many keys each half of a `Recent` has at first, at most.
-const RECENT: usize = 1 << 16;
+const RECENT: usize = 1 << 15;
 
-/// How often it can be full before it gets twice as large.
-const TIMES_FULL: u32 = 4;
+/// Which keys were forgotten. This only decides when to make more room.
+#[verifier::external_body]
+#[derive(Clone)]
+#[verifier::external_derive]
+struct Forgotten(Sketch);
+
+impl Forgotten {
+    #[verifier::external_body]
+    fn new() -> Forgotten {
+        Forgotten(Sketch::default())
+    }
+
+    #[verifier::external_body]
+    fn add_all<K: Key>(&mut self, keys: &Vec<K>) {
+        keys.iter().for_each(|key| self.0.add(key));
+    }
+
+    #[verifier::external_body]
+    fn has<K: Key>(&self, key: &K) -> bool {
+        self.0.has(key)
+    }
+}
 
 /// A table that only remembers what was used recently. When there's too much, it forgets
 /// what wasn't used since it was full before.
 ///
 /// What is forgotten may be needed again. In a computation with many levels, that could
-/// happen at each of them, and double the work each time. So this gets larger whenever it
-/// has been full a few times. If something needs n keys at once, there is room for them
-/// after it was filled with a few times n. From then on, nothing is done twice, until
-/// `restart`. And if nothing is ever needed again, this has a fraction of all keys.
+/// happen at each of them, and double the work each time. So this counts the keys that are
+/// added again after that, which means that something was done twice. If those are as many as each
+/// half has room for, that gets twice as large. If something needs n keys at once, there
+/// is room for them after a few times n of these. From then on, nothing is done twice,
+/// until `restart`. And if nothing is ever needed again, this stays small.
 #[derive(Clone)]
 #[verifier::external_derive]
 pub struct Recent<K, V> {
     new: Table<K, V>,
     old: Table<K, V>,
     limit: usize,
-    times_full: u32,
+    forgotten: Forgotten,
+    /// How many of those were added again.
+    again: usize,
 }
 
 impl<K: Key, V: Copy> Recent<K, V> {
     pub closed spec fn ok(self) -> bool {
-        self.new.ok() && self.old.ok() && self.times_full < TIMES_FULL
+        self.new.ok() && self.old.ok()
     }
 
     pub closed spec fn has(self, key: K, value: V) -> bool {
@@ -185,7 +208,7 @@ impl<K: Key, V: Copy> Recent<K, V> {
     pub fn new() -> (table: Recent<K, V>)
         ensures table.ok(), forall|k: K, v: V| !table.has(k, v),
     {
-        Recent { new: Table::new(), old: Table::new(), limit: RECENT, times_full: 0 }
+        Recent { new: Table::new(), old: Table::new(), limit: RECENT, forgotten: Forgotten::new(), again: 0 }
     }
 
     pub fn get(&mut self, key: &K) -> (value: Option<V>)
@@ -201,7 +224,7 @@ impl<K: Key, V: Copy> Recent<K, V> {
             return None;
         }
         let value = self.old.get(key)?;
-        self.insert(*key, value);
+        self.keep(*key, value);
         Some(value)
     }
 
@@ -212,14 +235,27 @@ impl<K: Key, V: Copy> Recent<K, V> {
             forall|k: K, v: V| #[trigger] final(self).has(k, v)
                 ==> old(self).has(k, v) || (k == key && v == value),
     {
+        if self.forgotten.has(&key) {
+            self.again = self.again.saturating_add(1);
+            if self.again >= self.limit {
+                self.again = 0;
+                self.limit = self.limit.saturating_mul(2);
+            }
+        }
+        self.keep(key, value);
+    }
+
+    /// Adds a key, whether it's for the first time or not.
+    fn keep(&mut self, key: K, value: V)
+        requires old(self).ok(),
+        ensures
+            final(self).ok(),
+            forall|k: K, v: V| #[trigger] final(self).has(k, v)
+                ==> old(self).has(k, v) || (k == key && v == value),
+    {
         self.new.insert(key, value);
         if self.new.len() >= self.limit {
             self.forget_old();
-            self.times_full += 1;
-            if self.times_full >= TIMES_FULL {
-                self.times_full = 0;
-                self.limit = self.limit.saturating_mul(2);
-            }
         }
     }
 
@@ -230,8 +266,8 @@ impl<K: Key, V: Copy> Recent<K, V> {
         ensures
             final(self).new.ok(), final(self).old == old(self).new,
             forall|k: K, v: V| !final(self).new.has(k, v),
-            final(self).limit == old(self).limit, final(self).times_full == old(self).times_full,
     {
+        self.forgotten.add_all(&self.old.keys);
         let mut half = Table::new();
         std::mem::swap(&mut self.new, &mut half);
         self.old = half;
@@ -251,7 +287,8 @@ impl<K: Key, V: Copy> Recent<K, V> {
                 self.forget_old();
             }
             self.limit = RECENT;
-            self.times_full = 0;
+            self.again = 0;
+            self.forgotten = Forgotten::new();
         }
     }
 

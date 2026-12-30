@@ -42,6 +42,8 @@ use std::collections::BTreeMap;
 verus! {
 
 /// A term.
+// Without this, each would have 4 unused bytes.
+#[repr(Rust, packed(4))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[verifier::external_derive]
 pub struct Id {
@@ -2523,6 +2525,10 @@ impl Store {
     pub fn shares_nothing(&self, t: Id) -> bool {
         let (mut seen, mut todo) = (HashSet::default(), vec![t]);
         while let Some(t) = todo.pop() {
+            // A string can be long, but has no calls. Then there's no need to find its end.
+            if self.fns(t) == 0 {
+                continue;
+            }
             let head = self.skip_bits(t);
             if let Node::Call(_, a, b) = self.node(head) {
                 if !seen.insert(head) {

@@ -20,6 +20,15 @@ unsafe impl GlobalAlloc for Counting {
         USED.fetch_sub(layout.size(), Relaxed);
         unsafe { System.dealloc(ptr, layout) }
     }
+
+    /// The system can make a large block larger without having both, so this doesn't count
+    /// them both. By default, this would be an `alloc`, a copy, and a `dealloc`.
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let used = USED.fetch_add(size, Relaxed) + size - layout.size();
+        PEAK.fetch_max(used, Relaxed);
+        USED.fetch_sub(layout.size(), Relaxed);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
 }
 
 #[global_allocator]

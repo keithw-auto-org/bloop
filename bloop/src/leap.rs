@@ -6,6 +6,7 @@
 //! whenever those bits come up again. That is all a leap is: the normal form
 //! of a call that has variables for the parts it didn't need.
 
+use crate::hash::Counts;
 use crate::store::{Call, Id, Moved, Node, Store};
 use crate::table::Table;
 #[cfg(verus_only)]
@@ -126,6 +127,9 @@ pub proof fn still_leap(before: Store, now: Store, fs: Functions, call: Call, le
 pub struct Plan {
     /// The first of `LENGTHS` to use, or none if this is their number.
     pub shortest: usize,
+    /// How many leaps were made, and how many turned out to be too much work.
+    pub made: u32,
+    pub failed: u32,
     /// The least that leaps of each length take of the second argument.
     pub part: [Part; 2],
     /// How many short leaps were made, and how much work they save together.
@@ -136,6 +140,9 @@ pub struct Plan {
     /// Whether the steps for 0 and 1 are certain to need the second argument.
     /// Only then may it be evaluated early, but that isn't about being right.
     pub strict: [bool; 2],
+    /// Whether its bodies have no calls. Then it's done in one step, which isn't worth
+    /// remembering.
+    pub is_simple: bool,
 }
 
 /// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
@@ -188,12 +195,33 @@ fn strict(store: &Store, n: u32, bodies: [Id; 3]) -> [bool; 2] {
 /// The least work that a leap should save, counting each step of the evaluator.
 const WORTHWHILE: u32 = 32;
 
+/// How often calls were wanted as leaps. This only decides which ones to make.
+#[verifier::external_body]
+#[derive(Clone, Default)]
+#[verifier::external_derive]
+struct Wanted(Counts);
+
+impl Wanted {
+    #[verifier::external_body]
+    fn new() -> Wanted {
+        Wanted(Counts::new())
+    }
+
+    /// How often this was wanted, with this time.
+    #[verifier::external_body]
+    fn see(&mut self, call: &Call) -> u32 {
+        self.0.see(call).into()
+    }
+}
+
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Leaps {
     /// For calls whose first argument is some bits and then v0. The second one is
     /// v1, or bits and then v1, or a term without variables.
     known: Table<Call, Leap>,
+    /// How often others were wanted.
+    wanted: Wanted,
     plans: Vec<Plan>,
     /// For tests: never leap, and count the leaps that are used.
     #[cfg(test)]
@@ -211,6 +239,7 @@ impl Leaps {
     {
         Leaps {
             known: Table::new(),
+            wanted: Wanted::new(),
             plans: Vec::new(),
             #[cfg(test)]
             off: false,
@@ -319,10 +348,14 @@ impl Leaps {
             let ghost before = self.plans@;
             self.plans.push(Plan {
                 shortest,
+                made: 0,
+                failed: 0,
                 part: [Part::Nothing, Part::Nothing],
                 short: (0, 0),
                 copies,
                 strict: strict(store, n as u32, bodies),
+                is_simple: store.fns(bodies[0]) == 0 && store.fns(bodies[1]) == 0
+                    && store.fns(bodies[2]) == 0,
             });
             proof {
                 assert forall|k: int| 0 <= k < self.plans@.len() && (#[trigger] self.plans@[k]).copies
@@ -350,7 +383,7 @@ impl Leaps {
             self.plans[f as usize]
         } else {
             let part = [Part::Nothing, Part::Nothing];
-            Plan { shortest: 2, part, short: (0, 0), copies: false, strict: [false, false] }
+            Plan { shortest: 2, made: 0, failed: 0, part, short: (0, 0), copies: false, strict: [false, false], is_simple: false }
         }
     }
 
@@ -381,8 +414,9 @@ impl Leaps {
         ensures forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
             ==> final(self).ok(store, fs),
     {
+        let mut plan = self.plan_of(f);
+        plan.made = plan.made.saturating_add(1);
         if length == 0 {
-            let mut plan = self.plan_of(f);
             let (count, saved) = plan.short;
             let count = if count < u32::MAX { count + 1 } else { count };
             let saved = if saved < u32::MAX - work { saved + work } else { u32::MAX };
@@ -392,17 +426,21 @@ impl Leaps {
             if count == 4 && saved < 4 * WORTHWHILE && plan.shortest == 0 {
                 plan.shortest = 1;
             }
-            self.change_plan(f, plan);
         }
+        self.change_plan(f, plan);
     }
 
-    /// From now on, `fN` doesn't leap.
-    pub fn stop(&mut self, f: u32)
+    /// Counts a leap that was too much work to make. One may be so just because of what comes
+    /// up at one place. But if there are many of them, `fN` doesn't leap from now on.
+    pub fn failed(&mut self, f: u32)
         ensures forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
             ==> final(self).ok(store, fs),
     {
         let mut plan = self.plan_of(f);
-        plan.shortest = 2;
+        plan.failed = plan.failed.saturating_add(1);
+        if plan.failed > 3 && plan.failed > plan.made / 8 {
+            plan.shortest = 2;
+        }
         self.change_plan(f, plan);
     }
 
@@ -430,7 +468,9 @@ impl Leaps {
     {
         let leap = self.known.get(&call);
         if leap.is_none() {
-            self.known.insert(call, Leap::Wanted(1));
+            // Whether it's worth making only depends on how often it was wanted before.
+            let times = self.wanted.see(&call);
+            return if times < 2 { None } else { Some(Leap::Wanted(times - 1)) };
         }
         leap
     }
@@ -482,17 +522,19 @@ impl Leaps {
             if let (Some(a), Some(b)) = (moved.get(call.a), moved.get(call.b)) {
                 let leap = match leap {
                     Leap::To(to) => match moved.get(to) {
-                        Some(to) => Leap::To(to),
-                        None => Leap::Wanted(0),
+                        Some(to) => Some(Leap::To(to)),
+                        None => None,
                     },
                     Leap::Again(out, next) => match (moved.get(out), moved.get(next)) {
-                        (Some(out), Some(next)) => Leap::Again(out, next),
-                        _ => Leap::Wanted(0),
+                        (Some(out), Some(next)) => Some(Leap::Again(out, next)),
+                        _ => None,
                     },
-                    leap => leap,
+                    leap => Some(leap),
                 };
-                let call = Call { f: call.f, a, b };
-                self.known.insert(call, leap);
+                if let Some(leap) = leap {
+                    let call = Call { f: call.f, a, b };
+                    self.known.insert(call, leap);
+                }
             }
             i += 1;
         }

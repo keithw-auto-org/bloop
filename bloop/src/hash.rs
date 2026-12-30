@@ -63,8 +63,8 @@ impl Index {
     /// The position of `item` in `list`. If it isn't there, adds it as the
     /// next one, which the caller has to push, and gives `None`.
     pub fn find_or_add<T: Hash + Eq>(&mut self, item: &T, list: &[impl Borrow<T>]) -> Option<u32> {
-        // Half of the slots stay free, so that a search is short.
-        if self.slots.len() <= 2 * self.items {
+        // A quarter of the slots stay free, so that a search is short.
+        if 3 * self.slots.len() <= 4 * self.items {
             let slots = vec![(0, 0); (2 * self.slots.len()).max(16)];
             for (hash, position) in std::mem::replace(&mut self.slots, slots) {
                 if position != 0 {
@@ -118,4 +118,76 @@ fn hash(item: &impl Hash) -> u32 {
     item.hash(&mut hasher);
     // The low bits, which pick the slot, are the best mixed (see `finish`).
     hasher.finish() as u32
+}
+
+/// How often some keys were seen lately, without having them. Two keys can share a count,
+/// so one may be too high.
+#[derive(Clone)]
+pub struct Counts {
+    counts: Vec<u8>,
+    seen: usize,
+}
+
+impl Default for Counts {
+    fn default() -> Counts {
+        Counts::new()
+    }
+}
+
+impl Counts {
+    /// How many counts there are, which is a power of two.
+    const SIZE: usize = 1 << 16;
+
+    pub fn new() -> Counts {
+        Counts { counts: vec![0; Counts::SIZE], seen: 0 }
+    }
+
+    /// Counts a key once more, and gives its count.
+    pub fn see(&mut self, key: &impl Hash) -> u8 {
+        // Start again now and then. Otherwise all counts would get high in time.
+        self.seen += 1;
+        if self.seen > 4 * Counts::SIZE {
+            *self = Counts::new();
+        }
+        let mut mixer = Mixer::default();
+        key.hash(&mut mixer);
+        // The highest bits depend on all others.
+        let count = &mut self.counts[(mixer.finish() >> 48) as usize % Counts::SIZE];
+        *count = count.saturating_add(1);
+        *count
+    }
+}
+
+/// A set that only has parts of its keys' hashes. With very many keys, it may say of others
+/// too that they are in it.
+#[derive(Clone, Default)]
+pub struct Sketch {
+    /// Empty until there is a first key.
+    bits: Vec<u64>,
+}
+
+impl Sketch {
+    /// How many bits there are, which is a power of two.
+    const SIZE: usize = 1 << 22;
+
+    fn place(key: &impl Hash) -> (usize, u64) {
+        let mut mixer = Mixer::default();
+        key.hash(&mut mixer);
+        // The highest bits depend on all others.
+        let n = (mixer.finish() >> 32) as usize % Sketch::SIZE;
+        (n / 64, 1 << (n % 64))
+    }
+
+    pub fn add(&mut self, key: &impl Hash) {
+        if self.bits.is_empty() {
+            self.bits = vec![0; Sketch::SIZE / 64];
+        }
+        let (word, bit) = Sketch::place(key);
+        self.bits[word] |= bit;
+    }
+
+    pub fn has(&self, key: &impl Hash) -> bool {
+        let (word, bit) = Sketch::place(key);
+        !self.bits.is_empty() && self.bits[word] & bit != 0
+    }
 }

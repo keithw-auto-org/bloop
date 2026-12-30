@@ -74,44 +74,42 @@ fn the_proofs_assume_nothing() {
         }
     }
     unchecked.sort();
+    // Most of these are hash tables, whose answers are checked: one `Finder` for the store,
+    // and one for every `Table`. `Forgotten` and `Wanted` only have to do with how much is
+    // remembered, and which leaps are made. So have `calls_itself_once`, `shares_nothing`,
+    // `strict` and `is_large` with speed and memory. If `roots`, `last_uses` or
+    // `no_longer_cited` were wrong, a later command would fail, or the program would stop.
+    // The others make the text of errors, or stop the program.
     assert_eq!(unchecked, [
-        // The text of an error message.
+        "fn add_all<K: Key>(&mut self, keys: &Vec<K>)",
         "fn at_command(i: usize, why: String) -> String",
-        // Whether leaps may help, which only affects speed.
         "fn calls_itself_once(store: &Store, n: u32, steps: [Id; 2]) -> bool",
-        // Hash tables, whose answers are checked: one `Finder` for the store, and one
-        // for every `Table`.
         "fn clear(&mut self)",
         "fn clear(&mut self)",
         "fn find<K: Key>(&self, key: &K, keys: &Vec<K>) -> Option<u32>",
         "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
         "fn find_or_add<K: Key>(&mut self, key: &K, keys: &Vec<K>) -> Option<u32>",
-        // Whether to collect terms now.
+        "fn has<K: Key>(&self, key: &K) -> bool",
         "fn is_large(store: &Store, kept: usize) -> bool",
-        // This stops the program.
-        // For that, which command is the last to cite each.
         "fn last_uses(commands: &Vec<Command>) -> Vec<u32>",
         "fn last_uses_in<S: Source>(bits: S) -> Vec<u32>",
         "fn lost_a_term() -> !",
         "fn new() -> Finder",
         "fn new() -> Finder",
-        // Which theorems to forget, and which terms to keep. If these were wrong,
-        // a later command would fail, or the program would stop.
-        // Which theorems the checker can forget. Forgetting one can only make a later
-        // command fail.
+        "fn new() -> Forgotten",
+        "fn new() -> Wanted",
         "fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> [Option<u32>; 4]",
-        "fn no_such_claim(i: usize) -> String", // The text of an error message.
+        "fn no_such_claim(i: usize) -> String",
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
-        // Whether a leap would repeat work, and whether an argument may be
-        // evaluated early. These only affect speed too.
+        "fn see(&mut self, call: &Call) -> u32",
         "fn shares_nothing(store: &Store, t: Id) -> bool",
         "fn strict(store: &Store, n: u32, bodies: [Id; 3]) -> [bool; 2]",
-        // This stops the program.
         "fn too_many_terms() -> !",
-        // The text of an error message.
         "pub(crate) fn error(why: &str) -> String",
         "struct Finder(Index)",
         "struct Finder(Index)",
+        "struct Forgotten(Sketch)",
+        "struct Wanted(Counts)",
     ]);
 }
 
