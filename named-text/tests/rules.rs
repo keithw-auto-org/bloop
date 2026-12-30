@@ -127,7 +127,7 @@ fn words() {
     }
     // The line, in a longer text.
     let text = ASSOCIATIVE.replace("(f.append v0 (f.append v1 v2))", "(f.append v0 (f.apend v1 v2))");
-    refused(text, "line 16: \"f.apend\" isn't the name of anything");
+    refused(text, "line 14: \"f.apend\" isn't the name of anything");
 }
 
 #[test]

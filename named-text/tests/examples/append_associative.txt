@@ -11,6 +11,4 @@ induct t.flipped f.append
   t.if_empty t.if_zero t.if_one
 rewrite t.associative (f.append (f.append v0 v1) v2) B t.flipped
 
-qed t.associative
-  (f.append (f.append v0 v1) v2)
-  (f.append v0 (f.append v1 v2))
+qed t.associative (f.append (f.append v0 v1) v2) (f.append v0 (f.append v1 v2))

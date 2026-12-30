@@ -34,7 +34,8 @@ layers, and [`raw-text/lib/layer.md`](raw-text/lib/layer.md) this one.
 
 People rather write *named text*, which has names, comments and parentheses. Its
 functions work, but it isn't proved yet that they make a layer.
-[`named-text/lib/layer.md`](named-text/lib/layer.md) has its rules and an example.
+[`named-text/lib/layer.md`](named-text/lib/layer.md) has its rules and an example. There's
+also a formatter for it.
 
 ## Using it
 

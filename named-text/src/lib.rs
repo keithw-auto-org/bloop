@@ -4,6 +4,7 @@
 //! It's a layer on Bloop, like raw text. `lib/layer.md` says what a person has to know
 //! about it. The functions are written in Bloop, and the build script generates them.
 
+mod format;
 pub mod symbols;
 
 use bloop::{Command, Layer, Runner, Wrong};
@@ -64,6 +65,18 @@ pub fn to_text(program: &[Command]) -> Result<String, String> {
     }
     let text = bits_text(&bloop.call(NAMED_PRINT, named)?);
     String::from_utf8(text).map_err(|e| e.to_string())
+}
+
+/// The same text, laid out nicely. It has the same names and comments, and is for the same
+/// Bloop program. This makes sure of that, and gives an error otherwise.
+pub fn format(text: &[u8]) -> Result<String, String> {
+    let program = parse(text)?;
+    let text = std::str::from_utf8(text).map_err(|e| e.to_string())?;
+    let result = format::layout(text);
+    if parse(result.as_bytes()).as_ref() != Ok(&program) {
+        return Err("the formatter would change what this says, so it's left alone".into());
+    }
+    Ok(result)
 }
 
 /// How much work it is to read a text, for each of the layer's functions, and which

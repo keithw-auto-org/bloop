@@ -17,9 +17,7 @@ induct t.flipped f.append
   t.if_empty t.if_zero t.if_one
 rewrite t.associative (f.append (f.append v0 v1) v2) B t.flipped
 
-qed t.associative
-  (f.append (f.append v0 v1) v2)
-  (f.append v0 (f.append v1 v2))
+qed t.associative (f.append (f.append v0 v1) v2) (f.append v0 (f.append v1 v2))
 ```
 
 ```sh
@@ -42,6 +40,20 @@ cargo run --release -p bloop-named-text -- check program.bloop
 - Everything else is as in raw text: `e`, variables like `v1`, leading bits like `0.v0`,
   and paths of `S`, `A` and `B`. The equations of a function are `f.append@e`,
   `f.append@0` and `f.append@1`.
+
+## Laying it out
+
+```sh
+cargo run --release -p bloop-named-text -- format program.bloop
+```
+
+This puts a command on one line if it fits into 80 characters, and otherwise each of its
+terms. A call that is on one line has parentheses. One that doesn't fit has none, and its
+arguments are below it. Names and comments stay as they are, and so do blank lines between
+commands, but only one in a row.
+
+It makes sure that the result is for the same Bloop program, and leaves the file alone
+otherwise.
 
 ## As a layer
 
