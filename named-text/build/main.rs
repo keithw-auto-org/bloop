@@ -8,6 +8,7 @@
 mod define;
 mod helpers;
 mod list;
+mod marks;
 mod names;
 mod parser;
 mod printer;
@@ -36,9 +37,10 @@ fn main() {
     functions.extend(more);
     let (names, more) = names::generate(&mut d);
     functions.extend(more);
-    let (below, more) = printer::generate(&mut d, &names, &lists);
+    let (marks, more) = marks::generate(&mut d, &h, &names, &lists);
     functions.extend(more);
-    functions.extend(parser::generate(&mut d, &h, below, &names, &lists));
+    functions.extend(printer::generate(&mut d, &names, &lists, &marks));
+    functions.extend(parser::generate(&mut d, &h, &names, &lists, &marks));
     let own = bloop_raw_text::definitions().len();
     d.list.iter().enumerate().skip(own).for_each(|(n, command)| calls_itself_once(n as u32, command));
     fs::write(out.join("layer.bin"), bloop::pack(&bloop::encode(&d.list))).unwrap();

@@ -27,8 +27,6 @@ pub struct Names {
     functions: u32,
     theorems: u32,
     spell: u32,
-    is_function: u32,
-    is_theorem: u32,
     default: u32,
     kinds: u32,
     good: u32,
@@ -56,11 +54,6 @@ impl Names {
     /// The text of a name, with the dot after its first character.
     pub fn spell(&self, name: Term) -> Term {
         call(self.spell, name, lit("0", E))
-    }
-
-    /// The rest of a name if it's one of this kind.
-    pub fn is(&self, function: bool, name: Term) -> Term {
-        one(if function { self.is_function } else { self.is_theorem }, name)
     }
 
     /// Default names, for a string with a 0 for each function and a 1 for each theorem.
@@ -182,8 +175,6 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
         };
         [E, go("0"), go("1")]
     });
-    let mut is = |c: char| d.table(7, E, |key| if key == seven(c) { V0 } else { E });
-    let (is_function, is_theorem) = (is('f'), is('t'));
 
     // Default names: the first character, and the number as text. p has how many functions and
     // theorems there are so far, as a pair, whose second part is an index code, too.
@@ -269,7 +260,7 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
         [first(), go("0"), go("1")]
     });
     let names = Names {
-        before_end, after_end, functions, theorems, spell, is_function, is_theorem, default, kinds, good,
+        before_end, after_end, functions, theorems, spell, default, kinds, good,
     };
     let functions = vec![
         ("NAMES_BEFORE_END", before_end), ("NAMES_AFTER_END", after_end),

@@ -1,6 +1,6 @@
 //! That named text is a layer. This isn't finished: it has the equations that are proved so far.
 
-use crate::strings::{Strings, and, app, inside_if, tagged};
+use crate::strings::{Strings, and, app, inside_if, not, tagged};
 use bloop::{Command, Term};
 use bloop_named_text::functions::*;
 use bloop_prove::*;
@@ -113,7 +113,7 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let past = p.table(&rows(&|key, is| if is { call_of(&V0) } else { lit(key, &V0) }), &E);
     let pad = p.table(&rows(&|_, is| if is { lit("0", &E) } else { E }), &E);
     let past = |q: &Term| one(past, q);
-    let below = one(NOT_PAREN, &V0);
+    let below = one(WAITING, &V0);
     p.prove_rule(&past(&below), &below, &[(0, 7)]);
     p.prove_rule(&one(pad, &below), &E, &[(0, 7)]);
 
@@ -159,7 +159,13 @@ fn lifting(p: &mut Prover, strings: Strings) {
         let has_end = after_names(&app(&V0, &lit("1", &E)));
         let good = call(NAMES_GOOD, &names, &lit("00", &E));
         let different = and(&different(NAMES_OF_FUNCTIONS), &different(NAMES_OF_THEOREMS));
-        and(&has_end, &and(&good, &and(&one(CAN_PRINT, &V0), &different)))
+        // There is a name for each number.
+        let marked = call(NAMED_RUN, &after_names(&V0), &lit(CMD, &E));
+        let of = |f: u32| one(f, &names);
+        let both = strings.pair(&of(NAMES_OF_FUNCTIONS), &of(NAMES_OF_THEOREMS));
+        let lists = lit("111111100000", &app(&names, &lit(END, &both)));
+        let missing = call(MARKS_MISSING, &marked, &lists);
+        and(&has_end, &and(&good, &and(&not(&missing), &different)))
     };
     let (others, whole) = (whole.clone(), and(&bloop, &whole));
     let when = |t: &Term| and(&ends, &and(&fit, &and(&whole, t)));

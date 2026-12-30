@@ -13,25 +13,21 @@ pub const PRINTER: &[&str] = &[
     "Term", "Term0", "Term1", "Bit", "Rest", "Rest0", "Rest1",
     // Whether a call has parentheses, at the start of a term or after some bits.
     "Paren", "RestParen",
-    // An index, whose bits so far are below, the last one first, and one that has another bit.
-    // It's that of a variable, a function that is called, one that an induction is about, one
-    // whose equation is meant, or a theorem.
-    "VarM", "VarD", "CallM", "CallD", "ArgM", "ArgD", "EqnM", "EqnD", "ThmM", "ThmD",
+    // An index, and one that has another bit. It's that of a variable, a function that is
+    // called, one whose equation is meant, or a theorem.
+    "VarM", "VarD", "CallM", "CallD", "EqnM", "EqnD", "ThmM", "ThmD",
     "Fact", "Eqn", "Case", "Case1", "PathS", "PathS0", "PathS1", "Path", "Path0", "Path1", "How",
 ];
 
 /// What the parser expects next.
 pub const PARSER: &[&str] = &[
-    // Between commands, the rest of a keyword, and a word that gives a name.
+    // Between commands, the rest of a keyword, and a name that is given.
     "Cmd", "Keyword", "Given",
     // A term, the rest of one after some bits, and after the dot that follows those.
     "Term", "Rest", "Dot", "Space", "Open", "Close",
-    // The digits of a variable. This and those below have what was read of the word after them.
-    "Digits",
-    // The name of a function up to a space, or up to an `@`, or either of those. And of a
-    // theorem. Before these, the dot after `f` or `t` comes.
-    "Function", "Equation", "Either", "Theorem", "DotF", "DotE", "DotEither", "DotT",
-    "Argument", "Fact", "Eqn", "Case", "Path", "How",
+    // The mark for a call, and the bits of any number.
+    "Call", "Bits",
+    "Fact", "Eqn", "Case", "Path", "How",
 ];
 
 /// The code of something on a stack. Only `Cmd` starts with a 1, since it's always the last one,
@@ -41,6 +37,20 @@ pub fn code(list: &[&str], name: &str) -> String {
     let last = 1 << (WIDTH - 1);
     assert!(n < last);
     format!("{:0WIDTH$b}", if name == "Cmd" { last } else { n })
+}
+
+/// Marks in a text that take the place of a name or number. Each of the first four is followed
+/// by a number: a mark for each bit, and one for the end.
+pub mod marks {
+    pub const CALL: u8 = 0x81;
+    pub const EQUATION: u8 = 0x82;
+    pub const THEOREM: u8 = 0x83;
+    pub const NUMBER: u8 = 0x84;
+    /// The next name that is given.
+    pub const GIVEN: u8 = 0x85;
+    pub const BIT_0: u8 = 0x86;
+    pub const BIT_1: u8 = 0x87;
+    pub const END: u8 = 0x88;
 }
 
 pub const MISTAKE: &str = "0000000";

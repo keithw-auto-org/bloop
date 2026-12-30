@@ -134,14 +134,11 @@ fn first_mistake(text: &[u8]) -> Result<String, String> {
     let tokens = bloop.call(NAMED_TOKENIZE, text_bits(text))?;
     let program = bloop.call(NAMED_PARSE, tokens.clone())?;
     let [tokens, printed] = [tokens, bloop.call(NAMED_PRINT, program)?].map(|bits| bits_text(&bits));
-    // A zero byte at the end says that the parser's guess isn't a program.
-    let is_whole = !printed.ends_with(b"\0");
-    let printed = printed.strip_suffix(b"\0").unwrap_or(&printed);
     let words = |tokens: &[u8]| -> Vec<Vec<u8>> {
         let words = tokens.split(|&c| c == b' ').filter(|word| !word.is_empty());
         words.map(|word| word.to_vec()).collect()
     };
-    let (given, printed) = (words(&tokens), words(printed));
+    let (given, printed) = (words(&tokens), words(&printed));
     let same = given.iter().zip(&printed).take_while(|(a, b)| a == b).count();
     let is_at = |n: usize, what: &str| {
         let line = 1 + text[..start_of_word(text, n)].iter().filter(|&&c| c == b'\n').count();
@@ -153,10 +150,9 @@ fn first_mistake(text: &[u8]) -> Result<String, String> {
         Ok(is_at(n, what))
     } else if same < given.len() {
         Ok(is_at(same, "can't be here"))
-    } else if !is_whole || printed.len() > same {
-        Ok("the text ends before its last command does".into())
     } else {
-        Ok("something is wrong with it".into())
+        // All words are fine, so some are missing.
+        Ok("the text ends before its last command does".into())
     }
 }
 

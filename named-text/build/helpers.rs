@@ -50,12 +50,19 @@ pub fn after(x: Term) -> Term {
 }
 
 /// The characters that mean something, somewhere. All others are treated alike.
-const SPECIAL: &[u8] = b" \t\n#()@.0123456789evfdriqtSAB";
-const KIND_WIDTH: usize = 5;
+const SPECIAL: &[u8] =
+    b" \t\n#()@.0123456789evfdriqtSAB\x81\x82\x83\x84\x85\x86\x87\x88";
+const KIND_WIDTH: usize = 6;
 const _: () = assert!(SPECIAL.len() < 1 << KIND_WIDTH);
 
 /// What a function that goes over characters has before its state, at the start of one.
 pub const FIRST_BIT: &str = "11111110";
+
+/// The bits of some bytes.
+pub fn bytes(text: &[u8]) -> String {
+    let bits = |b: &u8| (0..8).map(|i| if b >> i & 1 == 1 { '1' } else { '0' }).collect::<String>();
+    text.iter().map(bits).collect()
+}
 
 pub struct Helpers {
     /// The first bits of x, as many as p has.
