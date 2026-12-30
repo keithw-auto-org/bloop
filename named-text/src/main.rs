@@ -3,12 +3,14 @@
 //! ```text
 //! bloop-named-text check FILE
 //! bloop-named-text verify FILE PROGRAM
+//! bloop-named-text profile FILE
 //! bloop-named-text to-binary [INPUT [OUTPUT]]
 //! bloop-named-text to-text [INPUT [OUTPUT]]
 //! ```
 //!
 //! `check` is for a file with its own proof, and `verify` for one that may have none: the
-//! program, in the binary format, has to prove everything that the file states. The other
+//! program, in the binary format, has to prove everything that the file states. `profile`
+//! shows how much work it is to read a file, and which functions do most of it. The other
 //! two convert between named text and the binary format. That doesn't have names, so
 //! `to-text` gives default ones, and writes everything on one line.
 //!
@@ -20,6 +22,7 @@ use std::{env, fs, process::ExitCode};
 
 const USAGE: &str = "usage: bloop-named-text check FILE
        bloop-named-text verify FILE PROGRAM
+       bloop-named-text profile FILE
        bloop-named-text (to-binary | to-text) [INPUT [OUTPUT]]";
 
 /// Reads a file, or standard input.
@@ -72,6 +75,11 @@ fn run(args: &[&String]) -> Result<(), String> {
             let proof = proof.map_err(|e| about(Some(program), &e))?;
             let count = bloop_named_text::verify(&read(Some(file))?, proof);
             println!("statements proved: {}", count.map_err(|e| about(Some(file), &e))?);
+            Ok(())
+        }
+        ("profile", [file]) => {
+            let report = bloop_named_text::profile(&read(Some(file))?);
+            print!("{}", report.map_err(|e| about(Some(file), &e))?);
             Ok(())
         }
         ("to-binary", files) if files.len() <= 2 => convert(to_binary, files),

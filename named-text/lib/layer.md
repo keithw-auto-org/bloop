@@ -93,11 +93,19 @@ goes. A hash is better for this than the name itself, because many names start a
 
 ## Going over long strings
 
-How long reading takes grows in proportion to the text. That is easy to lose in Bloop, by
-going over a long string at each step of a function that goes over another one. So:
+How long reading takes grows in proportion to the text. `tests/scaling.rs` makes sure of
+that, for both kinds of text and many kinds of contents. To see which functions do most of
+the work for a file:
 
-- To choose between two values, use `or`, not `append`. Both work if one of the two is
-  empty. But `append` goes over all of its first argument.
+```sh
+cargo run --release -p bloop-named-text -- profile program.bloop
+```
+
+It's easy to lose this in Bloop, by going over a long string at each step of a function that
+goes over another one. So:
+
+- To choose between two values, use `or`. `append` works too if one of the two is empty,
+  but it's meant for putting strings together.
 - Look at a bit only when it's its turn. The evaluator can go over many bits at once, but
   only if what a function does with them doesn't depend on later ones.
 - A function should call itself only once in each step, with a choice of what for. The

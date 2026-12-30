@@ -41,8 +41,10 @@ fn main() {
     let own = bloop_raw_text::definitions().len();
     d.list.iter().enumerate().skip(own).for_each(|(n, command)| calls_itself_once(n as u32, command));
     fs::write(out.join("layer.bin"), bloop::pack(&bloop::encode(&d.list))).unwrap();
-    let functions = functions.iter().map(|(name, f)| format!("pub const {name}: u32 = {f};\n"));
-    fs::write(out.join("functions.rs"), functions.collect::<String>()).unwrap();
+    functions.sort_by_key(|(_, f)| *f);
+    let numbers = functions.iter().map(|(name, f)| format!("pub const {name}: u32 = {f};\n"));
+    let names = format!("\n/// All of these, in order.\npub const NAMED: &[(&str, u32)] = &{functions:?};\n");
+    fs::write(out.join("functions.rs"), numbers.collect::<String>() + &names).unwrap();
 }
 
 /// Makes sure that a function calls itself at most once in each step. Otherwise, the

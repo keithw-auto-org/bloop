@@ -32,9 +32,9 @@ mod words;
 #[cfg(test)]
 mod tests;
 
-pub use check::{Checker, check_bits, check_bytes, check_commands};
+pub use check::{Checker, Work, check_bits, check_bytes, check_commands};
 pub use claims::{check_claims, check_claims_in};
-pub use decode::{Packed, decode, decode_bytes, split_first, unpad};
+pub use decode::{Packed, decode, decode_bytes, is_program, split_first, unpad};
 pub use encode::{encode, pack};
 pub use grammar::{AND, SAME, WELL_FORMED, definitions};
 pub use layer::{Layer, ProvedLayer, Wrong, read_text};

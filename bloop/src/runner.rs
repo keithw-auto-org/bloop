@@ -1,6 +1,6 @@
 //! Running functions written in Bloop.
 
-use crate::check::Checker;
+use crate::check::{Checker, Work};
 use crate::claims::has_answers;
 use crate::decode::{error, is_program};
 use crate::grammar::{self, SAME, WELL_FORMED};
@@ -201,3 +201,10 @@ proof fn value_after_bits(fs: Functions, bits: Bits, t: language::Term, vars: la
 }
 
 } // verus!
+
+impl Runner {
+    /// What this has done so far.
+    pub fn work(&self) -> Work {
+        self.checker.work()
+    }
+}

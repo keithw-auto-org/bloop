@@ -1096,6 +1096,18 @@ enum Step {
     Need,
 }
 
+/// A term without variables and functions is a string.
+proof fn is_its_bits(t: Term)
+    requires no_variables(t), valid_term(t, 0),
+    ensures t == with_bits(leading_bits(t), Term::E),
+    decreases t,
+{
+    if let Term::Bit(b, rest) = t {
+        is_its_bits(*rest);
+        assert(leading_bits(t).drop_first() =~= leading_bits(*rest));
+    }
+}
+
 /// The most leaps to be making at once, and the most work to do for one.
 const MOST_MAKING: u32 = 8;
 const MOST_WORK: u32 = 1 << 14;
@@ -2042,8 +2054,45 @@ impl<'a> Machine<'a> {
     {
         let ghost first_ = *self;
         let (mut a, mut b, mut thunks) = (a, b, thunks);
+        self.memo.leaps.count(f);
         let plan = self.memo.leaps.plan_of(f);
         proof { self.store.grew_nothing(); }
+        if plan.copies && self.store.is_long(a) && self.gives_second_at_end(f) {
+            // A long string followed by nothing is that string. To know that, this needs what
+            // follows, which it would need at the end in any case.
+            match b {
+                Arg::Lazy(_) => {
+                    let frame = Frame::Needed(f, a, self.bindings.len(), thunks);
+                    self.stack.push(frame);
+                    proof {
+                        let w = self.argument(b);
+                        self.known@.waiting = self.known@.waiting.push(w);
+                        assert(self.copies@.take(first_.copies@.len() as int) =~= first_.copies@);
+                        self.push_ok(first_, frame, w);
+                        reaches_itself(self.fs(), w);
+                    }
+                    let ghost middle = *self;
+                    let control = self.force(b);
+                    proof { self.later_twice(middle, first_); }
+                    return control;
+                }
+                Arg::Value(v) => if let (Node::E, true) = (self.store.node(v), self.store.is_literal(a)) {
+                    proof {
+                        let t = self.at_store().at(a);
+                        let bits = leading_bits(t);
+                        let end = Term::Call(f, Box::new(Term::E), Box::new(Term::E));
+                        is_its_bits(t);
+                        copies_bits(self.fs(), f, bits, Term::E, Term::E);
+                        reaches_body(self.fs(), end);
+                        assert(unfold(self.fs(), end) == Some(Term::E));
+                        reaches_after_bits(self.fs(), bits, end, Term::E);
+                        reaches_further(self.fs(), self.call_of(f, a, b), with_bits(bits, end), t);
+                        reaches_further(self.fs(), self.wanted(), self.call_of(f, a, b), t);
+                    }
+                    return Return(a);
+                },
+            }
+        }
         if plan.copies {
             if let Node::Bit(..) = self.store.node(a) {
                 let head = self.store.skip_bits(a);
@@ -2256,6 +2305,17 @@ impl<'a> Machine<'a> {
     }
 
     /// A call with a known shape reaches its body.
+    /// Whether `fN e x` unfolds to x, as for `append`.
+    fn gives_second_at_end(&self, f: u32) -> (yes: bool)
+        requires self.ok(), f < self.defs@.len(),
+        ensures yes ==> self.fs()[f as int].base == Term::Var(1),
+    {
+        match self.store.node(self.defs[f as usize][0]) {
+            Node::Var(x) => x == 1,
+            _ => false,
+        }
+    }
+
     /// Whether a call of `fN` with this first argument unfolds to its second one: `and` is
     /// like this if the first one isn't empty, and `append` if it is.
     fn gives_second(&self, f: u32, a: Id) -> (yes: bool)
@@ -2849,3 +2909,10 @@ pub fn normalize(store: &mut Store, defs: &[Def], memo: &mut Memo, t: Id) -> (r:
 }
 
 } // verus!
+
+impl Memo {
+    /// How often each function was unfolded, or leaped with.
+    pub fn steps(&self) -> Vec<u64> {
+        self.leaps.by_function()
+    }
+}

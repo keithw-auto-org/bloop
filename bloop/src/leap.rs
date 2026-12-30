@@ -7,6 +7,7 @@
 //! of a call that has variables for the parts it didn't need.
 
 use crate::hash::Counts;
+use std::cell::RefCell;
 use crate::store::{Call, Id, Moved, Node, Store};
 use crate::table::Table;
 #[cfg(verus_only)]
@@ -195,6 +196,28 @@ fn strict(store: &Store, n: u32, bodies: [Id; 3]) -> [bool; 2] {
 /// The least work that a leap should save, counting each step of the evaluator.
 const WORTHWHILE: u32 = 32;
 
+/// How often each function was unfolded, or leaped with. This is only for people.
+#[verifier::external_body]
+#[derive(Clone, Default)]
+#[verifier::external_derive]
+struct Steps(RefCell<Vec<u64>>);
+
+impl Steps {
+    #[verifier::external_body]
+    fn new() -> Steps {
+        Steps::default()
+    }
+
+    #[verifier::external_body]
+    fn count(&self, f: u32) {
+        let mut steps = self.0.borrow_mut();
+        if steps.len() <= f as usize {
+            steps.resize(f as usize + 1, 0);
+        }
+        steps[f as usize] += 1;
+    }
+}
+
 /// How often calls were wanted as leaps. This only decides which ones to make.
 #[verifier::external_body]
 #[derive(Clone, Default)]
@@ -222,6 +245,7 @@ pub struct Leaps {
     known: Table<Call, Leap>,
     /// How often others were wanted.
     wanted: Wanted,
+    by_function: Steps,
     plans: Vec<Plan>,
     /// For tests: never leap, and count the leaps that are used.
     #[cfg(test)]
@@ -240,6 +264,7 @@ impl Leaps {
         Leaps {
             known: Table::new(),
             wanted: Wanted::new(),
+            by_function: Steps::new(),
             plans: Vec::new(),
             #[cfg(test)]
             off: false,
@@ -409,6 +434,11 @@ impl Leaps {
         }
     }
 
+    /// Counts a step of `fN`, for people.
+    pub fn count(&self, f: u32) {
+        self.by_function.count(f);
+    }
+
     /// Counts a leap that was made, and the work it saves each time it's used.
     pub fn made(&mut self, f: u32, length: usize, work: u32)
         ensures forall|store: Store, fs: Functions| #[trigger] old(self).ok(store, fs)
@@ -555,5 +585,37 @@ impl Leaps {
             };
             [Some(call.a), Some(call.b), to[0], to[1]]
         }).flatten()
+    }
+}
+
+impl Leaps {
+    /// How often each function was unfolded, or leaped with.
+    pub fn by_function(&self) -> Vec<u64> {
+        self.by_function.0.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Term;
+
+    #[test]
+    fn a_function_is_only_given_up_if_it_fails_often() {
+        // It copies all but the first bits of a string, so it can leap.
+        let mut store = Store::new();
+        let rest = || Term::call(0, Term::var(0), Term::e());
+        let bodies = [Term::e(), rest().after([false]), rest()].map(|t| store.add(&t));
+        let mut leaps = Leaps::new();
+        leaps.plan(&store, &vec![bodies]);
+        let can_leap = |leaps: &Leaps| leaps.plan_of(0).shortest < 2;
+        assert!(can_leap(&leaps));
+        // One failure was enough once. In a long text, that made everything after it slow.
+        (0..100).for_each(|_| leaps.made(0, 1, 100));
+        (0..12).for_each(|_| leaps.failed(0));
+        assert!(can_leap(&leaps));
+        // But this one doesn't work.
+        (0..12).for_each(|_| leaps.failed(0));
+        assert!(!can_leap(&leaps));
     }
 }

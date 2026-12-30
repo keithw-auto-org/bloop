@@ -1049,3 +1049,27 @@ impl Checker {
         Some((self.store.term(lhs), self.store.term(rhs)))
     }
 }
+
+/// What a checker has done so far. Unlike time, this is the same every time. So it can show
+/// if some work grows faster than it should.
+#[derive(Clone, Debug, Default)]
+pub struct Work {
+    /// For each function, how often it was unfolded, or leaped with.
+    pub steps: Vec<u64>,
+    /// How often a part of a term was put into the store. Copying a string of n bits is only
+    /// one step, but does this n / 64 times.
+    pub stored: u64,
+}
+
+impl Work {
+    /// Both together, as one number.
+    pub fn total(&self) -> u64 {
+        self.steps.iter().sum::<u64>() + self.stored
+    }
+}
+
+impl Checker {
+    pub fn work(&self) -> Work {
+        Work { steps: self.memo.steps(), stored: self.store.times_added() }
+    }
+}

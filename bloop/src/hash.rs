@@ -57,14 +57,17 @@ pub struct Index {
     /// hash picks. The number of slots is a power of two, or zero.
     slots: Vec<(u32, u32)>,
     items: usize,
+    /// How often it was used.
+    pub asked: u64,
 }
 
 impl Index {
     /// The position of `item` in `list`. If it isn't there, adds it as the
     /// next one, which the caller has to push, and gives `None`.
     pub fn find_or_add<T: Hash + Eq>(&mut self, item: &T, list: &[impl Borrow<T>]) -> Option<u32> {
-        // A quarter of the slots stay free, so that a search is short.
-        if 3 * self.slots.len() <= 4 * self.items {
+        self.asked += 1;
+        // Half of the slots stay free, so that a search is short.
+        if self.slots.len() <= 2 * self.items {
             let slots = vec![(0, 0); (2 * self.slots.len()).max(16)];
             for (hash, position) in std::mem::replace(&mut self.slots, slots) {
                 if position != 0 {

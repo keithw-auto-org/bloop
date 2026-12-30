@@ -66,6 +66,46 @@ pub fn to_text(program: &[Command]) -> Result<String, String> {
     String::from_utf8(text).map_err(|e| e.to_string())
 }
 
+/// How much work it is to read a text, for each of the layer's functions, and which
+/// functions do most of it. This counts steps, which are the same every time.
+pub fn profile(text: &[u8]) -> Result<String, String> {
+    let mut report = String::new();
+    let mut call = |name: &str, f: u32, x: &[bool]| -> Result<Vec<bool>, String> {
+        let mut bloop = Runner::new(&definitions())?;
+        let before = bloop.work();
+        let value = bloop.call(f, x.to_vec())?;
+        let after = bloop.work();
+        let steps = |n: usize| after.steps[n] - before.steps.get(n).copied().unwrap_or(0);
+        let mut most: Vec<(u64, usize)> = (0..after.steps.len()).map(|n| (steps(n), n)).collect();
+        most.sort_by(|a, b| b.cmp(a));
+        let all: u64 = most.iter().map(|(steps, _)| steps).sum();
+        let stored = after.stored - before.stored;
+        report += &format!("{name}: {all} steps, {stored} parts of terms stored\n");
+        for (steps, n) in most.into_iter().take(5).filter(|(steps, _)| *steps > 0) {
+            report += &format!("  {steps:>12}  {}\n", name_of(n as u32));
+        }
+        Ok(value)
+    };
+    let tokens = call("tokenize", NAMED_TOKENIZE, &text_bits(text))?;
+    let program = call("parse", NAMED_PARSE, &tokens)?;
+    call("print", NAMED_PRINT, &program)?;
+    call("well_formed", NAMED_WELL_FORMED, &program)?;
+    call("lower", NAMED_LOWER, &program)?;
+    Ok(report)
+}
+
+/// What a function is, for people. Many don't have a name, but come before one that does,
+/// and are for that.
+fn name_of(f: u32) -> String {
+    let own = bloop_raw_text::definitions().len() as u32;
+    match functions::NAMED.iter().find(|(_, n)| *n >= f) {
+        _ if f < own => format!("f{f}, of raw text"),
+        Some((name, n)) if *n == f => format!("f{f}, {name}"),
+        Some((name, _)) => format!("f{f}, a part of {name}"),
+        None => format!("f{f}"),
+    }
+}
+
 /// What is wrong with a text, for people. `read_text` only says that something is. This
 /// compares the text's words with those of the program that the parser took it for.
 pub fn explain(text: &[u8], wrong: Wrong) -> String {

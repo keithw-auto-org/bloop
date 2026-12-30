@@ -590,6 +590,16 @@ impl Store {
         self.is_closed(t) && self.fns(t) == 0
     }
 
+    /// Whether `t` starts with more bits than are kept in an id.
+    pub fn is_long(&self, t: Id) -> bool
+        requires self.ok(), self.has(t),
+    {
+        match self.entries[t.entry as usize].shape {
+            Shape::Block(..) => true,
+            _ => false,
+        }
+    }
+
     /// `t` without its leading bits.
     pub fn skip_bits(&self, t: Id) -> (head: Id)
         requires self.ok(), self.has(t),
@@ -2538,5 +2548,12 @@ impl Store {
             }
         }
         true
+    }
+}
+
+impl Store {
+    /// How often a part of a term was put in, whether it was there already or not.
+    pub fn times_added(&self) -> u64 {
+        self.finder.0.asked
     }
 }
