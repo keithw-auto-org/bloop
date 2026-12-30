@@ -11,8 +11,12 @@ use crate::define::*;
 use crate::helpers::*;
 use crate::list::Lists;
 use crate::names::{END, Names};
+use bloop_raw_text::LAYER as RAW_TEXT;
 use crate::symbols::{MISTAKE, PRINTER, WIDTH, code, symbol};
 use bloop::Term;
+
+/// Bloop's own function for whether something is a program.
+const BLOOP_WELL_FORMED: u32 = RAW_TEXT.well_formed;
 
 struct Rule {
     text: Term,
@@ -41,6 +45,8 @@ struct Printer<'a> {
     past: u32,
     /// What is below a stack.
     below: u32,
+    /// A stack, unless a bit for parentheses comes next.
+    not_paren: u32,
 }
 
 impl Printer<'_> {
@@ -160,10 +166,17 @@ fn copies(p: &Printer, at: &str, b: bool, has_flags: bool) -> Rule {
         "Cmd1" if !b => next(&["ArgM", "Term", "Term", "Fact", "Fact", "Fact"]),
         // Without the bit for parentheses, the call comes right away.
         "Term1" | "Rest1" if b && !has_flags => p.rule("Paren", false),
+        // They don't have to know how many calls end with a term.
+        "Paren" | "RestParen" => p.rule(at, false),
         "VarM" | "ThmM" if !b => Rule { text: E, next: one(p.past, after(V0)) },
         "CallM" | "ArgM" | "EqnM" if !b => Rule { text: E, next: after(V0) },
         _ => p.rule(at, b),
     };
+    // What was below something is on top now. That's never a bit for parentheses, since one
+    // comes right after the start of a call. The proof is easier if that is clear here.
+    if rule.next.bits.is_empty() {
+        rule.next = one(p.not_paren, rule.next);
+    }
     rule.text = lit(if b { "1" } else { "0" }, E);
     rule
 }
@@ -185,18 +198,24 @@ pub fn generate(
         };
         [E, more("0"), choose(is_start(), tails(WIDTH, V0), more("1"))]
     });
-    let p = Printer { names, lists, close, past, below };
+    let not_paren = d.table(WIDTH, E, |key| match symbol(PRINTER, key) {
+        Some("Paren" | "RestParen") => lit(MISTAKE, E),
+        _ => lit(key, V0),
+    });
+    let p = Printer { names, lists, close, past, below, not_paren };
     // A table for a rule, and a function that follows it.
-    let mut follow = |rule: &dyn Fn(&str, bool) -> Rule, writes: bool, end: Term, other: Term| {
+    let mut tables = Vec::new();
+    let mut follow = |rule: &dyn Fn(&str, bool) -> Rule, writes: bool, end: Option<(String, Term, Term)>| {
         let row = |key: &str| {
             let at = symbol(PRINTER, &key[1..]);
             at.map_or_else(mistake, |at| rule(at, key.starts_with('1')))
         };
         let next = d.table(1 + WIDTH, mistake().next, |key| row(key).next);
-        // At the end, whether this is between commands, and all names are given.
-        let is_end = format!("{}{}", stack(&["Cmd"]), END);
-        let is_end = d.table(is_end.len(), E, |key| if key == is_end { lit("1", E) } else { E });
-        let base = choose(one(is_end, V1), end, other);
+        // At the end, one of two things, by whether the stack starts like it should.
+        let base = end.map_or(E, |(should, yes, no)| {
+            let is_end = d.table(should.len(), E, |key| if key == should { lit("1", E) } else { E });
+            choose(one(is_end, V1), yes, no)
+        });
         if !writes {
             return d.define_rec(|n| {
                 let go = |b| call(n, V0, one(next, lit(b, V1)));
@@ -204,15 +223,18 @@ pub fn generate(
             });
         }
         let say = d.table(1 + WIDTH, E, |key| row(key).text);
+        tables.push((say, next));
         d.define_rec(|n| {
             let go = |b| append(one(say, lit(b, V1)), call(n, V0, one(next, lit(b, V1))));
             [base, go("0"), go("1")]
         })
     };
-    // print, with a NUL if something is wrong. And whether nothing is.
+    // print, with a NUL if something is wrong. And whether nothing is. At the end, this should
+    // be between commands, and all names should be given.
+    let all_given = || format!("{}{}", stack(&["Cmd"]), END);
     let printing = |at: &str, b: bool| p.rule(at, b);
-    let run = follow(&printing, true, E, lit(&"0".repeat(8), E));
-    let ends = follow(&printing, false, lit("1", E), E);
+    let run = follow(&printing, true, Some((all_given(), E, lit(&"0".repeat(8), E))));
+    let ends = follow(&printing, false, Some((all_given(), lit("1", E), E)));
     // What copies bits. Its state has no names.
     let copy = |change: &'static dyn Fn(&str, bool) -> &'static str, has_flags: bool| {
         move |p: &Printer, at: &str, b: bool| {
@@ -227,15 +249,23 @@ pub fn generate(
     let lower = copy(&|at, b| if at.ends_with("Paren") { "" } else { bit(b) }, true);
     let plain = copy(&|at, b| if at.ends_with("Paren") { "0" } else { bit(b) }, true);
     let flagged = copy(&|at, b| if b && ["Term1", "Rest1"].contains(&at) { "10" } else { bit(b) }, false);
-    let kinds = copy(&|at, b| match (at, b) {
-        ("Cmd0", false) => "0",
-        ("Cmd0", true) | ("Cmd1", false) => "1",
-        _ => "",
-    }, false);
-    let lower = follow(&|at, b| lower(&p, at, b), true, E, E);
-    let plain = follow(&|at, b| plain(&p, at, b), true, E, E);
-    let flagged = follow(&|at, b| flagged(&p, at, b), true, E, E);
-    let kinds = follow(&|at, b| kinds(&p, at, b), true, E, E);
+    fn kind(at: &str, b: bool) -> &'static str {
+        match (at, b) {
+            ("Cmd0", false) => "0",
+            ("Cmd0", true) | ("Cmd1", false) => "1",
+            _ => "",
+        }
+    }
+    let kinds = copy(&kind, false);
+    // The same for a program that has the bits for parentheses, and whether one ends properly.
+    let commands = copy(&kind, true);
+    let copy_lower = follow(&|at, b| lower(&p, at, b), true, None);
+    let copy_plain = follow(&|at, b| plain(&p, at, b), true, None);
+    let copy_flagged = follow(&|at, b| flagged(&p, at, b), true, None);
+    let copy_kinds = follow(&|at, b| kinds(&p, at, b), true, None);
+    let copy_commands = follow(&|at, b| commands(&p, at, b), true, None);
+    let is_whole = Some((stack(&["Cmd"]), lit("1", E), E));
+    let copy_ends = follow(&|at, b| copies(&p, at, b, true), false, is_whole);
 
     // The functions of the layer.
     let with_names = |x: Term| {
@@ -246,14 +276,14 @@ pub fn generate(
     let print = d.unary(|x| call(run, names.rest(x.clone()), with_names(x)));
     let can_print = d.unary(|x| call(ends, names.rest(x.clone()), with_names(x)));
     let start = || lit(&stack(&["Cmd"]), E);
-    let lower = d.unary(|x| call(lower, names.rest(x), start()));
+    let lower = d.unary(|x| call(copy_lower, names.rest(x), start()));
     let canonicalize = d.unary(|x| {
         let defaults = names.default(names.kinds(names.names(x.clone())));
-        append(defaults, lit(END, call(plain, names.rest(x), start())))
+        append(defaults, lit(END, call(copy_plain, names.rest(x), start())))
     });
     let lift = d.unary(|x| {
-        let defaults = names.default(call(kinds, x.clone(), start()));
-        append(defaults, lit(END, call(flagged, x, start())))
+        let defaults = names.default(call(copy_kinds, x.clone(), start()));
+        append(defaults, lit(END, call(copy_flagged, x, start())))
     });
     let well_formed = d.unary(|x| {
         let all = || names.names(x.clone());
@@ -261,10 +291,22 @@ pub fn generate(
         let fine = and(different(names.of_functions(all())), different(names.of_theorems(all())));
         // There has to be an end of the names. If so, something is after it here.
         let has_end = names.rest(append(x.clone(), lit("1", E)));
-        and(has_end, and(names.good(all()), and(one(can_print, x.clone()), fine)))
+        // The next three follow from what is after them. But this way, they are easier to use in
+        // the proof: that the program ends properly, that its names fit its commands, and that
+        // it stands for a Bloop program.
+        let ends = call(copy_ends, names.rest(x.clone()), start());
+        let commands = call(copy_commands, names.rest(x.clone()), start());
+        let fit = call(EQUAL, names.kinds(all()), commands);
+        let whole = and(has_end, and(names.good(all()), and(one(can_print, x.clone()), fine)));
+        let is_bloop = one(BLOOP_WELL_FORMED, one(lower, x.clone()));
+        and(ends, and(fit, and(is_bloop, whole)))
     });
+    // Those of `copy_plain`: after `run` and `copy_lower`, it's the third one that writes.
+    let (plain_say, plain_next) = tables[2];
     let functions = vec![
-        ("NAMED_RUN", run), ("NAMED_PRINT", print), ("CAN_PRINT", can_print), ("NAMED_LOWER", lower),
+        ("COPY_LOWER", copy_lower), ("COPY_PLAIN", copy_plain), ("COPY_FLAGGED", copy_flagged),
+        ("COPY_PLAIN_SAY", plain_say), ("COPY_PLAIN_NEXT", plain_next), ("COPY_KINDS", copy_kinds), ("COPY_COMMANDS", copy_commands), ("COPY_ENDS", copy_ends),
+        ("NOT_PAREN", not_paren), ("NAMED_RUN", run), ("NAMED_PRINT", print), ("CAN_PRINT", can_print), ("NAMED_LOWER", lower),
         ("NAMED_CANONICALIZE", canonicalize), ("NAMED_LIFT", lift), ("NAMED_WELL_FORMED", well_formed),
     ];
     (below, functions)

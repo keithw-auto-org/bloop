@@ -195,14 +195,15 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
         };
         [E, go("0"), go("1")]
     });
+    // And here, for each bit that is left of 7. If there aren't as many, zeros follow.
+    let zeros = d.define_rec(|n| [E, lit("0", one(n, V0)), lit("0", one(n, V0))]);
     let grouped = d.define_rec(|n| {
-        // And here, for each bit that is left of 7.
         let go = |b: &str| {
             let out = or(and(V1, lit(b, E)), lit(&format!("1{b}"), E));
             let left = choose(V1, one(TAIL, V1), lit("111111", E));
             append(out, call(n, V0, left))
         };
-        [E, go("0"), go("1")]
+        [one(zeros, V1), go("0"), go("1")]
     });
     let name = |c: char, n: Term| {
         let digits = call(sevens, one(DECIMAL, n), lit("11111111", E));
@@ -273,7 +274,7 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
     let functions = vec![
         ("NAMES_BEFORE_END", before_end), ("NAMES_AFTER_END", after_end),
         ("NAMES_OF_FUNCTIONS", functions), ("NAMES_OF_THEOREMS", theorems), ("NAMES_SPELL", spell),
-        ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_GOOD", good),
+        ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_GOOD", good),
     ];
     (names, functions)
 }
