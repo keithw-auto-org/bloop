@@ -37,6 +37,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bloop-named-text"
+version = "0.1.0"
+dependencies = [
+ "bloop",
+ "bloop-raw-text",
+ "criterion",
+]
+
+[[package]]
 name = "bloop-proofs"
 version = "0.1.0"
 dependencies = [

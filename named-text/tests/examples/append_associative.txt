@@ -1,0 +1,16 @@
+# Joins two strings.
+define f.append v1 0.(f.append v0 v1) 1.(f.append v0 v1)
+
+# Joining is associative.
+rewrite t.if_empty (f.append (f.append e v1) v2) B
+rewrite t.if_zero (f.append (f.append 0.v0 v1) v2) B
+rewrite t.if_one (f.append (f.append 1.v0 v1) v2) B
+induct t.flipped f.append
+  (f.append v1 v2)
+  (f.append (f.append v0 v1) v2)
+  t.if_empty t.if_zero t.if_one
+rewrite t.associative (f.append (f.append v0 v1) v2) B t.flipped
+
+qed t.associative
+  (f.append (f.append v0 v1) v2)
+  (f.append v0 (f.append v1 v2))

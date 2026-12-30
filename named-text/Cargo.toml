@@ -1,0 +1,21 @@
+[package]
+name = "bloop-named-text"
+version = "0.1.0"
+edition = "2024"
+build = "build/main.rs"
+
+[dependencies]
+bloop = { path = "../bloop" }
+bloop-raw-text = { path = "../raw-text" }
+
+[build-dependencies]
+bloop = { path = "../bloop" }
+bloop-raw-text = { path = "../raw-text" }
+
+[dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "read"
+harness = false
+test = true # Run each once, to see that it works.

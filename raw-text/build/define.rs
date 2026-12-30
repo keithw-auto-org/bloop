@@ -93,9 +93,20 @@ impl Defs {
     /// argument: `row` says what it is for each, where `v0` is what follows
     /// them. For a shorter argument it is `other`.
     pub fn table(&mut self, width: usize, other: Term, row: impl Fn(&str) -> Term) -> u32 {
-        let whole = self.table_from("", width, &other, &row);
-        let Tail::Call(f, ..) = whole.tail else { panic!("an empty table") };
-        f
+        self.table_with(E, width, other, row)
+    }
+
+    /// The same, where all functions that this takes pass on `second`. If that is `v1`,
+    /// the rows can use their second argument.
+    pub fn table_with(
+        &mut self, second: Term, width: usize, other: Term, row: impl Fn(&str) -> Term,
+    ) -> u32 {
+        let whole = self.table_from("", width, &other, &row, &second);
+        match whole.tail {
+            Tail::Call(f, ..) => f,
+            // It's the same everywhere.
+            _ => self.define(other.clone(), other.clone(), other),
+        }
     }
 
     /// The same for the bits after `prefix`. There is a function for each
@@ -106,22 +117,23 @@ impl Defs {
         width: usize,
         other: &Term,
         row: &impl Fn(&str) -> Term,
+        second: &Term,
     ) -> Term {
         if prefix.len() == width {
             return row(prefix);
         }
         let [zero, one] =
-            ["0", "1"].map(|b| self.table_from(&format!("{prefix}{b}"), width, other, row));
+            ["0", "1"].map(|b| self.table_from(&format!("{prefix}{b}"), width, other, row, second));
         if zero == *other && one == *other {
             return other.clone();
         }
         // The same function may do for several prefixes.
-        let same = format!("{other:?} {zero:?} {one:?}");
+        let same = format!("{other:?} {zero:?} {one:?} {second:?}");
         let f = match self.tables.get(&same) {
             Some(&f) => f,
             None => self.define(other.clone(), zero, one),
         };
         self.tables.insert(same, f);
-        call(f, V0, E)
+        call(f, V0, second.clone())
     }
 }
