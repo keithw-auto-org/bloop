@@ -19,3 +19,8 @@ criterion = { version = "0.7", default-features = false, features = ["cargo_benc
 name = "read"
 harness = false
 test = true # Run each once, to see that it works.
+
+[[bench]]
+name = "compare"
+harness = false
+test = true

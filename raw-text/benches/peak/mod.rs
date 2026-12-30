@@ -36,6 +36,7 @@ static ALLOCATOR: Counting = Counting;
 
 /// Reports the most heap memory that `run` uses at once, on each input, with
 /// its size in bits.
+#[allow(dead_code)]
 pub fn report<T>(inputs: impl IntoIterator<Item = (&'static str, usize, T)>, mut run: impl FnMut(&T)) {
     for (name, bits, input) in inputs {
         let before = USED.load(Relaxed);
@@ -44,4 +45,13 @@ pub fn report<T>(inputs: impl IntoIterator<Item = (&'static str, usize, T)>, mut
         let peak = PEAK.load(Relaxed) - before;
         println!("{name:<22} {bits:>7} bits {:>9} KB", peak / 1024);
     }
+}
+
+/// The most heap memory that `run` uses at once, in bytes.
+#[allow(dead_code)]
+pub fn of(run: impl FnOnce()) -> usize {
+    let before = USED.load(Relaxed);
+    PEAK.store(before, Relaxed);
+    run();
+    PEAK.load(Relaxed) - before
 }
