@@ -1,6 +1,6 @@
 //! That named text is a layer. This isn't finished: it has the equations that are proved so far.
 
-use crate::strings::{Strings, and, app, not, tagged};
+use crate::strings::{Strings, and, app, inside_if, tagged};
 use bloop::{Command, Term};
 use bloop_named_text::functions::*;
 use bloop_prove::*;
@@ -179,12 +179,12 @@ fn lifting(p: &mut Prover, strings: Strings) {
     // First the programs, and then the kinds, which are equal if `fit`.
     let same_program = p.sym(&same_program);
     let inside = and(&fit, &and(&whole, &named(&kinds, &HOLE)));
-    let t = inside_if(p, &ends, &plain, &flagged, &same_program, &inside);
+    let t = inside_if(p, OR, &ends, &plain, &flagged, &same_program, &inside);
     let t = p.trans(&from, &t);
     let same_kinds = p.replace();
     let same_kinds = p.inst(&same_kinds, &[(0, kinds.clone()), (1, commands.clone())]);
     let inside = and(&whole, &named(&HOLE, &flagged));
-    let step = inside_if(p, &fit, &kinds, &commands, &same_kinds, &inside);
+    let step = inside_if(p, OR, &fit, &kinds, &commands, &same_kinds, &inside);
     let step = p.within(&and(&ends, &HOLE), &step);
     let t = p.trans(&t, &step);
     let to = p.prove(&r, &when(&named(&commands, &flagged)), &[]);
@@ -209,24 +209,4 @@ fn lifting(p: &mut Prover, strings: Strings) {
 
 fn same_flagged(lowered: &Term, start: &Term) -> Term {
     call(COPY_FLAGGED, lowered, start)
-}
-
-/// If `and c a = and c b`, a can be replaced by b anywhere after an `and c`: this gives
-/// `and c t[a] = and c t[b]`, where t has a hole.
-fn inside_if(p: &mut Prover, c: &Term, a: &Term, b: &Term, same: &Thm, t: &Term) -> Thm {
-    let or = |a: &Term, b: &Term| call(OR, a, b);
-    let fill = |x: &Term| subst(t, &[(9, x.clone())]);
-    // a is b if c, and otherwise a.
-    let either = p.prove(&or(&and(&V0, &V1), &and(&not(&V0), &V1)), &V1, &[(0, 1)]);
-    let split = p.inst(&either, &[(0, c.clone()), (1, a.clone())]);
-    let split = p.sym(&split);
-    let same = p.within(&or(&HOLE, &and(&not(c), a)), same);
-    let replaced = p.trans(&split, &same);
-    let replaced = p.within(&and(c, t), &replaced);
-    // Then it only matters whether c is empty.
-    let (vc, va, vb) = (Term::var(7), Term::var(8), Term::var(6));
-    let l = and(&vc, &fill(&or(&and(&vc, &vb), &and(&not(&vc), &va))));
-    let chosen = p.prove(&l, &and(&vc, &fill(&vb)), &[(7, 1)]);
-    let chosen = p.inst(&chosen, &[(7, c.clone()), (8, a.clone()), (6, b.clone())]);
-    p.trans(&replaced, &chosen)
 }

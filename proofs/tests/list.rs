@@ -1,7 +1,9 @@
 use bloop::{Command, Term, check_commands};
 use bloop_named_text::functions::*;
 use bloop_prove::*;
-use bloop_raw_text::functions::{APPEND, CODE};
+use bloop_raw_text::functions::{APPEND, CODE, EQUAL};
+
+const AND: u32 = 0;
 
 /// What is proved about lists and tables, in words that don't need the proof.
 #[test]
@@ -20,5 +22,13 @@ fn the_theorems() {
     let table = pair(&one(LIST_TABLE, &list), &list);
     let index = call(LIST_INDEX, &one(LIST_EACH, &list), &lit("0", &pair(&x, &list)));
     let look_up = (call(LIST_LOOK_UP, &x, &table), index);
-    assert_eq!(stated, [item, look_up].map(|(l, r)| (show(&l), show(&r))));
+    // If all items are different, and x is a number that has one, looking that up gives x.
+    let when = |t: &Term| {
+        let conditions = [one(LIST_ALL_DIFFERENT, &list), one(PLAIN_NUMBER, &x), item.0.clone()];
+        conditions.iter().rfold(t.clone(), |t, condition| call(AND, condition, &t))
+    };
+    let found = call(LIST_LOOK_UP, &item.0, &pair(&one(LIST_TABLE, &list), &list));
+    let found = call(EQUAL, &found, &lit("1", &x));
+    let comes_back = (when(&found), when(&lit("1", &E)));
+    assert_eq!(stated, [item, look_up, comes_back].map(|(l, r)| (show(&l), show(&r))));
 }

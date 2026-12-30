@@ -123,3 +123,23 @@ pub fn distribute(p: &mut Prover, f: impl Fn(&Term) -> Term) {
     let t = p.induct(AND, &f(&V1), &f(&and(&V0, &V1)), &[]);
     p.rule_back(&t);
 }
+
+/// If `and c a = and c b`, a can be replaced by b anywhere after an `and c`: this gives
+/// `and c t[a] = and c t[b]`, where t has a hole. `or` is a function for a choice.
+pub fn inside_if(p: &mut Prover, or: u32, c: &Term, a: &Term, b: &Term, same: &Thm, t: &Term) -> Thm {
+    let or = |a: &Term, b: &Term| call(or, a, b);
+    let fill = |x: &Term| subst(t, &[(9, x.clone())]);
+    // a is b if c, and otherwise a.
+    let either = p.prove(&or(&and(&V0, &V1), &and(&not(&V0), &V1)), &V1, &[(0, 1)]);
+    let split = p.inst(&either, &[(0, c.clone()), (1, a.clone())]);
+    let split = p.sym(&split);
+    let same = p.within(&or(&HOLE, &and(&not(c), a)), same);
+    let replaced = p.trans(&split, &same);
+    let replaced = p.within(&and(c, t), &replaced);
+    // Then it only matters whether c is empty.
+    let (vc, va, vb) = (Term::var(7), Term::var(8), Term::var(6));
+    let l = and(&vc, &fill(&or(&and(&vc, &vb), &and(&not(&vc), &va))));
+    let chosen = p.prove(&l, &and(&vc, &fill(&vb)), &[(7, 1)]);
+    let chosen = p.inst(&chosen, &[(7, c.clone()), (8, a.clone()), (6, b.clone())]);
+    p.trans(&replaced, &chosen)
+}

@@ -97,19 +97,24 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
     });
     // As many ones as a number says.
     let double = d.define_rec(|n| [E, lit("11", one(n, V0)), lit("11", one(n, V0))]);
+    // Whether a number has no zeros at its end. Then counting to it gives that number.
+    let plain = d.define_rec(|n| [lit("1", E), and(V0, one(n, V0)), one(n, V0)]);
     let count = d.define_rec(|n| [E, one(double, one(n, V0)), lit("1", one(double, one(n, V0)))]);
-    // A bit for each item.
-    let end = d.table(5, E, |key| if &key[1..] == "1111" { lit("1", E) } else { E });
-    let next_at = d.table(5, E, |key| {
-        let n = usize::from_str_radix(&key[1..], 2).unwrap();
+    // A bit for each item, at its start. The state also says if this is after that.
+    let state = |later: bool, end: bool, read: usize| format!("{}{}", u8::from(later), code(end, read));
+    let start = d.table(6, E, |key| if &key[1..] == state(false, false, 0) { lit("1", E) } else { E });
+    let next_at = d.table(6, E, |key| {
+        let n = usize::from_str_radix(&key[2..], 2).unwrap();
         let (end, read) = (if n % 8 == 0 { &key[..1] == "0" } else { n >= 8 }, n % 8);
-        lit(&if read == 7 { code(false, 0) } else { code(end, read + 1) }, E)
+        // After the last bit of an item, the next one starts.
+        let is_over = end && read == 7;
+        lit(&state(!is_over, end && !is_over && read < 7, (read + 1) % 8), E)
     });
     let each = d.define_rec(|n| {
-        let go = |b| append(one(end, lit(b, V1)), call(n, V0, one(next_at, lit(b, V1))));
+        let go = |b| append(one(start, lit(b, V1)), call(n, V0, one(next_at, lit(b, V1))));
         [E, go("0"), go("1")]
     });
-    let each = d.unary(|x| call(each, x, lit(&code(false, 0), E)));
+    let each = d.unary(|x| call(each, x, lit(&state(false, false, 0), E)));
 
     // The hash. Each of its three parts comes from a machine with 16 states, which takes
     // one of two permutations of them for each bit.
@@ -262,10 +267,10 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
     let lists = Lists { first, rest, item, table, look_up, all_different: try_all };
     let functions = vec![
         ("LIST_HALF", half), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
-        ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("LIST_EACH", each),
+        ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("PLAIN_NUMBER", plain), ("LIST_EACH", each),
         ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_NARROW", narrow),
         ("LIST_NARROWED", narrowed), ("LIST_PICK", pick), ("LIST_LOOK_UP", look_up),
-        ("LIST_INDEX", index), ("LIST_ALL_DIFFERENT", try_all),
+        ("LIST_INDEX", index), ("LIST_TRY_FROM", try_from), ("LIST_ALL_DIFFERENT", try_all),
     ];
     (lists, functions)
 }
