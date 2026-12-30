@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 bloop = { path = "../bloop" }
 bloop-raw-text = { path = "../raw-text" }
+bloop-named-text = { path = "../named-text" }
 bloop-prove = { path = "../prove" }
 
 [dev-dependencies]

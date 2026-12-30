@@ -57,28 +57,33 @@ fn spacing_and_comments() {
 
 #[test]
 fn parentheses() {
-    let text = "define f.a v1 0.f.a v0 v1 01.v1 define f.b f.a f.a e v1 v1 0.e e";
-    refused(text, "0.e");
     let text = "define f.a v1 0.f.a v0 v1 01.v1 define f.b e v0 f.a f.a 0.v0 v1 e";
     for other in [
-        "define f.a (v1) (0.f.a v0 v1) 01.(v1) define f.b (e) v0 (f.a (f.a 0.v0 v1) e)",
-        "define f.a (v1) 0.(f.a (v0) (v1)) 0.(1.v1) define f.b e v0 f.a (f.a (0.v0) v1) (e)",
-        "define f.a ( v1 ) 0. ( f.a v0 v1 )01.v1 define f.b e v0(f.a(f.a 0.(v0)v1)e)",
+        "define f.a v1 0.(f.a v0 v1) 01.v1 define f.b e v0 (f.a (f.a 0.v0 v1) e)",
+        "define f.a v1 0.f.a v0 v1 01.v1 define f.b e v0 f.a (f.a 0.v0 v1) e",
+        "define f.a v1 0. ( f.a v0 v1 )01.v1 define f.b e v0(f.a f.a 0.v0 v1 e)",
     ] {
         same(text, other);
     }
-    // They have to be around exactly one term, and only once.
+    // They have to be around exactly one call, and only once.
     for (wrong, why) in [
         ("define f.a v1 0.(f.a v0) v1 v1", "\")\""),
-        ("define f.a v1 (0.f.a v0) v1 v1", "\")\""),
-        ("define f.a (v1 v1) v1", "\"v1\""),
-        ("define f.a ((v1)) v1 v1", "\"(\""),
-        ("define f.a (v1 v1 v1", "\"v1\""),
-        ("define f.a v1) v1 v1", "\")\""),
+        ("define f.a v1 0.(f.a v0 v1 v1) v1", "\"v1\""),
+        ("define f.a v1 0.((f.a v0 v1)) v1", "\"(\""),
+        ("define f.a v1 0.(f.a v0 v1 v1", "\"v1\""),
+        ("define f.a v1 0.f.a v0 v1) v1", "\")\""),
         ("define (f.a) v1 v1 v1", "\"(\""),
         ("define f.a () v1 v1 v1", "\")\""),
         ("(define f.a v1 v1 v1)", "\"(\""),
-        ("define f.a v1 v1 (v1", "ends before"),
+        ("define f.a v1 v1 (f.a v0 v0", "ends before"),
+        // Not around other terms, which are clear without them.
+        ("define f.a (v1) v1 v1", "\"v1\""),
+        ("define f.a (0.v1) v1 v1", "\"0.v1\""),
+        ("define f.a (0.f.a v0 v1) v1 v1", "\"0.f.a\""),
+        ("define f.a (e) v1 v1", "\"e\""),
+        // And these would be misleading: they aren't around a call at all.
+        ("define (f.a v1 v1) v1", "\"(\""),
+        ("define f.a e e e rewrite t.b f.a e e B induct t.c (f.a v0 v0) t.b t.b t.b", "\"(\""),
     ] {
         refused(wrong, why);
     }

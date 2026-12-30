@@ -6,6 +6,8 @@
 #[path = "../../raw-text/build/define.rs"]
 #[allow(dead_code)]
 mod define;
+mod helpers;
+mod list;
 mod names;
 mod parser;
 mod printer;
@@ -18,7 +20,7 @@ mod decimal {
 }
 
 use bloop::{Command, Tail, Term};
-use define::*;
+use define::Defs;
 use std::{env, fs, path::PathBuf};
 
 fn main() {
@@ -28,16 +30,15 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let mut d = Defs::new();
     d.list = bloop_raw_text::definitions();
-    let h = names::Helpers::define(&mut d);
-    let mut functions = names::generate(&mut d, &h);
-    let number = |functions: &[(&str, u32)], name| functions.iter().find(|(n, _)| *n == name).unwrap().1;
-    functions.extend(printer::generate(&mut d));
-    functions.extend(parser::generate(&mut d, &h));
-    let [can_print, good] = ["CAN_PRINT", "GOOD_NAMES"].map(|name| number(&functions, name));
-    let well_formed = d.unary(|x| {
-        and(call(can_print, x.clone(), E), call(good, x, E))
-    });
-    functions.push(("NAMED_WELL_FORMED", well_formed));
+    let h = helpers::Helpers::define(&mut d);
+    let mut functions = helpers::Helpers::functions();
+    let (lists, more) = list::generate(&mut d);
+    functions.extend(more);
+    let (names, more) = names::generate(&mut d);
+    functions.extend(more);
+    let (below, more) = printer::generate(&mut d, &names, &lists);
+    functions.extend(more);
+    functions.extend(parser::generate(&mut d, &h, below, &names, &lists));
     let own = bloop_raw_text::definitions().len();
     d.list.iter().enumerate().skip(own).for_each(|(n, command)| calls_itself_once(n as u32, command));
     fs::write(out.join("layer.bin"), bloop::pack(&bloop::encode(&d.list))).unwrap();

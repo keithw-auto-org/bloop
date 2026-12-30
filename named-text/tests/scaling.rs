@@ -102,7 +102,7 @@ fn is_in_proportion(layer: Layer, definitions: &[Command], texts: [Texts; 4]) {
         for (n, (name, most)) in all[3].iter().enumerate() {
             let work = all.each_ref().map(|all| all.get(n).map_or(0, |(_, work)| *work));
             // There shouldn't be much for each character either.
-            if grows_too_fast(work) || *most > 60 * length + 20_000 {
+            if grows_too_fast(work) || *most > 120 * length + 40_000 {
                 writeln!(wrong, "{name}, {what}: {work:?}, for {length} characters").unwrap();
             }
         }

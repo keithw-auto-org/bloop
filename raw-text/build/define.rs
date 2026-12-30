@@ -83,6 +83,12 @@ impl Defs {
         self.define(body(E), body(lit("0", V0)), body(lit("1", V0)))
     }
 
+    /// The same for a function of both arguments, which isn't recursive either.
+    #[allow(dead_code)]
+    pub fn unary_with(&mut self, body: impl Fn(Term, Term) -> Term) -> u32 {
+        self.define(body(E, V1), body(lit("0", V0), V1), body(lit("1", V0), V1))
+    }
+
     /// A recursive function, given its own number.
     pub fn define_rec(&mut self, bodies: impl FnOnce(u32) -> [Term; 3]) -> u32 {
         let [base, step0, step1] = bodies(self.next());

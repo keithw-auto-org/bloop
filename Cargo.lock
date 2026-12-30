@@ -50,6 +50,7 @@ name = "bloop-proofs"
 version = "0.1.0"
 dependencies = [
  "bloop",
+ "bloop-named-text",
  "bloop-prove",
  "bloop-raw-text",
  "criterion",

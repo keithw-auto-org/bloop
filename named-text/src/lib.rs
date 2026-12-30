@@ -147,13 +147,16 @@ fn first_mistake(text: &[u8]) -> Result<String, String> {
         let line = 1 + text[..start_of_word(text, n)].iter().filter(|&&c| c == b'\n').count();
         format!("line {line}: {:?} {what}", String::from_utf8_lossy(&given[n]))
     };
-    if same < given.len() {
+    // A name that wasn't given to anything makes the parser guess, so that it's wrong there.
+    let wrong = wrong_name(&given).filter(|(n, _)| *n <= same);
+    if let Some((n, what)) = wrong {
+        Ok(is_at(n, what))
+    } else if same < given.len() {
         Ok(is_at(same, "can't be here"))
-    } else if !is_whole {
+    } else if !is_whole || printed.len() > same {
         Ok("the text ends before its last command does".into())
     } else {
-        let wrong = wrong_name(&given);
-        Ok(wrong.map_or("something is wrong with a name".into(), |(n, what)| is_at(n, what)))
+        Ok("something is wrong with it".into())
     }
 }
 
@@ -167,6 +170,10 @@ fn wrong_name(words: &[Vec<u8>]) -> Option<(usize, &'static str)> {
     for (n, word) in words.iter().enumerate().filter(|(n, _)| is_given(*n)) {
         if given.contains(&&word[..]) {
             return Some((n, "is the name of something else already"));
+        }
+        let kind: &[u8] = if words[n - 1] == b"define" { b"f." } else { b"t." };
+        if !word.starts_with(kind) {
+            return Some((n, "can't be a name here"));
         }
         if word.len() < 3 || word.iter().any(|c| !c.is_ascii_graphic() || b"()#@".contains(c)) {
             return Some((n, "can't be a name"));

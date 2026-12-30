@@ -65,8 +65,8 @@ fn the_example_is_fine_already() {
 
 #[test]
 fn spacing_and_parentheses() {
-    becomes("define f.a\n  v1 0.f.a v0 v1\n\t1.f.a(v0)v1", "define f.a v1 0.(f.a v0 v1) 1.(f.a v0 v1)\n");
-    becomes("define f.a (e) 0.(1.(v0)) (01.(e))", "define f.a e 01.v0 01\n");
+    becomes("define f.a\n  v1 0.f.a v0 v1\n\t1.(f.a v0\tv1)", "define f.a v1 0.(f.a v0 v1) 1.(f.a v0 v1)\n");
+    becomes("define f.a e e e define f.b(f.a(f.a e e)e)f.a e e 0.( f.a e e )", "define f.a e e e\ndefine f.b (f.a (f.a e e) e) (f.a e e) 0.(f.a e e)\n");
     becomes("", "");
     becomes("\n\n # only this \n\n\n", "# only this\n");
 }

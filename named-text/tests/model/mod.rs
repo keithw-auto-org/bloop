@@ -3,22 +3,22 @@
 
 use bloop::{Case, Command, Eqn, Fact, Step, Tail, Term};
 
-/// A program with names and parentheses. For each pair of those, this has the number of the
-/// term, counting all in the order in which they start, and how many of the term's leading
-/// bits are before them.
+/// A program with names and parentheses. For each call that has those, this has the number of
+/// its term, counting all in the order in which they start.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Named {
     pub program: Vec<Command>,
     pub functions: Vec<String>,
     pub theorems: Vec<String>,
-    pub parentheses: Vec<(usize, usize)>,
+    pub parentheses: Vec<usize>,
 }
 
-/// Writes a program as tokens and as items, both at once.
+/// Writes a program as tokens and as bits, both at once.
 struct Writer<'a> {
     named: &'a Named,
     tokens: String,
-    items: Vec<bool>,
+    names: Vec<bool>,
+    bits: Vec<bool>,
     terms: usize,
     given: [usize; 2],
 }
@@ -26,9 +26,13 @@ struct Writer<'a> {
 impl Named {
     /// The tokens for this, and its bits as a program of the layer.
     pub fn write(&self) -> (String, Vec<bool>) {
-        let mut w = Writer { named: self, tokens: String::new(), items: Vec::new(), terms: 0, given: [0; 2] };
+        let mut w = Writer {
+            named: self, tokens: String::new(), names: Vec::new(), bits: Vec::new(), terms: 0, given: [0; 2],
+        };
         self.program.iter().for_each(|command| w.command(command));
-        (w.tokens, w.items)
+        // The names come first, and then what marks the end of them.
+        let end = "01".chars().map(|b| b == '1');
+        (w.tokens, w.names.into_iter().chain(end).chain(w.bits).collect())
     }
 
     pub fn canonical(&self) -> Named {
@@ -44,13 +48,7 @@ impl Named {
 
 impl Writer<'_> {
     fn bits(&mut self, bits: &str) {
-        for b in bits.chars() {
-            self.items.extend([false, b == '1']);
-        }
-    }
-
-    fn extra(&mut self, bits: &str) {
-        self.items.extend(bits.chars().map(|b| b == '1'));
+        self.bits.extend(bits.chars().map(|b| b == '1'));
     }
 
     fn index(&mut self, mut n: u32) {
@@ -61,24 +59,24 @@ impl Writer<'_> {
         self.bits("0");
     }
 
-    /// A name, where it's given or used.
-    fn name(&mut self, kind: usize, is_given: bool, n: usize) {
-        let name = [&self.named.functions, &self.named.theorems][kind][n].clone();
+    /// The name of a function or theorem that is used.
+    fn used(&mut self, kind: usize, n: u32) {
+        let name = &[&self.named.functions, &self.named.theorems][kind][n as usize];
         self.tokens += &format!("{}.{name}", ["f", "t"][kind]);
-        self.extra(if is_given { "10101" } else { "10100" });
-        self.extra(["0", "1"][kind]);
-        for c in name.bytes() {
-            self.extra("100");
-            self.items.extend((0..8).map(|i| c >> i & 1 == 1));
-        }
-        self.extra("1011");
+        self.index(n);
     }
 
     fn given(&mut self, kind: usize) {
-        let n = self.given[kind];
+        let name = &[&self.named.functions, &self.named.theorems][kind][self.given[kind]];
         self.given[kind] += 1;
-        self.name(kind, true, n);
-        self.tokens += " ";
+        let kind = ["f", "t"][kind];
+        self.tokens += &format!("{kind}.{name} ");
+        // Each character has 7 bits, after a 1, and 8 zeros end a name.
+        for c in kind.bytes().chain(name.bytes()) {
+            self.names.push(true);
+            self.names.extend((0..7).map(|i| c >> i & 1 == 1));
+        }
+        self.names.extend([false; 8]);
     }
 
     fn command(&mut self, command: &Command) {
@@ -117,7 +115,7 @@ impl Writer<'_> {
                 self.bits("10");
                 self.tokens += "induct ";
                 self.given(1);
-                self.name(0, false, *f as usize);
+                self.used(0, *f);
                 self.tokens += " ";
                 self.term(p);
                 self.term(t);
@@ -150,7 +148,7 @@ impl Writer<'_> {
         match eqn {
             Eqn::Fn(f, case) => {
                 self.bits("0");
-                self.name(0, false, *f as usize);
+                self.used(0, *f);
                 let (word, bits) = match case {
                     Case::E => ("e", "0"),
                     Case::Zero => ("0", "10"),
@@ -161,7 +159,7 @@ impl Writer<'_> {
             }
             Eqn::Thm(n) => {
                 self.bits("1");
-                self.name(1, false, *n as usize);
+                self.used(1, *n);
                 self.tokens += " ";
             }
         }
@@ -170,25 +168,14 @@ impl Writer<'_> {
     fn term(&mut self, term: &Term) {
         let number = self.terms;
         self.terms += 1;
-        // How many digits the current word has.
-        let (mut digits, mut open) = (0, 0);
-        for i in 0..=term.bits.len() {
-            if self.named.parentheses.contains(&(number, i)) {
-                self.extra("110");
-                self.tokens += if digits > 0 { ". ( " } else { "( " };
-                digits = 0;
-                open += 1;
-            }
-            if let Some(&b) = term.bits.get(i) {
-                self.bits(if b { "011" } else { "010" });
-                self.tokens += if b { "1" } else { "0" };
-                digits += 1;
-            }
+        for &b in &term.bits {
+            self.bits(if b { "011" } else { "010" });
+            self.tokens += if b { "1" } else { "0" };
         }
-        let dot = if digits > 0 { "." } else { "" };
+        let dot = if term.bits.is_empty() { "" } else { "." };
         match &term.tail {
             Tail::E => {
-                self.tokens += if digits > 0 { " " } else { "e " };
+                self.tokens += if term.bits.is_empty() { "e " } else { " " };
                 self.bits("00");
             }
             Tail::Var(n) => {
@@ -197,17 +184,19 @@ impl Writer<'_> {
                 self.index(*n);
             }
             Tail::Call(f, a, b) => {
-                self.tokens += dot;
-                self.bits("11");
-                self.name(0, false, *f as usize);
+                let around = self.named.parentheses.contains(&number);
+                self.tokens += match (around, dot) {
+                    (true, "") => "( ",
+                    (true, _) => ". ( ",
+                    (false, dot) => dot,
+                };
+                self.bits(if around { "111" } else { "110" });
+                self.used(0, *f);
                 self.tokens += " ";
                 self.term(a);
                 self.term(b);
+                self.tokens += if around { ") " } else { "" };
             }
-        }
-        for _ in 0..open {
-            self.extra("111");
-            self.tokens += ") ";
         }
     }
 }
@@ -258,7 +247,7 @@ struct Reader<'a> {
     words: std::iter::Peekable<std::str::Split<'a, char>>,
     functions: Vec<&'a str>,
     theorems: Vec<&'a str>,
-    parentheses: Vec<(usize, usize)>,
+    parentheses: Vec<usize>,
     terms: usize,
 }
 
@@ -358,41 +347,28 @@ impl Reader<'_> {
     fn term(&mut self) -> Option<Term> {
         let number = self.terms;
         self.terms += 1;
-        let (mut bits, mut open) = (Vec::new(), 0);
         let mut word = self.words.next()?;
-        let is_e = loop {
-            if word == "(" {
-                // There can be only one pair at the same place.
-                if self.parentheses.contains(&(number, bits.len())) {
-                    return None;
-                }
-                self.parentheses.push((number, bits.len()));
-                open += 1;
-                word = self.words.next()?;
-                continue;
-            }
-            let digits = word.bytes().take_while(|c| b"01".contains(c)).count();
-            if digits == 0 {
-                break word == "e";
-            }
-            bits.extend(word.bytes().take(digits).map(|c| c == b'1'));
-            word = &word[digits..];
+        let count = word.bytes().take_while(|c| b"01".contains(c)).count();
+        let bits: Vec<bool> = word.bytes().take(count).map(|c| c == b'1').collect();
+        if count > 0 {
+            word = &word[count..];
             if word.is_empty() {
-                break true;
+                return Some(Term { bits, tail: Tail::E });
             }
             word = word.strip_prefix('.')?;
-            if !word.is_empty() {
-                if !word.starts_with(['v', 'f']) {
-                    return None;
-                }
-                break false;
-            }
-            word = self.words.next()?;
-            if word != "(" {
+            if word.is_empty() {
+                word = self.words.next().filter(|word| *word == "(")?;
+            } else if !word.starts_with(['v', 'f']) {
                 return None;
             }
-        };
-        let tail = if is_e {
+        }
+        // Parentheses have to be around a call.
+        let around = word == "(";
+        if around {
+            self.parentheses.push(number);
+            word = self.words.next().filter(|word| word.starts_with("f."))?;
+        }
+        let tail = if word == "e" {
             Tail::E
         } else if let Some(digits) = word.strip_prefix('v') {
             let plain = digits == "0" || !digits.is_empty() && !digits.starts_with('0');
@@ -404,10 +380,8 @@ impl Reader<'_> {
             let f = Reader::number(&self.functions, word.strip_prefix("f.")?)?;
             Tail::Call(f, Box::new(self.term()?), Box::new(self.term()?))
         };
-        for _ in 0..open {
-            if self.words.next()? != ")" {
-                return None;
-            }
+        if around && self.words.next()? != ")" {
+            return None;
         }
         Some(Term { bits, tail })
     }
@@ -493,7 +467,7 @@ impl Rng {
         let mut named = Named { program, functions, theorems, parentheses: Vec::new() };
         // Parentheses at some places. Those that there is no term for don't matter to the
         // writer, so take what the reader finds.
-        named.parentheses = (0..self.below(200)).map(|_| (self.below(60), self.below(4))).collect();
+        named.parentheses = (0..self.below(80)).map(|_| self.below(60)).collect();
         parse(&named.write().0).expect("the model reads what it writes")
     }
 

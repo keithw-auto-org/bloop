@@ -1,168 +1,271 @@
-//! The generator for the printer that defines named text. It works like that of raw text:
-//! it goes over a program with a stack of what comes next, and `Rule` says for each thing
-//! on it and each bit what to print, and what comes instead.
+//! The generator for the functions that go over a program with a stack of what comes next.
 //!
-//! Every word is followed by a space.
+//! `rule` says for each thing on the stack and each bit what `print` writes, and what comes
+//! next. People have to read that. The other functions do the same, and only write something
+//! else: `lower` copies all bits but those that say if a call has parentheses.
+//!
+//! Every word is followed by a space. A term's data says how many calls end with it.
 
 use crate::decimal::*;
 use crate::define::*;
-use crate::names::{
-    GIVEN_FUNCTION, GIVEN_THEOREM, USED_FUNCTION, USED_THEOREM, after_code, or,
-};
+use crate::helpers::*;
+use crate::list::Lists;
+use crate::names::{END, Names};
 use crate::symbols::{MISTAKE, PRINTER, WIDTH, code, symbol};
 use bloop::Term;
-
-fn one(f: u32, x: Term) -> Term {
-    call(f, x, E)
-}
 
 struct Rule {
     text: Term,
     next: Term,
 }
 
+/// These on the stack, each without data.
 fn stack(names: &[&str]) -> String {
-    names.iter().map(|name| code(PRINTER, name)).collect()
+    names.iter().map(|name| code(PRINTER, name) + "0").collect()
 }
 
-/// Prints `text`, and replaces what is on top of the stack with `names`.
-fn say(text: &str, names: &[&str]) -> Rule {
-    Rule { text: lit(&ascii(text), E), next: lit(&stack(names), V0) }
-}
-
-/// The index of a variable comes, after `text`: this has a 0 for its bits so far.
-fn variable(text: &str) -> Rule {
-    Rule { text: lit(&ascii(text), E), next: lit(&format!("{}0", stack(&["VarM"])), V0) }
+/// Prints `text`. What is on top of the stack becomes `name`, after `first`, and keeps its data.
+fn becomes(text: &str, first: &[&str], name: &str) -> Rule {
+    Rule { text: lit(&ascii(text), E), next: lit(&(stack(first) + &code(PRINTER, name)), V0) }
 }
 
 fn mistake() -> Rule {
     Rule { text: E, next: lit(MISTAKE, E) }
 }
 
-/// What the printer does for a bit, by what is on top of its stack.
-fn rule(at: &str, b: bool) -> Rule {
-    let digit = if b { "1" } else { "0" };
-    // A name starts. Its start has to say that it's the right kind.
-    for (kind, start, text, name) in [
-        ("GivenF", GIVEN_FUNCTION, "f.", "Name"), ("GivenT", GIVEN_THEOREM, "t.", "Name"),
-        ("UsedF", USED_FUNCTION, "f.", "Name"), ("UsedT", USED_THEOREM, "t.", "Name"),
-        ("UsedE", USED_FUNCTION, "f.", "NameE"),
-    ] {
-        let Some(read) = at.strip_prefix(kind) else { continue };
-        let read = format!("{read}{digit}");
-        return if read == start {
-            say(text, &[name])
-        } else if start.starts_with(&read) {
-            say("", &[&format!("{kind}{read}")])
-        } else {
-            mistake()
+struct Printer<'a> {
+    names: &'a Names,
+    lists: &'a Lists,
+    /// A `)` for each 1 at the start of x, and what is after those and the 0 that follows.
+    close: u32,
+    past: u32,
+    /// What is below a stack.
+    below: u32,
+}
+
+impl Printer<'_> {
+    /// Prints `text` at the end of what is on top of the stack, and drops that.
+    fn ends(&self, text: &str) -> Rule {
+        Rule { text: lit(&ascii(text), one(self.close, V0)), next: one(self.past, V0) }
+    }
+
+    /// The start of a command that gives a name, with what comes next. That has nothing but
+    /// `Cmd` below it, and then the names that are left.
+    fn gives(&self, text: &str, function: bool, next: &[&str]) -> Rule {
+        let names = || tails(WIDTH + 2, V0);
+        let name = || self.lists.first(names());
+        let next = lit(&(stack(next) + &stack(&["Cmd"])), self.lists.rest(names()));
+        Rule {
+            text: lit(&ascii(text), append(self.names.spell(name()), lit(&ascii(" "), E))),
+            next: choose(self.names.is(function, name()), next, lit(MISTAKE, E)),
+        }
+    }
+
+    /// The end of an index of a function or theorem. If `is_whole`, nothing else is on the stack
+    /// for this, and otherwise it has its own data below.
+    fn uses(&self, function: bool, has_data: bool, text: &str) -> Rule {
+        let numeral = || call(REVAPP, part(V0), E);
+        let rest = || if has_data { one(self.past, after(V0)) } else { after(V0) };
+        // Below the stack are the names that are left, up to `END`, and then those of all
+        // functions and theorems, as a pair.
+        let all = || self.names.rest(one(self.below, rest()));
+        let list = || if function { part(all()) } else { after(all()) };
+        let name = || self.lists.item(numeral(), list());
+        Rule {
+            text: append(self.names.spell(name()), lit(&ascii(text), E)),
+            next: choose(and(one(ACCOK, V0), name()), rest(), lit(MISTAKE, E)),
+        }
+    }
+
+    /// What the printer does for a bit, by what is on top of its stack.
+    fn rule(&self, at: &str, b: bool) -> Rule {
+        let digit = if b { "1" } else { "0" };
+        let index = |name: &str, first: &str| {
+            Rule { text: lit(&ascii(first), E), next: lit(&(code(PRINTER, name) + "0"), V0) }
         };
-    }
-    // The index of a variable: whether another bit comes, that bit, and at the end all of it.
-    match at {
-        "VarM_" if b => return say("", &["VarD"]),
-        "VarD_" => {
-            return Rule { text: E, next: lit(&format!("{}1{digit}", stack(&["VarM"])), V0) };
+        let two = |b: bool, one: &str, zero: &str| becomes("", &[], if b { one } else { zero });
+        match at {
+            // Commands.
+            "Cmd" => becomes("", &[if b { "Cmd1" } else { "Cmd0" }], "Cmd"),
+            "Cmd0" if !b => self.gives("define ", true, &["Term", "Term", "Term"]),
+            "Cmd0" => self.gives("rewrite ", false, &["Fact", "PathS", "How"]),
+            "Cmd1" if !b => {
+                let next = ["ArgM", "Term", "Term", "Fact", "Fact", "Fact"];
+                self.gives("induct ", false, &next)
+            }
+            "Cmd1" => becomes("qed ", &["Eqn", "Term"], "Term"),
+            // A term, and the rest of one after some bits.
+            "Term" => two(b, "Term1", "Term0"),
+            "Term0" => if b { becomes("", &[], "Bit") } else { self.ends("e ") },
+            "Term1" => if b { becomes("", &[], "Paren") } else { index("VarM", "v") },
+            "Bit" => becomes(digit, &[], "Rest"),
+            "Rest" => two(b, "Rest1", "Rest0"),
+            "Rest0" => if b { becomes("", &[], "Bit") } else { self.ends(" ") },
+            "Rest1" => if b { becomes("", &[], "RestParen") } else { index("VarM", ".v") },
+            // A call. One more call ends with its second argument if this has parentheses.
+            "Paren" | "RestParen" => {
+                let (text, more) = match (at, b) {
+                    ("Paren", true) => ("( ", "1"),
+                    (_, true) => (". ( ", "1"),
+                    ("Paren", false) => ("", ""),
+                    (_, false) => (".", ""),
+                };
+                let next = stack(&["CallM", "Term"]) + &code(PRINTER, "Term") + more;
+                Rule { text: lit(&ascii(text), E), next: lit(&next, V0) }
+            }
+            // Facts and equations.
+            "Fact" => two(b, "Eqn", "Term"),
+            "Eqn" if b => index("ThmM", ""),
+            "Eqn" => Rule { text: E, next: lit(&(stack(&["EqnM"]) + &code(PRINTER, "Case")), V0) },
+            "Case" => if b { becomes("", &[], "Case1") } else { self.ends("@e ") },
+            "Case1" => self.ends(&format!("@{digit} ")),
+            // Paths, which aren't empty.
+            "PathS" => two(b, "PathS1", "PathS0"),
+            "PathS0" => if b { becomes("S", &[], "Path") } else { mistake() },
+            "PathS1" | "Path1" => becomes(if b { "B" } else { "A" }, &[], "Path"),
+            "Path" => two(b, "Path1", "Path0"),
+            "Path0" => if b { becomes("S", &[], "Path") } else { self.ends(" ") },
+            // The equation of a rewrite, if it has one.
+            "How" => if b { self.ends("") } else { becomes("", &[], "Eqn") },
+            // An index: whether another bit comes, that bit, and at the end all of it.
+            _ if at.ends_with('D') => {
+                let more = format!("{}M", &at[..3 + usize::from(at.len() == 5)]);
+                Rule { text: E, next: lit(&(code(PRINTER, &more) + "1" + digit), V0) }
+            }
+            _ if b => {
+                let bit = format!("{}D", at.strip_suffix('M').expect("nothing else is left"));
+                Rule { text: E, next: lit(&code(PRINTER, &bit), V0) }
+            }
+            "VarM" => {
+                let numeral = call(REVAPP, part(V0), E);
+                Rule {
+                    text: append(one(DECIMAL, numeral), lit(&ascii(" "), one(self.close, after(V0)))),
+                    next: choose(one(ACCOK, V0), one(self.past, after(V0)), lit(MISTAKE, E)),
+                }
+            }
+            "CallM" | "ArgM" => self.uses(true, false, " "),
+            "EqnM" => self.uses(true, false, ""),
+            "ThmM" => self.uses(false, true, " "),
+            _ => unreachable!("{at}"),
         }
-        "VarM_" => {
-            let numeral = call(REVAPP, call(UNPAIR, V0, E), E);
-            let ok = || one(ACCOK, V0);
-            return Rule {
-                text: append(one(DECIMAL, numeral), lit(&ascii(" "), E)),
-                next: or(and(ok(), after_code(V0)), and(not(ok()), mistake().next)),
-            };
-        }
-        _ => {}
-    }
-    match at {
-        // An item: a bit of the Bloop program comes, or something else.
-        "Name" | "NameE" if b => say("", &[&format!("{at}1")]),
-        "Name1" | "NameE1" if !b => say("", &[&format!("{at}0")]),
-        "Name10" | "NameE10" if b => say("", &[&format!("{at}1")]),
-        "Name10" | "NameE10" => say("", &["Char8", &at[..at.len() - 2]]),
-        "Name101" if b => say(" ", &[]),
-        "NameE101" if b => say("", &[]),
-        "Term" if b => say("", &["Open1"]),
-        "Open1" if b => say("", &["Open11"]),
-        "Open11" if !b => say("( ", &["Bare", "Close"]),
-        "Rest" if b => say("", &["RestOpen1"]),
-        "RestOpen1" if b => say("", &["RestOpen11"]),
-        "RestOpen11" if !b => say(". ( ", &["Bare", "Close"]),
-        "Close" if b => say("", &["Close1"]),
-        "Close1" if b => say("", &["Close11"]),
-        "Close11" if b => say(") ", &[]),
-        "Char1" => Rule { text: lit(digit, E), next: V0 },
-        _ if at.starts_with("Char") => {
-            let left: u8 = at[4..].parse().unwrap();
-            Rule { text: lit(digit, E), next: lit(&stack(&[&format!("Char{}", left - 1)]), V0) }
-        }
-        _ if !at.ends_with('_') => {
-            let bit = format!("{at}_");
-            if !b && PRINTER.contains(&&*bit) { say("", &[&bit]) } else { mistake() }
-        }
-        // Commands.
-        "Cmd_" => say("", &[if b { "Cmd1" } else { "Cmd0" }]),
-        "Cmd0_" if !b => say("define ", &["GivenF", "Term", "Term", "Term", "Cmd"]),
-        "Cmd0_" => say("rewrite ", &["GivenT", "Fact", "PathS", "How", "Cmd"]),
-        "Cmd1_" if !b => {
-            say("induct ", &["GivenT", "UsedF", "Term", "Term", "Fact", "Fact", "Fact", "Cmd"])
-        }
-        "Cmd1_" => say("qed ", &["Eqn", "Term", "Term", "Cmd"]),
-        // A term, and the rest of one after its first bits.
-        "Term_" | "Bare_" => say("", &[if b { "Term1" } else { "Term0" }]),
-        "Term0_" => if b { say("", &["Bit"]) } else { say("e ", &[]) },
-        "Term1_" => if b { say("", &["UsedF", "Term", "Term"]) } else { variable("v") },
-        "Bit_" => say(digit, &["Rest"]),
-        "Rest_" => say("", &[if b { "Rest1" } else { "Rest0" }]),
-        "Rest0_" => if b { say("", &["Bit"]) } else { say(" ", &[]) },
-        "Rest1_" => if b { say(".", &["UsedF", "Term", "Term"]) } else { variable(".v") },
-        // Facts and equations.
-        "Fact_" => say("", &[if b { "Eqn" } else { "Term" }]),
-        "Eqn_" => say("", if b { &["UsedT"] } else { &["UsedE", "Case"] }),
-        "Case_" => if b { say("", &["Case1"]) } else { say("@e ", &[]) },
-        "Case1_" => say(&format!("@{digit} "), &[]),
-        // Paths, which aren't empty.
-        "PathS_" => say("", &[if b { "PathS1" } else { "PathS0" }]),
-        "PathS0_" => if b { say("S", &["Path"]) } else { mistake() },
-        "PathS1_" | "Path1_" => say(if b { "B" } else { "A" }, &["Path"]),
-        "Path_" => say("", &[if b { "Path1" } else { "Path0" }]),
-        "Path0_" => if b { say("S", &["Path"]) } else { say(" ", &[]) },
-        // The equation of a rewrite, if it has one.
-        "How_" => if b { say("", &[]) } else { say("", &["Eqn"]) },
-        _ => mistake(),
     }
 }
 
-/// Adds the printer, and gives the numbers of the functions that have names.
-pub fn generate(d: &mut Defs) -> Vec<(&'static str, u32)> {
-    let row = |key: &str| {
-        let at = symbol(PRINTER, &key[1..]);
-        at.map_or_else(mistake, |at| rule(at, key.starts_with('1')))
+/// How the functions that only copy bits differ from the printer: they don't look at names.
+fn copies(p: &Printer, at: &str, b: bool, has_flags: bool) -> Rule {
+    let next = |names: &[&str]| Rule { text: E, next: lit(&(stack(names) + ""), one(p.past, V0)) };
+    let mut rule = match at {
+        "Cmd0" if !b => next(&["Term", "Term", "Term"]),
+        "Cmd0" => next(&["Fact", "PathS", "How"]),
+        "Cmd1" if !b => next(&["ArgM", "Term", "Term", "Fact", "Fact", "Fact"]),
+        // Without the bit for parentheses, the call comes right away.
+        "Term1" | "Rest1" if b && !has_flags => p.rule("Paren", false),
+        "VarM" | "ThmM" if !b => Rule { text: E, next: one(p.past, after(V0)) },
+        "CallM" | "ArgM" | "EqnM" if !b => Rule { text: E, next: after(V0) },
+        _ => p.rule(at, b),
     };
-    let say = d.table(1 + WIDTH, E, |key| row(key).text);
-    let next = d.table(1 + WIDTH, mistake().next, |key| row(key).next);
-    // At the end, a NUL unless this is between commands.
-    let end = d.table(WIDTH, lit(&"0".repeat(8), E), |key| {
-        if symbol(PRINTER, key) == Some("Cmd") { E } else { lit(&"0".repeat(8), E) }
+    rule.text = lit(if b { "1" } else { "0" }, E);
+    rule
+}
+
+/// Adds these functions, and gives the numbers of those that have names.
+pub fn generate(
+    d: &mut Defs, names: &Names, lists: &Lists,
+) -> (u32, Vec<(&'static str, u32)>) {
+    let close = d.define_rec(|n| [E, E, lit(&ascii(") "), one(n, V0))]);
+    let past = d.define_rec(|n| [E, V0, one(n, V0)]);
+    // Only `Cmd` starts with a 1. p has a 1 for each bit that is left of a symbol, and is 0 in
+    // its data.
+    let below = d.define_rec(|n| {
+        let (is_data, is_start) = (|| starts("0", V1), || not(V1));
+        let more = |b: &str| {
+            let after_data = if b == "0" { E } else { lit("0", E) };
+            let left = or(and(starts("1", V1), or(one(TAIL, V1), lit("0", E))), and(is_start(), lit("111111", E)));
+            call(n, V0, or(and(is_data(), after_data), and(not(is_data()), left)))
+        };
+        [E, more("0"), choose(is_start(), tails(WIDTH, V0), more("1"))]
     });
-    let run = d.define_rec(|n| {
-        let go = |b| append(one(say, lit(b, V1)), call(n, V0, one(next, lit(b, V1))));
-        [one(end, V1), go("0"), go("1")]
+    let p = Printer { names, lists, close, past, below };
+    // A table for a rule, and a function that follows it.
+    let mut follow = |rule: &dyn Fn(&str, bool) -> Rule, writes: bool, end: Term, other: Term| {
+        let row = |key: &str| {
+            let at = symbol(PRINTER, &key[1..]);
+            at.map_or_else(mistake, |at| rule(at, key.starts_with('1')))
+        };
+        let next = d.table(1 + WIDTH, mistake().next, |key| row(key).next);
+        // At the end, whether this is between commands, and all names are given.
+        let is_end = format!("{}{}", stack(&["Cmd"]), END);
+        let is_end = d.table(is_end.len(), E, |key| if key == is_end { lit("1", E) } else { E });
+        let base = choose(one(is_end, V1), end, other);
+        if !writes {
+            return d.define_rec(|n| {
+                let go = |b| call(n, V0, one(next, lit(b, V1)));
+                [base, go("0"), go("1")]
+            });
+        }
+        let say = d.table(1 + WIDTH, E, |key| row(key).text);
+        d.define_rec(|n| {
+            let go = |b| append(one(say, lit(b, V1)), call(n, V0, one(next, lit(b, V1))));
+            [base, go("0"), go("1")]
+        })
+    };
+    // print, with a NUL if something is wrong. And whether nothing is.
+    let printing = |at: &str, b: bool| p.rule(at, b);
+    let run = follow(&printing, true, E, lit(&"0".repeat(8), E));
+    let ends = follow(&printing, false, lit("1", E), E);
+    // What copies bits. Its state has no names.
+    let copy = |change: &'static dyn Fn(&str, bool) -> &'static str, has_flags: bool| {
+        move |p: &Printer, at: &str, b: bool| {
+            let mut rule = copies(p, at, b, has_flags);
+            rule.text = lit(change(at, b), E);
+            rule
+        }
+    };
+    fn bit(b: bool) -> &'static str {
+        if b { "1" } else { "0" }
+    }
+    let lower = copy(&|at, b| if at.ends_with("Paren") { "" } else { bit(b) }, true);
+    let plain = copy(&|at, b| if at.ends_with("Paren") { "0" } else { bit(b) }, true);
+    let flagged = copy(&|at, b| if b && ["Term1", "Rest1"].contains(&at) { "10" } else { bit(b) }, false);
+    let kinds = copy(&|at, b| match (at, b) {
+        ("Cmd0", false) => "0",
+        ("Cmd0", true) | ("Cmd1", false) => "1",
+        _ => "",
+    }, false);
+    let lower = follow(&|at, b| lower(&p, at, b), true, E, E);
+    let plain = follow(&|at, b| plain(&p, at, b), true, E, E);
+    let flagged = follow(&|at, b| flagged(&p, at, b), true, E, E);
+    let kinds = follow(&|at, b| kinds(&p, at, b), true, E, E);
+
+    // The functions of the layer.
+    let with_names = |x: Term| {
+        let all = || names.names(x.clone());
+        let both = pair(names.of_functions(all()), names.of_theorems(all()));
+        lit(&stack(&["Cmd"]), append(all(), lit(END, both)))
+    };
+    let print = d.unary(|x| call(run, names.rest(x.clone()), with_names(x)));
+    let can_print = d.unary(|x| call(ends, names.rest(x.clone()), with_names(x)));
+    let start = || lit(&stack(&["Cmd"]), E);
+    let lower = d.unary(|x| call(lower, names.rest(x), start()));
+    let canonicalize = d.unary(|x| {
+        let defaults = names.default(names.kinds(names.names(x.clone())));
+        append(defaults, lit(END, call(plain, names.rest(x), start())))
     });
-    let start = || lit(&code(PRINTER, "Cmd"), E);
-    let print = d.unary(|x| call(run, x.clone(), start()));
-    // Whether it prints a whole program, without a mistake. This goes through the same
-    // states.
-    let is_end = d.table(WIDTH, E, |key| {
-        if symbol(PRINTER, key) == Some("Cmd") { lit("1", E) } else { E }
+    let lift = d.unary(|x| {
+        let defaults = names.default(call(kinds, x.clone(), start()));
+        append(defaults, lit(END, call(flagged, x, start())))
     });
-    let ends = d.define_rec(|n| {
-        let go = |b| call(n, V0, one(next, lit(b, V1)));
-        [one(is_end, V1), go("0"), go("1")]
+    let well_formed = d.unary(|x| {
+        let all = || names.names(x.clone());
+        let different = |list| one(lists.all_different, list);
+        let fine = and(different(names.of_functions(all())), different(names.of_theorems(all())));
+        // There has to be an end of the names. If so, something is after it here.
+        let has_end = names.rest(append(x.clone(), lit("1", E)));
+        and(has_end, and(names.good(all()), and(one(can_print, x.clone()), fine)))
     });
-    let can_print = d.unary(|x| call(ends, x.clone(), start()));
-    vec![
-        ("NAMED_SAY", say), ("NAMED_NEXT", next), ("NAMED_RUN", run), ("NAMED_PRINT", print),
-        ("CAN_PRINT", can_print),
-    ]
+    let functions = vec![
+        ("NAMED_RUN", run), ("NAMED_PRINT", print), ("CAN_PRINT", can_print), ("NAMED_LOWER", lower),
+        ("NAMED_CANONICALIZE", canonicalize), ("NAMED_LIFT", lift), ("NAMED_WELL_FORMED", well_formed),
+    ];
+    (below, functions)
 }
