@@ -36,7 +36,6 @@ use vstd::arithmetic::power2::*;
 use vstd::std_specs::btree::btree_map_wf;
 #[cfg(verus_only)]
 use vstd::prelude::*;
-use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 verus! {
@@ -90,6 +89,201 @@ struct Entry {
     fns: u64,
 }
 
+/// A part of a list of entries. One is enough for most entries, but a call takes two in a
+/// row, with an argument in each.
+///
+/// The lowest two bits of `more` say what starts here: 0 is for `E`, 1 for `Var`, 2 for
+/// `Block` and 3 for `Call`. The next one is 1 if it's closed. The others are `fns`, or for
+/// a call, the lower bits of its function. The second slot of a call has a 0 for the first
+/// two, so it looks like an `E`. Then come the other 3 bits of the function, and `fns`.
+#[repr(Rust, packed(4))]
+#[derive(Clone, Copy)]
+#[verifier::external_derive]
+struct Slot {
+    bits: u64,
+    entry: u32,
+    more: u32,
+}
+
+/// From here on, `fns` isn't exact. No program has that many functions, but a term can still
+/// say so.
+const MANY: u64 = 0x7ff_ffff;
+
+/// What is stored for some `fns`. It's never less.
+spec fn stored(fns: u64) -> u64 {
+    if fns < MANY { fns } else { u64::MAX }
+}
+
+spec fn unpacked(slots: Seq<Slot>, i: int) -> Entry {
+    let slot = slots[i];
+    let closed = slot.more / 4 % 2 == 1;
+    if slot.more % 4 == 0 {
+        Entry { shape: Shape::E, closed: true, fns: 0 }
+    } else if slot.more % 4 == 1 {
+        Entry { shape: Shape::Var(slot.entry), closed: false, fns: 0 }
+    } else if slot.more % 4 == 2 {
+        let shape = Shape::Block(slot.bits, slot.entry);
+        Entry { shape, closed, fns: stored((slot.more / 8) as u64) }
+    } else {
+        let next = slots[i + 1];
+        let f = (slot.more / 8 + 0x2000_0000 * (next.more / 4 % 8)) as u32;
+        let (a, b) = (Id { bits: slot.bits, entry: slot.entry }, Id { bits: next.bits, entry: next.entry });
+        Entry { shape: Shape::Call(f, a, b), closed, fns: stored((next.more / 32) as u64) }
+    }
+}
+
+/// What is put into the two slots of a call can be taken out again.
+proof fn split_and_joined(f: u32, closed: u32, fns: u32)
+    requires closed == 0 || closed == 4, fns <= 0x7ff_ffff,
+    ensures ({
+        let first = 3 + closed + 8 * (f % 0x2000_0000);
+        let second = 4 * (f / 0x2000_0000) + 32 * fns;
+        &&& first <= u32::MAX && second <= u32::MAX
+        &&& first % 4 == 3 && first / 4 % 2 == closed / 4 && first / 8 == f % 0x2000_0000
+        &&& second % 4 == 0 && second / 4 % 8 == f / 0x2000_0000 && second / 32 == fns
+        &&& f % 0x2000_0000 + 0x2000_0000 * (f / 0x2000_0000) == f
+    }),
+{
+}
+
+/// And that for a block.
+proof fn block_and_back(closed: u32, fns: u32)
+    requires closed == 0 || closed == 4, fns <= 0x7ff_ffff,
+    ensures ({
+        let more = 2 + closed + 8 * fns;
+        more <= u32::MAX && more % 4 == 2 && more / 4 % 2 == closed / 4 && more / 8 == fns
+    }),
+{
+}
+
+/// A list of entries that takes little memory. Its second slots count as entries as well.
+#[derive(Clone, Default)]
+#[verifier::external_derive]
+struct Entries(Vec<Slot>);
+
+impl Entries {
+    /// Whether every call has its second slot.
+    spec fn is_whole(self) -> bool {
+        forall|i: int| 0 <= i < self.0@.len() && (#[trigger] self.0@[i]).more % 4 == 3
+            ==> i + 1 < self.0@.len()
+    }
+
+    spec fn view(self) -> Seq<Entry> {
+        Seq::new(self.0@.len(), |i: int| unpacked(self.0@, i))
+    }
+
+    fn new() -> (list: Entries)
+        ensures list@ == Seq::<Entry>::empty(), list.is_whole(),
+    {
+        let list = Entries(Vec::new());
+        proof { assert(list@ =~= Seq::<Entry>::empty()); }
+        list
+    }
+
+    fn len(&self) -> (count: usize)
+        ensures count == self@.len(),
+    {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    fn shape(&self, i: usize) -> (shape: Shape)
+        requires self.is_whole(), i < self@.len(),
+        ensures shape == self@[i as int].shape,
+    {
+        let slot = self.0[i];
+        match slot.more % 4 {
+            0 => Shape::E,
+            1 => Shape::Var(slot.entry),
+            2 => Shape::Block(slot.bits, slot.entry),
+            _ => {
+                let _count = self.0.len();
+                proof { assert(self.0@[i as int].more % 4 == 3 && i + 1 < _count); }
+                let next = self.0[i + 1];
+                let f = slot.more / 8 + 0x2000_0000 * (next.more / 4 % 8);
+                let a = Id { bits: slot.bits, entry: slot.entry };
+                Shape::Call(f, a, Id { bits: next.bits, entry: next.entry })
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn closed(&self, i: usize) -> (closed: bool)
+        requires i < self@.len(),
+        ensures closed == self@[i as int].closed,
+    {
+        let more = self.0[i].more;
+        match more % 4 {
+            0 => true,
+            1 => false,
+            _ => more / 4 % 2 == 1,
+        }
+    }
+
+    #[inline(always)]
+    fn fns(&self, i: usize) -> (fns: u64)
+        requires self.is_whole(), i < self@.len(),
+        ensures fns == self@[i as int].fns, stored(fns) == fns,
+    {
+        let more = self.0[i].more;
+        let fns = match more % 4 {
+            0 | 1 => 0,
+            2 => more / 8,
+            _ => {
+                let _count = self.0.len();
+                proof { assert(self.0@[i as int].more % 4 == 3 && i + 1 < _count); }
+                self.0[i + 1].more / 32
+            }
+        };
+        if (fns as u64) < MANY { fns as u64 } else { u64::MAX }
+    }
+
+    /// Adds an entry, and maybe an `E` after it.
+    #[inline(always)]
+    fn push(&mut self, entry: Entry)
+        requires
+            old(self).is_whole(),
+            entry.shape is E ==> entry.closed && entry.fns == 0,
+            entry.shape is Var ==> !entry.closed && entry.fns == 0,
+        ensures
+            final(self).is_whole(),
+            final(self)@.len() > old(self)@.len(),
+            final(self)@.take(old(self)@.len() as int) == old(self)@,
+            final(self)@[old(self)@.len() as int]
+                == (Entry { shape: entry.shape, closed: entry.closed, fns: stored(entry.fns) }),
+            forall|i: int| old(self)@.len() < i < final(self)@.len() ==> #[trigger] final(self)@[i]
+                == (Entry { shape: Shape::E, closed: true, fns: 0 }),
+    {
+        let ghost before = *self;
+        let fns = if entry.fns < MANY { entry.fns as u32 } else { MANY as u32 };
+        let closed = if entry.closed { 4u32 } else { 0u32 };
+        match entry.shape {
+            Shape::E => self.0.push(Slot { bits: 0, entry: 0, more: 0 }),
+            Shape::Var(x) => self.0.push(Slot { bits: 0, entry: x, more: 1 }),
+            Shape::Block(bits, rest) => {
+                proof { block_and_back(closed, fns); }
+                self.0.push(Slot { bits, entry: rest, more: 2 + closed + 8 * fns });
+            }
+            Shape::Call(f, a, b) => {
+                proof { split_and_joined(f, closed, fns); }
+                let more = 3 + closed + 8 * (f % 0x2000_0000);
+                self.0.push(Slot { bits: a.bits, entry: a.entry, more });
+                let more = 4 * (f / 0x2000_0000) + 32 * fns;
+                self.0.push(Slot { bits: b.bits, entry: b.entry, more });
+            }
+        }
+        proof {
+            let n = before@.len() as int;
+            assert(self.0@.take(n) =~= before.0@);
+            assert forall|i: int| 0 <= i < n implies #[trigger] self@[i] == before@[i] by {
+                assert(self.0@[i] == before.0@[i]);
+                if before.0@[i].more % 4 == 3 { assert(self.0@[i + 1] == before.0@[i + 1]); }
+            }
+            assert(self@.take(n) =~= before@);
+        }
+    }
+}
+
 /// Finds an entry by its shape. What it says is always checked, so nothing here
 /// has to be right.
 #[verifier::external_body]
@@ -100,7 +294,7 @@ struct Finder(Index);
 #[derive(Clone, Default)]
 #[verifier::external_derive]
 pub struct Store {
-    entries: Vec<Entry>,
+    entries: Entries,
     finder: Finder,
 }
 
@@ -108,8 +302,9 @@ impl Finder {
     /// Where the entry for `shape` may be. If this is `None`, it expects one to be
     /// added at the end.
     #[verifier::external_body]
-    fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32> {
-        self.0.find_or_add(shape, entries)
+    fn find_or_add(&mut self, shape: &Shape, entries: &Entries) -> Option<u32> {
+        let is_it = |i: u32| entries.shape(i as usize) == *shape;
+        self.0.find_or_add_with(shape, entries.len(), is_it)
     }
 }
 
@@ -223,7 +418,8 @@ impl Id {
 impl Store {
     /// Every entry's parts come before it, and what it says about them is right.
     pub closed spec fn ok(self) -> bool {
-        forall|i: int| 0 <= i < self.entries@.len() ==> #[trigger] entry_ok(self.entries@, i)
+        &&& self.entries.is_whole()
+        &&& forall|i: int| 0 <= i < self.entries@.len() ==> #[trigger] entry_ok(self.entries@, i)
     }
 
     /// Whether an id stands for a term.
@@ -268,12 +464,13 @@ impl Store {
     {
         proof { assert(self.entries@.take(self.entries@.len() as int) =~= self.entries@); }
         if let Some(i) = self.finder.find_or_add(&shape, &self.entries) {
-            if (i as usize) < self.entries.len() && same_shape(&self.entries[i as usize].shape, &shape) {
+            if (i as usize) < self.entries.len() && same_shape(&self.entries.shape(i as usize), &shape) {
                 return i;
             }
         }
         let i = self.entries.len();
-        if i >= u32::MAX as usize {
+        // There may be two more.
+        if i >= u32::MAX as usize - 1 {
             too_many_terms();
         }
         let ghost before = self.entries@;
@@ -281,12 +478,13 @@ impl Store {
             Shape::E => (true, 0),
             Shape::Var(_) => (false, 0),
             Shape::Block(_, rest) => {
-                let rest = self.entries[rest as usize];
-                (rest.closed, rest.fns)
+                let rest = rest as usize;
+                (self.entries.closed(rest), self.entries.fns(rest))
             }
             Shape::Call(f, a, b) => {
-                let (a, b) = (self.entries[a.entry as usize], self.entries[b.entry as usize]);
-                (a.closed && b.closed, max(f as u64 + 1, max(a.fns, b.fns)))
+                let (a, b) = (a.entry as usize, b.entry as usize);
+                let fns = max(self.entries.fns(a), self.entries.fns(b));
+                (self.entries.closed(a) && self.entries.closed(b), max(f as u64 + 1, fns))
             }
         };
         self.entries.push(Entry { shape, closed, fns });
@@ -297,7 +495,7 @@ impl Store {
                 if k < before.len() {
                     assert(entry_ok(before, k));
                     same_entry(before, now, k as nat);
-                } else {
+                } else if k == before.len() {
                     self.new_entry_ok(before);
                 }
             }
@@ -307,11 +505,11 @@ impl Store {
 
     proof fn new_entry_ok(self, before: Seq<Entry>)
         requires
-            self.entries@.len() == before.len() + 1,
+            self.entries@.len() > before.len(),
             self.entries@.take(before.len() as int) == before,
             forall|k: int| 0 <= k < before.len() ==> #[trigger] entry_ok(before, k),
             ({
-                let e = self.entries@.last();
+                let e = self.entries@[before.len() as int];
                 shape_ok(e.shape, before.len()) && match e.shape {
                     Shape::E => e.closed && e.fns == 0,
                     Shape::Var(_) => !e.closed && e.fns == 0,
@@ -327,7 +525,7 @@ impl Store {
         ensures entry_ok(self.entries@, before.len() as int),
     {
         let now = self.entries@;
-        let e = now.last();
+        let e = now[before.len() as int];
         match e.shape {
             Shape::Block(bits, rest) => {
                 assert(entry_ok(before, rest as int));
@@ -401,7 +599,7 @@ impl Store {
             requires t.entry < self.entries@.len(),
             ensures short ==> !(self.entries@[t.entry as int].shape is Block),
         {
-            match self.entries[t.entry as usize].shape {
+            match self.entries.shape(t.entry as usize) {
                 Shape::Block(..) => false,
                 _ => true,
             }
@@ -542,7 +740,7 @@ impl Store {
             return Node::Bit(t.bits % 2 == 1, rest);
         }
         proof { assert(entry_ok(self.entries@, t.entry as int)); }
-        match self.entries[t.entry as usize].shape {
+        match self.entries.shape(t.entry as usize) {
             Shape::E => Node::E,
             Shape::Var(x) => Node::Var(x),
             Shape::Call(f, a, b) => Node::Call(f, a, b),
@@ -566,7 +764,7 @@ impl Store {
             assert(entry_ok(self.entries@, t.entry as int));
             bits_facts(marked(t.bits as nat), entry_term(self.entries@, t.entry as nat), 0);
         }
-        self.entries[t.entry as usize].closed
+        self.entries.closed(t.entry as usize)
     }
 
     /// Every function in `t` is numbered below this.
@@ -574,7 +772,7 @@ impl Store {
         requires self.ok(), self.has(t),
         ensures valid_term(self.at(t), count as nat),
     {
-        let count = self.entries[t.entry as usize].fns;
+        let count = self.entries.fns(t.entry as usize);
         proof {
             assert(entry_ok(self.entries@, t.entry as int));
             bits_facts(marked(t.bits as nat), entry_term(self.entries@, t.entry as nat), count as nat);
@@ -594,7 +792,7 @@ impl Store {
     pub fn is_long(&self, t: Id) -> bool
         requires self.ok(), self.has(t),
     {
-        match self.entries[t.entry as usize].shape {
+        match self.entries.shape(t.entry as usize) {
             Shape::Block(..) => true,
             _ => false,
         }
@@ -615,7 +813,7 @@ impl Store {
             decreases entry,
         {
             proof { assert(entry_ok(self.entries@, entry as int)); }
-            match self.entries[entry as usize].shape {
+            match self.entries.shape(entry as usize) {
                 Shape::Block(_block, rest) => {
                     proof {
                         let more = lowest(_block as nat, 64);
@@ -666,7 +864,7 @@ impl Store {
             decreases entry,
         {
             proof { assert(entry_ok(self.entries@, entry as int)); }
-            match self.entries[entry as usize].shape {
+            match self.entries.shape(entry as usize) {
                 Shape::Block(block, rest) => {
                     proof {
                         let end = entry_term(self.entries@, rest as nat);
@@ -875,7 +1073,7 @@ impl Store {
             decreases entry,
         {
             proof { assert(entry_ok(self.entries@, entry as int)); }
-            match self.entries[entry as usize].shape {
+            match self.entries.shape(entry as usize) {
                 Shape::Block(block, rest) => {
                     proof {
                         let (now, more) = (own + all_blocks(blocks@), lowest(block as nat, 64));
@@ -953,7 +1151,7 @@ impl Store {
         proof { assert(entry_ok(self.entries@, t.entry as int)); }
         let ghost own = marked(t.bits as nat);
         let ghost end = entry_term(self.entries@, t.entry as nat);
-        match self.entries[t.entry as usize].shape {
+        match self.entries.shape(t.entry as usize) {
             Shape::Block(block, entry) => {
                 let ghost after = entry_term(self.entries@, entry as nat);
                 proof {
@@ -1462,12 +1660,13 @@ impl Store {
         // newest entry reaches each one after everything it is part of...
         let mut i = count;
         while i > 0
-            invariant keep@.len() == count, i <= count, count == self.entries@.len(),
+            invariant
+                self.entries.is_whole(), keep@.len() == count, i <= count, count == self.entries@.len(),
             decreases i,
         {
             i -= 1;
             if keep[i] {
-                match self.entries[i].shape {
+                match self.entries.shape(i) {
                     Shape::Block(_, rest) => mark(&mut keep, rest),
                     Shape::Call(_, a, b) => {
                         mark(&mut keep, a.entry);
@@ -1479,7 +1678,7 @@ impl Store {
         }
         // ...and going back up reaches each one after its parts.
         // The finder keeps its space, which it will likely need.
-        let mut from: Vec<Entry> = Vec::new();
+        let mut from = Entries::new();
         std::mem::swap(&mut self.entries, &mut from);
         self.finder.clear();
         let ghost before = *old(self);
@@ -1487,6 +1686,7 @@ impl Store {
         let mut i = 0;
         while i < count
             invariant
+                from.is_whole(),
                 count == from@.len(), keep@.len() == count, i <= count,
                 from@ == before.entries@, before.ok(),
                 self.ok(), moved.0@.len() == i, moved.ok(before, *self),
@@ -1498,7 +1698,7 @@ impl Store {
             let shape = if !keep[i] {
                 None
             } else {
-                match from[i].shape {
+                match from.shape(i) {
                     Shape::Block(bits, rest) => match moved.0[rest as usize] {
                         Some(rest) => Some(Shape::Block(bits, rest)),
                         None => None,
@@ -1665,7 +1865,7 @@ impl Store {
     pub fn new() -> (store: Store)
         ensures store.ok(),
     {
-        Store { entries: Vec::new(), finder: Finder::new() }
+        Store { entries: Entries::new(), finder: Finder::new() }
     }
 }
 
@@ -2078,6 +2278,7 @@ impl Store {
     }
 
     /// What a call changes to, given what its arguments did.
+    #[verifier::rlimit(40)]
     fn changed_call(&mut self, how: &How, call: Id, a: Id, b: Id) -> (r: Id)
         requires
             old(self).ok(), old(self).has(call), old(self).has(a), old(self).has(b),
@@ -2510,13 +2711,6 @@ impl FromIterator<(u32, Id)> for Subst {
     }
 }
 
-impl Borrow<Shape> for Entry {
-    fn borrow(&self) -> &Shape {
-        &self.shape
-    }
-}
-
-
 impl Store {
     /// How many calls of `fN` there are in `t`, written out in full.
     pub fn count_calls(&self, t: Id, n: u32) -> usize {
@@ -2555,5 +2749,48 @@ impl Store {
     /// How often a part of a term was put in, whether it was there already or not.
     pub fn times_added(&self) -> u64 {
         self.finder.0.asked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_come_out_as_they_went_in() {
+        assert_eq!(size_of::<Slot>(), 16);
+        let id = |bits, entry| Id { bits, entry };
+        let (large, small) = (id(u64::MAX, u32::MAX), id(1, 0));
+        let mut entries = vec![
+            Entry { shape: Shape::E, closed: true, fns: 0 },
+            Entry { shape: Shape::Var(0), closed: false, fns: 0 },
+            Entry { shape: Shape::Var(u32::MAX), closed: false, fns: 0 },
+        ];
+        for closed in [false, true] {
+            for fns in [0, 1, 5, MANY - 1, MANY, u64::from(u32::MAX) + 1, u64::MAX] {
+                entries.push(Entry { shape: Shape::Block(u64::MAX, u32::MAX), closed, fns });
+                entries.push(Entry { shape: Shape::Block(0, 0), closed, fns });
+                for f in [0, 1, 7, 0x1fff_ffff, 0x2000_0000, 0x7fff_ffff, u32::MAX] {
+                    entries.push(Entry { shape: Shape::Call(f, large, small), closed, fns });
+                    entries.push(Entry { shape: Shape::Call(f, small, large), closed, fns });
+                }
+            }
+        }
+        let mut list = Entries::new();
+        let places: Vec<usize> = entries.iter().map(|&entry| {
+            let place = list.len();
+            list.push(entry);
+            place
+        }).collect();
+        for (entry, &i) in entries.iter().zip(&places) {
+            assert!(list.shape(i) == entry.shape, "{i}");
+            assert_eq!(list.closed(i), entry.closed);
+            let fns = if entry.fns < MANY { entry.fns } else { u64::MAX };
+            assert_eq!(list.fns(i), fns);
+            // The second slot of a call looks like an `E`.
+            if let Shape::Call(..) = entry.shape {
+                assert!(list.shape(i + 1) == Shape::E && list.closed(i + 1) && list.fns(i + 1) == 0);
+            }
+        }
     }
 }

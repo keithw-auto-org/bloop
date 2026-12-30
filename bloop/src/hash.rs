@@ -65,6 +65,13 @@ impl Index {
     /// The position of `item` in `list`. If it isn't there, adds it as the
     /// next one, which the caller has to push, and gives `None`.
     pub fn find_or_add<T: Hash + Eq>(&mut self, item: &T, list: &[impl Borrow<T>]) -> Option<u32> {
+        self.find_or_add_with(item, list.len(), |i| list[i as usize].borrow() == item)
+    }
+
+    /// The same for any kind of list, with this many items. `is_it` says if one is the item.
+    pub fn find_or_add_with(
+        &mut self, item: &impl Hash, count: usize, is_it: impl Fn(u32) -> bool,
+    ) -> Option<u32> {
         self.asked += 1;
         // Half of the slots stay free, so that a search is short.
         if self.slots.len() <= 2 * self.items {
@@ -77,10 +84,10 @@ impl Index {
             }
         }
         let hash = hash(item);
-        match self.search(hash, |position| list[position as usize].borrow() == item) {
+        match self.search(hash, is_it) {
             Ok(position) => Some(position),
             Err(free) => {
-                let position = u32::try_from(list.len()).ok().and_then(|n| n.checked_add(1));
+                let position = u32::try_from(count).ok().and_then(|n| n.checked_add(1));
                 self.slots[free] = (hash, position.expect("fewer than 2^32 - 1 items"));
                 self.items += 1;
                 None

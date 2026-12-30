@@ -88,7 +88,7 @@ fn the_proofs_assume_nothing() {
         "fn clear(&mut self)",
         "fn count(&self, f: u32)",
         "fn find<K: Key>(&self, key: &K, keys: &Vec<K>) -> Option<u32>",
-        "fn find_or_add(&mut self, shape: &Shape, entries: &Vec<Entry>) -> Option<u32>",
+        "fn find_or_add(&mut self, shape: &Shape, entries: &Entries) -> Option<u32>",
         "fn find_or_add<K: Key>(&mut self, key: &K, keys: &Vec<K>) -> Option<u32>",
         "fn has<K: Key>(&self, key: &K) -> bool",
         "fn is_large(store: &Store, kept: usize) -> bool",
