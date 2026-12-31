@@ -998,7 +998,7 @@ fn whole_text(
             };
             [E, step("0"), step("1")]
         });
-        let state = app(&put_state, &s.pair(&count, &all_lists));
+        let state = app(&put_state, &s.pair(&E, &all_lists));
         let l = missing(&call(NAMED_RUN, &V0, &q), &state);
         let r = missing(&call(COPY_MARKS, &V0, &plain(&q)), &state);
         p.both_rule(nothing, &E, &call(COPY_MARKS, &V0, &lit(MISTAKE, &E)), &E, &[]);
@@ -1037,7 +1037,7 @@ fn whole_text(
             [yes(), step("0"), step("1")]
         });
         let text = call(NAMED_RUN, &V0, &q);
-        let none = |lists: &Term| not(&missing(&text, &app(&put_state, &s.pair(&count, lists))));
+        let none = |lists: &Term| not(&missing(&text, &app(&put_state, &s.pair(&E, lists))));
         let first = none(&(others.from)(&all_lists));
         let l = and(&first, &and(&none(&(others.to)(&all_lists)), &yes()));
         let t = p.both(f, &V1, &l, &and(&first, &yes()), &[(1, 7)]);
@@ -1071,7 +1071,8 @@ fn whole_text(
         [and(&fine, &and(&ends(&E), &tagged(&E))), step("0"), step("1")]
     });
     let text = call(NAMED_RUN, &V0, &q);
-    let is_right = not(&missing(&text, &app(&put_state, &s.pair(&count, &all_lists))));
+    // `missing` doesn't count the names that are given.
+    let is_right = not(&missing(&text, &app(&put_state, &s.pair(&E, &all_lists))));
     let when = |t: &Term| {
         let t = and(&fine, &and(&is_right, &and(&ends(&V0), &tagged(t))));
         and(&still_fine(&V0, &V1), &t)

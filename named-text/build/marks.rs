@@ -99,7 +99,13 @@ pub fn generate(
             (_, Some(END)) => not(and(one(lists.plain, numeral()), name(state))),
             _ => E,
         };
-        (out, next(state, c))
+        // This doesn't need how many names were given. If it counted them, its state would be
+        // another one after each, and what it does with a text couldn't be used again.
+        let next = match (state, c) {
+            (TEXT, Some(GIVEN)) => lit(TEXT, V0),
+            _ => next(state, c),
+        };
+        (out, next)
     }, |_| E);
 
     // And taking them out. What comes after the state is the name or number so far, in the same
