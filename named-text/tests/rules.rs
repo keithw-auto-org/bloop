@@ -52,7 +52,16 @@ fn spacing_and_comments() {
         refused(format!("define f.x v1 0.v0 e # {hidden} is hidden\n"), "line 1");
         refused(format!("define f.x{hidden} v1 0.v0 e\n"), "");
     }
-    refused(b"define f.x v1 0.v0 e # \xff\n", "line 1");
+    // Every byte there is, in a comment and in a word.
+    for byte in 0..=u8::MAX {
+        let in_comment = [b"define f.x v1 0.v0 e # ", &[byte][..], b"\n"].concat();
+        if matches!(byte, b' '..=b'~' | b'\t' | b'\n') {
+            assert!(parse(&in_comment).is_ok(), "{byte:#x} is fine in a comment");
+        } else {
+            refused(in_comment, "line 1");
+            refused([b"define f.x", &[byte][..], b" v1 0.v0 e\n"].concat(), "line 1");
+        }
+    }
 }
 
 #[test]

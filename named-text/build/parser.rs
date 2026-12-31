@@ -25,8 +25,10 @@ fn token(plain: u32, state: &str, c: Option<u8>) -> Step {
     let to = |state| lit(state, E);
     match c {
         Some(b'\n') if state == COMMENT => (E, to(BETWEEN)),
+        // Only plain characters in a comment. Any other is kept, so that it's no valid text. The
+        // special ones aren't all plain: the bytes for marks are none that a text can have.
+        Some(c) if state == COMMENT && !(b' '..=b'~').contains(&c) && c != b'\t' => (V1, to(WORD)),
         Some(_) if state == COMMENT => (E, to(COMMENT)),
-        // Only plain characters in a comment. Any other is kept, so that it's no valid text.
         None if state == COMMENT => {
             let ok = || one(plain, V1);
             (and(not(ok()), V1), or(and(ok(), to(COMMENT)), and(not(ok()), to(WORD))))

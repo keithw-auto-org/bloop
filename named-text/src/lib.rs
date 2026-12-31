@@ -204,7 +204,7 @@ fn start_of_word(text: &[u8], number: usize) -> usize {
     let (mut count, mut in_word, mut in_comment) = (0, false, false);
     for (i, &c) in text.iter().enumerate() {
         in_comment = in_comment && c != b'\n' && (c == b'\t' || (b' '..=b'~').contains(&c));
-        if in_comment || c == b'#' || c.is_ascii_whitespace() && c != b'\r' {
+        if in_comment || c == b'#' || matches!(c, b' ' | b'\t' | b'\n') {
             in_comment |= c == b'#';
             in_word = false;
             continue;
