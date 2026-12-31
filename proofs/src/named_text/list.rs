@@ -6,15 +6,6 @@ use bloop_named_text::functions::*;
 use bloop_prove::*;
 use bloop_raw_text::functions::{CODE, EQUAL, SUCC, TAIL, UNPAIR};
 
-/// The state of `half` at the start of an item, if that is kept, and if not.
-const KEPT: &str = "10000";
-const DROPPED: &str = "00000";
-
-/// What the proof is about, as terms.
-fn half(x: &Term, state: &str) -> Term {
-    call(LIST_HALF, x, &lit(state, &E))
-}
-
 fn rest(x: &Term) -> Term {
     call(LIST_REST, x, &lit("0000", &E))
 }
@@ -36,69 +27,7 @@ pub fn prove() -> Vec<Command> {
 /// The last one is for other proofs: how many bits `each` gives at least if there is an item.
 pub fn theorems(p: &mut Prover, strings: Strings) -> Vec<Thm> {
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
-    let bits = |n: usize, width: usize| format!("{n:0width$b}");
-    // The facts are about all states within an item. Any string says which one, by its first
-    // bits, so that there are no strings for which a fact isn't true.
-    let states = |p: &mut Prover, width: usize, state: &dyn Fn(usize) -> Term| {
-        let rows: Vec<_> = (0..1 << width).map(|n| (bits(n, width), state(n))).collect();
-        p.table(&rows, &state(0))
-    };
-    // The first item of the kept half is that of the list. In an item, 3 bits say how much of a
-    // group was read.
-    let at_half = states(p, 3, &|n| lit(&format!("10{}", bits(n, 3)), &E));
-    let at_first = states(p, 3, &|n| lit(&"1".repeat((8 - n) % 8), &E));
-    let next = states(p, 3, &|n| lit(&bits((n + 1) % 8, 3), &E));
-    let inside = states(p, 3, &|n| if n == 0 { E } else { lit("1", &E) });
-    let follow = p.define(|f| {
-        let more = call(f, &V0, &one(next, &V1));
-        let inside = one(inside, &V1);
-        [E, and(&inside, &lit("0", &more)), app(&and(&inside, &lit("1", &E)), &more)]
-    });
-    let l = call(LIST_FIRST, &call(LIST_HALF, &V0, &one(at_half, &V1)), &one(at_first, &V1));
-    let r = call(LIST_FIRST, &V0, &one(at_first, &V1));
-    let t = p.both(follow, &V1, &l, &r, &[(1, 3)]);
-    let first_of_half = at_start(p, &t);
-    p.rule(first_of_half);
-
-    // Without its first item, the kept half is the other half of the list without that. And the
-    // other half is the kept one of the list without its first item. For these, a bit says if
-    // the end of the item is read, and 3 more how much of a group.
-    let next = [0, 1].map(|b| {
-        states(p, 4, &|n| {
-            let (end, read) = if n % 8 == 0 { (1 - b, 0) } else { (n / 8, n % 8) };
-            lit(&format!("{end}{}", bits((read + 1) % 8, 3)), &E)
-        })
-    });
-    let is_last = states(p, 4, &|n| if n == 15 { lit("1", &E) } else { E });
-    let at_rest = states(p, 4, &|n| lit(&bits(n, 4), &E));
-    for (state, after) in [("1", DROPPED), ("0", KEPT)] {
-        let at_half = states(p, 4, &|n| lit(&format!("{state}{}", bits(n, 4)), &E));
-        let follow = p.define(|f| {
-            let last = one(is_last, &V1);
-            let step = |b: usize| {
-                let more = call(f, &V0, &one(next[b], &V1));
-                app(&and(&last, &half(&V0, after)), &and(&not(&last), &more))
-            };
-            [E, step(0), step(1)]
-        });
-        let halved = call(LIST_HALF, &V0, &one(at_half, &V1));
-        let l = if after == DROPPED { call(LIST_REST, &halved, &one(at_rest, &V1)) } else { halved };
-        let r = half(&call(LIST_REST, &V0, &one(at_rest, &V1)), after);
-        let t = p.both(follow, &V1, &l, &r, &[(1, 4)]);
-        let t = at_start(p, &t);
-        p.rule(t);
-    }
-
-    // So item u of the kept half is item 2u of the list.
-    let follow = p.define(|f| {
-        let more = call(f, &V0, &rest(&rest(&V1)));
-        [first(&V1), more.clone(), more]
-    });
-    p.both_rule(
-        follow, &V1, &call(LIST_NTH, &V0, &half(&V1, KEPT)), &call(LIST_NTH, &one(DOUBLE, &V0), &V1), &[],
-    );
-    // The theorem: item number n is the one that counting to n gives.
-    let item_is_nth = p.induct(LIST_ITEM, &V1, &call(LIST_NTH, &one(COUNT, &V0), &V1), &[]);
+    let item_is_nth = p.with_local_rules(|p| item_is_nth(p, strings));
     let look_up = table(p, strings);
     let (among, found) = different(p, strings);
     let (add, counted) = counting(p, strings);
@@ -250,12 +179,6 @@ fn table(p: &mut Prover, s: Strings) -> Thm {
     let t = p.trans(&is_found, &t);
     assert_eq!(*t.r, index);
     t
-}
-
-/// A fact about all states within an item, for its start.
-fn at_start(p: &mut Prover, t: &Thm) -> Thm {
-    let t = p.inst(t, &[(1, E)]);
-    p.simplify(&t)
 }
 
 /// If each item is found with its own number, that's true for any number that was tried.
@@ -617,4 +540,92 @@ fn each_item_is_fine(p: &mut Prover, all: u32, fine: u32, item_is_nth: &Thm, bit
     let t = p.trans(&from, &t);
     let t = p.trans(&t, &to);
     t
+}
+
+/// Item number n is the one that counting to n gives.
+fn item_is_nth(p: &mut Prover, s: Strings) -> Thm {
+    let (part, after) = (|x: &Term| one(UNPAIR, x), |x: &Term| one(AFTER_CODE, x));
+    let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
+    p.both_rule(f, &V1, &after(&s.pair(&V0, &V1)), &V1, &[]);
+    let double = |x: &Term| one(DOUBLE, x);
+
+    // A list without its first items, one for each bit of v0. It doesn't matter if one more is
+    // dropped before or after those.
+    let drop = p.define(|f| {
+        let more = call(f, &V0, &rest(&V1));
+        [V1, more.clone(), more]
+    });
+    let drop = |n: &Term, list: &Term| call(drop, n, list);
+    let f = p.define(|f| {
+        let more = call(f, &V0, &rest(&V1));
+        [rest(&V1), more.clone(), more]
+    });
+    p.both_rule(f, &V1, &rest(&drop(&V0, &V1)), &drop(&V0, &rest(&V1)), &[]);
+    let f = p.define(|f| {
+        let more = call(f, &V0, &rest(&V1));
+        [first(&V1), more.clone(), more]
+    });
+    let nth = p.both(f, &V1, &call(LIST_NTH, &V0, &V1), &first(&drop(&V0, &V1)), &[]);
+    // Dropping some, and then others.
+    let f = p.define(|f| {
+        let more = call(f, &V0, &s.pair(&part(&V1), &rest(&after(&V1))));
+        [drop(&part(&V1), &after(&V1)), more.clone(), more]
+    });
+    let (more, list) = (part(&V1), after(&V1));
+    let l = drop(&app(&V0, &more), &list);
+    let t = p.both(f, &V1, &l, &drop(&more, &drop(&V0, &list)), &[]);
+    let t = p.inst(&t, &[(1, s.pair(&V1, &V2))]);
+    let t = p.simplify(&t);
+    p.rule(t);
+    // Dropping twice as many.
+    let f = p.define(|f| {
+        let more = call(f, &V0, &rest(&rest(&V1)));
+        [V1, more.clone(), more]
+    });
+    p.both_rule(f, &V1, &drop(&double(&V0), &V1), &drop(&V0, &drop(&V0, &V1)), &[]);
+
+    // `skip` drops 1, or twice as many for each bit.
+    let power = p.define(|f| [yes(), double(&one(f, &V0)), double(&one(f, &V0))]);
+    let power = |x: &Term| one(power, x);
+    let t = p.induct(LIST_SKIP, &V1, &drop(&power(&V0), &V1), &[]);
+    p.rule(t);
+    // `from` drops as many as the number says, times that.
+    let times = p.define(|f| {
+        let more = call(f, &V0, &lit("1", &V1));
+        [E, more.clone(), app(&more, &power(&V1))]
+    });
+    let times = |n: &Term, k: &Term| call(times, n, k);
+    let l = drop(&times(&V0, &part(&V1)), &after(&V1));
+    let t = p.induct(LIST_FROM, &V1, &l, &[]);
+    p.rule(t);
+
+    // From 1 on, that is as many as counting gives.
+    let f = p.define(|f| {
+        let more = lit("11", &call(f, &V0, &V1));
+        [double(&V1), more.clone(), more]
+    });
+    let l = double(&app(&V0, &V1));
+    p.both_rule(f, &V1, &l, &app(&double(&V0), &double(&V1)), &[]);
+    let f = p.define(|f| {
+        let more = lit("11", &call(f, &V0, &V1));
+        [yes(), more.clone(), more]
+    });
+    p.both_rule(f, &V1, &app(&double(&V0), &yes()), &lit("1", &double(&V0)), &[]);
+    let f = p.define(|f| {
+        let more = call(f, &V0, &lit("1", &V1));
+        [E, more.clone(), app(&more, &double(&power(&V1)))]
+    });
+    p.both_rule(f, &V1, &times(&V0, &lit("1", &V1)), &double(&times(&V0, &V1)), &[]);
+    let count = one(COUNT, &V0);
+    let f = p.define(|f| {
+        let more = double(&call(f, &V0, &V1));
+        [E, more.clone(), lit("1", &more)]
+    });
+    p.both_rule(f, &V1, &times(&V0, &E), &count, &[]);
+    // The first item that is left is the one.
+    let item = call(LIST_ITEM, &V0, &V1);
+    let nth = p.inst(&nth, &[(0, count.clone())]);
+    let t = p.prove(&item, &nth.r, &[(0, 1)]);
+    let nth = p.sym(&nth);
+    p.trans(&t, &nth)
 }

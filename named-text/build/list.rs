@@ -51,32 +51,10 @@ impl Lists {
 }
 
 pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
-    // Every other item. The state: if this one is kept, if its end is read, and how many bits of
-    // the group were read.
-    let code = |keep: bool, end: bool, read: usize| format!("{}{}{read:03b}", u8::from(keep), u8::from(end));
-    let states = || (0..32).map(|n| (n & 16 != 0, n & 8 != 0, n & 7));
-    let row = |key: &str| -> (String, String) {
-        let (keep, end, read) = states().find(|&(k, e, r)| code(k, e, r) == key[1..]).unwrap();
-        let out = if keep { key[..1].to_string() } else { String::new() };
-        let end = if read == 0 { &key[..1] == "0" } else { end };
-        let next = if read < 7 { code(keep, end, read + 1) } else { code(keep != end, false, 0) };
-        (out, next)
-    };
-    let out = d.table(6, E, |key| lit(&row(key).0, E));
-    let next = d.table(6, E, |key| lit(&row(key).1, E));
-    let half = d.define_rec(|n| {
-        let go = |b| append(one(out, lit(b, V1)), call(n, V0, one(next, lit(b, V1))));
-        [E, go("0"), go("1")]
-    });
     // The 7 bits of each group of the first item.
     let first = d.define_rec(|n| {
         let left = || or(and(V1, one(TAIL, V1)), and(not(V1), lit("1111111", E)));
         [E, and(V1, lit("0", call(n, V0, one(TAIL, V1)))), append(and(V1, lit("1", E)), call(n, V0, left()))]
-    });
-    // Item number n of a list.
-    let item = d.define_rec(|n| {
-        let go = |keep| call(n, V0, call(half, V1, lit(&code(keep, false, 0), E)));
-        [one(first, V1), go(true), go(false)]
     });
     // The simple way, for people: without the first item, as many times as x has bits.
     //
@@ -95,6 +73,23 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
         };
         [E, go("0"), go("1")]
     });
+    // The list without its first items: 1 if x is empty, and twice as many for each bit of x.
+    // The evaluator remembers these, so that it only goes over a list once, whatever is asked
+    // for. And the end of a list is a part of that, so it doesn't have to be stored again.
+    let skip = d.define_rec(|n| {
+        let go = || call(n, V0, call(n, V0, V1));
+        [call(rest, V1, lit(&code(false, 0), E)), go(), go()]
+    });
+    // The list without its first n items, times 2 for each bit of the first part of p. The list
+    // is the second part. This skips the largest part first, which is the same for many numbers.
+    let from = d.define_rec(|n| {
+        let more = || call(n, V0, pair(lit("1", part(V1)), after(V1)));
+        [after(V1), more(), call(skip, part(V1), more())]
+    });
+    // Item number n of a list.
+    let at = |b: &str| one(first, call(from, lit(b, V0), lit("0", V1)));
+    let (at0, at1) = (at("0"), at("1"));
+    let item = d.define(one(first, V1), at0, at1);
     let nth = d.define_rec(|n| {
         let go = || call(n, V0, call(rest, V1, lit(&code(false, 0), E)));
         [one(first, V1), go(), go()]
@@ -271,7 +266,7 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
     let table_for = d.unary(|x| pair(one(table, x.clone()), x));
     let lists = Lists { first, rest, item, table_for, look_up, each, plain, all_different: try_all };
     let functions = vec![
-        ("LIST_HALF", half), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
+        ("LIST_SKIP", skip), ("LIST_FROM", from), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
         ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("PLAIN_NUMBER", plain), ("LIST_EACH", each),
         ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_TABLE_FOR", table_for), ("LIST_NARROW", narrow),
         ("LIST_NARROWED", narrowed), ("LIST_PICK", pick), ("LIST_LOOK_UP", look_up),

@@ -2117,6 +2117,13 @@ impl<'a> Machine<'a> {
                 a = head;
             }
         }
+        if plan.calls_twice && self.making.is_some() {
+            if let Node::Bit(..) = self.store.node(a) {
+                // A leap would do all of these calls, and not use any that is remembered.
+                self.more = true;
+                proof { self.same_ok(first_); }
+            }
+        }
         let bodies = self.defs[f as usize];
         let (base, step0, step1) = (bodies[0], bodies[1], bodies[2]);
         // A leap may lead to the same function again, and so to another leap.

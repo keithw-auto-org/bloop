@@ -100,15 +100,14 @@ with a simple version of named text in Rust, in `tests/model`.
 `print` has to find the name for a number, and `parse` the number for a name. Both use a
 small library, `build/list.rs`, which other layers can use as well:
 
-- `LIST_ITEM` gives item number n of a list. It keeps every other item, starting with the
-  first or the second one, depending on the lowest bit of n. Then it does the same with the
-  other bits of n, and takes the first item that is left.
+- `LIST_ITEM` gives item number n of a list. It skips the n items before that, in powers of
+  2, the largest first. To skip 8 items, it skips 4 of them twice, and so on.
 - `LIST_LOOK_UP` gives the number of an item. For that, a table has a hash and a number for
   each item. It keeps the entries whose hash starts with the right bit, and then those with
   the right next bit, 12 times. For the few that are left, it compares the items.
 
-These are fast because the evaluator remembers calls, so each half of a list is only made
-once. They are proved to give the same as the simple ways (`proofs/src/named_text/list.rs`): counting
+These are fast because the evaluator remembers calls. So however many items are asked for,
+it goes over a list about once, and each item only takes a few steps after that. They are proved to give the same as the simple ways (`proofs/src/named_text/list.rs`): counting
 to item number n, and going through all items until one is right.
 
 ## Going over long strings

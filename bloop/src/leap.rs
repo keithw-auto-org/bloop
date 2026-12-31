@@ -149,6 +149,9 @@ pub struct Plan {
     /// Whether its bodies have no calls. Then it's done in one step, which isn't worth
     /// remembering.
     pub is_simple: bool,
+    /// Whether a step calls the function itself more than once. That relies on calls being
+    /// remembered, which they aren't inside of a leap.
+    pub calls_twice: bool,
 }
 
 /// Whether a step is `B.fN v0 v1`, for the bit B that it is for.
@@ -179,6 +182,12 @@ fn copies(store: &Store, n: u32, step: Id, bit: bool) -> (r: bool)
 fn calls_itself_once(store: &Store, n: u32, steps: [Id; 2]) -> bool {
     let own = steps.map(|body| store.count_calls(body, n));
     own.iter().all(|&n| n <= 1) && own.contains(&1)
+}
+
+/// `Plan::calls_twice` for `fN`.
+#[verifier::external_body]
+fn calls_itself_twice(store: &Store, n: u32, steps: [Id; 2]) -> bool {
+    steps.iter().any(|&body| store.count_calls(body, n) > 1)
 }
 
 /// `Plan::strict` for `fN`. This may miss some steps, but is right about others.
@@ -386,6 +395,7 @@ impl Leaps {
                 strict: strict(store, n as u32, bodies),
                 is_simple: store.fns(bodies[0]) == 0 && store.fns(bodies[1]) == 0
                     && store.fns(bodies[2]) == 0,
+                calls_twice: calls_itself_twice(store, n as u32, [step0, step1]),
             });
             proof {
                 assert forall|k: int| 0 <= k < self.plans@.len() && (#[trigger] self.plans@[k]).copies
@@ -413,7 +423,7 @@ impl Leaps {
             self.plans[f as usize]
         } else {
             let part = [Part::Nothing, Part::Nothing];
-            Plan { shortest: 2, made: 0, failed: 0, part, short: (0, 0), copies: false, strict: [false, false], is_simple: false }
+            Plan { shortest: 2, made: 0, failed: 0, part, short: (0, 0), copies: false, strict: [false, false], is_simple: false, calls_twice: false }
         }
     }
 

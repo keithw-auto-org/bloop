@@ -42,7 +42,10 @@ fn main() {
     functions.extend(printer::generate(&mut d, &names, &marks));
     functions.extend(parser::generate(&mut d, &h, &names, &lists, &marks));
     let own = bloop_raw_text::definitions().len();
-    d.list.iter().enumerate().skip(own).for_each(|(n, command)| calls_itself_once(n as u32, command));
+    // Skipping items of a list is meant to: it's about those calls being remembered.
+    let skip = functions.iter().find(|(name, _)| *name == "LIST_SKIP").unwrap().1;
+    let others = d.list.iter().enumerate().skip(own).filter(|(n, _)| *n as u32 != skip);
+    others.for_each(|(n, command)| calls_itself_once(n as u32, command));
     fs::write(out.join("layer.bin"), bloop::pack(&bloop::encode(&d.list))).unwrap();
     functions.sort_by_key(|(_, f)| *f);
     let numbers = functions.iter().map(|(name, f)| format!("pub const {name}: u32 = {f};\n"));
