@@ -2535,20 +2535,6 @@ impl<'a> Machine<'a> {
             let (top, below) = match (part, b) {
                 (Part::Nothing, _) => (v1, b),
                 (_, Arg::Lazy(_)) => return Step::Need,
-                (Part::Front, Arg::Value(b)) => match self.store.split_at(b, 8, v1) {
-                    Some((top, below)) => {
-                        proof {
-                            let some = choose|some: Bits| some.len() == 8
-                                && self.at_store().at(b) == #[trigger] with_bits(some, self.at_store().at(below))
-                                && self.at_store().at(top) == with_bits(some, Term::Var(1));
-                            settled_after_bits(self.fs(), some, self.at_store().at(below));
-                            bits_and_var_are_good(self.fs(), some, 1);
-                            leap_shapes(some, self.at_store().at(rest), self.at_store().at(below));
-                        }
-                        (top, Arg::Value(below))
-                    }
-                    None => continue,
-                },
                 (Part::Whole, Arg::Value(whole)) => {
                     let fns = self.store.fns(whole);
                     if !self.store.is_closed(whole) || fns > self.defs.len() as u64 {
@@ -2562,6 +2548,23 @@ impl<'a> Machine<'a> {
                             map![0u32 => self.at_store().at(rest), 1u32 => t]);
                     }
                     (whole, b)
+                }
+                (_, Arg::Value(b)) => {
+                    let count = if let Part::Front = part { 8 } else { 16 };
+                    match self.store.split_at(b, count, v1) {
+                        Some((top, below)) => {
+                            proof {
+                                let some = choose|some: Bits| some.len() == count
+                                    && self.at_store().at(b) == #[trigger] with_bits(some, self.at_store().at(below))
+                                    && self.at_store().at(top) == with_bits(some, Term::Var(1));
+                                settled_after_bits(self.fs(), some, self.at_store().at(below));
+                                bits_and_var_are_good(self.fs(), some, 1);
+                                leap_shapes(some, self.at_store().at(rest), self.at_store().at(below));
+                            }
+                            (top, Arg::Value(below))
+                        }
+                        None => continue,
+                    }
                 }
             };
             let call = Call { f, a: bits, b: top };

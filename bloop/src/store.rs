@@ -1422,6 +1422,7 @@ impl Store {
     }
 
     /// A term written out as syntax, undoing `add`.
+    #[verifier::rlimit(40)]
     pub fn term(&self, t: Id) -> (r: Term)
         requires self.ok(), self.has(t),
         ensures proof::term(r) == self.at(t),

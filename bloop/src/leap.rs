@@ -27,8 +27,12 @@ pub const LENGTHS: [u32; 2] = [1, 8];
 #[verifier::external_derive]
 pub enum Part {
     Nothing,
-    /// Its first eight bits.
+    /// Its first 8 bits.
     Front,
+    /// Its first 16 bits. A function that goes over text by characters needs that: first it has
+    /// how much was read of one, and then what it's doing. What comes after that can be long,
+    /// and be something else each time.
+    Wide,
     /// Everything, which has to be without variables.
     Whole,
 }
@@ -38,7 +42,8 @@ impl Part {
     pub fn more(self) -> Option<Part> {
         match self {
             Part::Nothing => Some(Part::Front),
-            Part::Front => Some(Part::Whole),
+            Part::Front => Some(Part::Wide),
+            Part::Wide => Some(Part::Whole),
             Part::Whole => None,
         }
     }
