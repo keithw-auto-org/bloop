@@ -30,6 +30,7 @@ pub struct Names {
     default: u32,
     kinds: u32,
     good: u32,
+    fine: [u32; 2],
 }
 
 impl Names {
@@ -64,6 +65,11 @@ impl Names {
     /// That string for some names.
     pub fn kinds(&self, names: Term) -> Term {
         call(self.kinds, names, lit(START, E))
+    }
+
+    /// Whether this is a name for a function or a theorem that can be written.
+    pub fn is_fine(&self, function: bool, name: Term) -> Term {
+        one(self.fine[usize::from(!function)], name)
     }
 
     /// Whether these are names that can be written.
@@ -235,6 +241,36 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
         let byte = (0..7).fold(0u8, |n, i| n | u8::from(key.as_bytes()[i] == b'1') << i);
         if byte.is_ascii_graphic() && !b"()#@".contains(&byte) { lit("1", E) } else { E }
     });
+    // Whether all characters of some text are allowed, with 7 bits for each. The state: a 1 for
+    // each bit of a character that comes before the last one, a 0, and the bits that were
+    // read, the last one first.
+    let after_bit = |key: &str| -> Option<String> {
+        // What was read with this bit, if the state is one.
+        let left = key[1..].find('0')?;
+        (left > 0).then(|| format!("{}{}", &key[..1], &key[2 + left..]))
+    };
+    let is_fine = d.table(9, E, |key| match after_bit(key) {
+        Some(read) if read.len() < 7 => lit("1", E),
+        Some(read) => one(allowed, lit(&read.chars().rev().collect::<String>(), E)),
+        None => E,
+    });
+    let next_at = d.table(9, E, |key| match after_bit(key) {
+        Some(read) if read.len() < 7 => lit(&format!("{}0{read}", "1".repeat(7 - read.len())), E),
+        Some(_) => lit(FIRST_BIT, E),
+        None => E,
+    });
+    let at_start = d.table(8, E, |key| if key == FIRST_BIT { lit("1", E) } else { E });
+    let characters = d.define_rec(|n| {
+        let go = |b: &str| {
+            let key = || lit(b, V1);
+            and(one(is_fine, key()), call(n, V0, one(next_at, key())))
+        };
+        [one(at_start, V1), go("0"), go("1")]
+    });
+    let fine = ['f', 't'].map(|c| {
+        let rest = and(V0, call(characters, V0, lit(FIRST_BIT, E)));
+        d.table(7, E, |key| if key == seven(c) { rest.clone() } else { E })
+    });
     let zeros = d.table(7, E, |key| if key == "0000000" { lit("1", E) } else { E });
     let good = d.define_rec(|n| {
         let left = || tails(2, V1);
@@ -260,12 +296,13 @@ pub fn generate(d: &mut Defs) -> (Names, Vec<(&'static str, u32)>) {
         [first(), go("0"), go("1")]
     });
     let names = Names {
-        before_end, after_end, functions, theorems, spell, default, kinds, good,
+        before_end, after_end, functions, theorems, spell, default, kinds, good, fine,
     };
     let functions = vec![
         ("NAMES_BEFORE_END", before_end), ("NAMES_AFTER_END", after_end),
         ("NAMES_OF_FUNCTIONS", functions), ("NAMES_OF_THEOREMS", theorems), ("NAMES_SPELL", spell),
-        ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_GOOD", good),
+        ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_ALLOWED", allowed), ("NAMES_CHARACTERS", characters),
+        ("NAMES_FINE_FUNCTION", fine[0]), ("NAMES_FINE_THEOREM", fine[1]), ("NAMES_GOOD", good),
     ];
     (names, functions)
 }

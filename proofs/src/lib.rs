@@ -2,6 +2,7 @@
 //! layer. The module makes the proof as a program for the checker.
 
 pub mod list;
+pub mod marks;
 pub mod named_text;
 pub mod raw_text;
 pub mod structure;

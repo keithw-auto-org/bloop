@@ -17,6 +17,8 @@ pub struct Lists {
     item: u32,
     table: u32,
     look_up: u32,
+    /// Whether a number has no zeros at its end.
+    pub plain: u32,
     /// Whether looking up each item gives its own number, so that all are different.
     pub all_different: u32,
 }
@@ -264,7 +266,7 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
         let both = pair(one(table, x.clone()), x.clone());
         call(try_from, one(each, x), lit("0", both))
     });
-    let lists = Lists { first, rest, item, table, look_up, all_different: try_all };
+    let lists = Lists { first, rest, item, table, look_up, plain, all_different: try_all };
     let functions = vec![
         ("LIST_HALF", half), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
         ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("PLAIN_NUMBER", plain), ("LIST_EACH", each),

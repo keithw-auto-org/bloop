@@ -22,7 +22,7 @@
 //! what has to be proved, and checks it.
 
 mod bounded;
-mod numerals;
+pub(crate) mod numerals;
 mod parser;
 mod printer;
 mod well_formed;

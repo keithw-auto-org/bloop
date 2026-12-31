@@ -150,10 +150,21 @@ fn first_mistake(text: &[u8]) -> Result<String, String> {
         Ok(is_at(n, what))
     } else if same < given.len() {
         Ok(is_at(same, "can't be here"))
+    } else if let Some(n) = given.iter().position(|word| has_large_number(word)) {
+        Ok(is_at(n, "has a number that is too large"))
     } else {
         // All words are fine, so some are missing.
         Ok("the text ends before its last command does".into())
     }
+}
+
+/// Whether a word is a variable, maybe after some bits, whose number doesn't fit into 32 bits.
+fn has_large_number(word: &[u8]) -> bool {
+    let bits = word.iter().take_while(|c| b"01".contains(c)).count();
+    let rest = if bits > 0 { word[bits..].strip_prefix(b".") } else { Some(word) };
+    let digits = rest.and_then(|rest| rest.strip_prefix(b"v"));
+    let digits = digits.and_then(|digits| std::str::from_utf8(digits).ok());
+    digits.is_some_and(|d| d.bytes().all(|c| c.is_ascii_digit()) && d.parse::<u32>().is_err())
 }
 
 /// The first word with a wrong name in a text whose words are all where they can be, and

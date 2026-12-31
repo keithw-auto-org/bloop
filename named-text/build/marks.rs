@@ -42,13 +42,12 @@ impl Marks {
 }
 
 /// Where the function is that takes them out: at the start of a word, in a keyword that a name
-/// comes after, and in that name. In bits, and after the dot that follows them. In any other word.
+/// comes after, and in that name. In bits. In any other word.
 /// Before the dot in the name of a function or theorem, and after that. In a number.
 const AT_WORD: &str = "0000";
 const KEYWORD: &str = "0001";
 const NAME: &str = "0010";
 const BITS: &str = "0011";
-const DOT: &str = "0100";
 const OTHER: &str = "0101";
 const FUNCTION_DOT: &str = "0110";
 const THEOREM_DOT: &str = "0111";
@@ -92,6 +91,42 @@ pub fn generate(
         };
         (out, next(state, c))
     }, |_| E);
+    // This is for the proof, and isn't used otherwise: something for each mark that is a problem.
+    // Its state has the names after the number so far, as an index code as well, and then the
+    // tables for functions and theorems, as `take_out` has them.
+    let wrong = {
+        let names_here = || part(after(V0));
+        let tables = || after(after(V0));
+        let fine = |state: &str| {
+            let is_theorem = state == IN_THEOREM;
+            let all = || names.rest(names_here());
+            let list = if is_theorem { after(all()) } else { part(all()) };
+            let table = if is_theorem { after(tables()) } else { part(tables()) };
+            let name = || lists.item(numeral(), list.clone());
+            let found = call(EQUAL, lists.look_up(name(), table), lit("1", numeral()));
+            and(found, names.is_fine(!is_theorem, name()))
+        };
+        let given = || lists.first(names_here());
+        h.by_characters(d, 3, |state, c| {
+            let to = |state: &str, data: Term| lit(state, data);
+            let out = match (state, c) {
+                (TEXT, Some(GIVEN)) => {
+                    let (f, t) = (names.is_fine(true, given()), names.is_fine(false, given()));
+                    not(or(and(f, lit("1", E)), and(t, lit("1", E))))
+                }
+                (TEXT, _) => E,
+                (IN_NUMBER, Some(END)) => not(one(lists.plain, numeral())),
+                (_, Some(END)) => not(fine(state)),
+                _ => E,
+            };
+            let next = match (state, c) {
+                (TEXT, Some(GIVEN)) => to(TEXT, lit("0", pair(lists.rest(names_here()), tables()))),
+                (TEXT, _) | (_, Some(BIT_0 | BIT_1)) => next(state, c),
+                _ => to(TEXT, lit("0", after(V0))),
+            };
+            (out, next)
+        }, |_| E)
+    };
     let missing = h.by_characters(d, 3, |state, c| {
         let out = match (state, c) {
             (TEXT | IN_NUMBER, _) => E,
@@ -111,6 +146,9 @@ pub fn generate(
     let as_marks = d.define_rec(|n| {
         [E, lit(&bytes(&[BIT_0]), one(n, V0)), lit(&bytes(&[BIT_1]), one(n, V0))]
     });
+    // The number with these digits, the lowest one first. Raw text's function for this only keeps
+    // 32 bits, but here that doesn't matter: this is only a guess.
+    let value = d.define_rec(|n| [E, one(TEN, one(n, V0)), one(SUCC, one(n, V0))]);
     let take_out = h.by_characters(d, 4, |state, c| {
         let done = |state: &str| lit(state, lit("0", after(V0)));
         let found = |kind: char, mark: u8, then: Term| {
@@ -125,17 +163,17 @@ pub fn generate(
             (_, Some(CALL..=END)) => (lit(&bytes(b"\0"), E), lit(OTHER, V0)),
             (AT_WORD, Some(b'd' | b'r' | b'i')) => copy(KEYWORD),
             (AT_WORD, Some(b'0' | b'1')) => copy(BITS),
-            (AT_WORD | DOT, Some(b'f')) => (E, lit(FUNCTION_DOT, V0)),
+            (AT_WORD, Some(b'f')) => (E, lit(FUNCTION_DOT, V0)),
             (AT_WORD, Some(b't')) => (E, lit(THEOREM_DOT, V0)),
-            (AT_WORD | DOT, Some(b'v')) => (V1, lit(DIGITS, V0)),
+            (AT_WORD, Some(b'v')) => (V1, lit(DIGITS, V0)),
             (KEYWORD, Some(b' ')) => copy(NAME),
             (KEYWORD, _) => copy(KEYWORD),
             (NAME, Some(b' ')) => (lit(&bytes(&[GIVEN]), V1), lit(AT_WORD, V0)),
             (NAME, _) => (E, lit(NAME, V0)),
-            (AT_WORD | BITS | DOT | OTHER, Some(b' ')) => copy(AT_WORD),
-            (BITS, Some(b'.')) => copy(DOT),
+            // What comes after the dot is like a word.
+            (AT_WORD | BITS | OTHER, Some(b' ')) | (BITS, Some(b'.')) => copy(AT_WORD),
             (BITS, Some(b'0' | b'1')) => copy(BITS),
-            (AT_WORD | BITS | DOT | OTHER, _) => copy(OTHER),
+            (AT_WORD | BITS | OTHER, _) => copy(OTHER),
             (FUNCTION_DOT, _) => (E, lit(FUNCTION, V0)),
             (THEOREM_DOT, _) => (E, lit(THEOREM_NAME, V0)),
             (FUNCTION, Some(b' ')) => (found('f', CALL, V1), done(AT_WORD)),
@@ -147,15 +185,15 @@ pub fn generate(
                 keep(DIGITS, lit(&format!("0{}", "1".repeat((c - b'0').into())), E))
             }
             (DIGITS, Some(b' ')) => {
-                let value = call(VALUE, part(V0), lit(&"1".repeat(32), E));
-                (number(NUMBER, one(as_marks, value), V1), done(AT_WORD))
+                (number(NUMBER, one(as_marks, one(value, part(V0))), V1), done(AT_WORD))
             }
             _ => (lit(&bytes(b"\0"), E), lit(OTHER, V0)),
         }
     }, |_| E);
     let marks = Marks { put_in, missing, take_out };
     let functions = vec![
-        ("MARKS_PUT_IN", put_in), ("MARKS_MISSING", missing), ("MARKS_TAKE_OUT", take_out),
+        ("MARKS_PUT_IN", put_in), ("MARKS_MISSING", missing), ("MARKS_WRONG", wrong), ("MARKS_TAKE_OUT", take_out),
+        ("MARKS_VALUE", value), ("MARKS_OF_NUMBER", as_marks),
     ];
     (marks, functions)
 }

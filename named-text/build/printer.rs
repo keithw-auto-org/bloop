@@ -109,8 +109,8 @@ impl Printer {
             "Eqn" => {
                 if b { becomes(&[THEOREM], &[], "ThmM") } else { becomes(&[EQUATION], &[], "EqnM") }
             }
-            "Case" => if b { becomes(b"", &[], "Case1") } else { self.ends(b"@e ") },
-            "Case1" => self.ends(&[b"@", &digit[..], b" "].concat()),
+            "Case" => if b { becomes(b"", &[], "Case1") } else { self.ends(b"e ") },
+            "Case1" => self.ends(&[&digit[..], b" "].concat()),
             // Paths, which aren't empty.
             "PathS" => two(b, "PathS1", "PathS0"),
             "PathS0" => if b { becomes(b"S", &[], "Path") } else { mistake() },
@@ -133,7 +133,7 @@ impl Printer {
                     (true, _) => becomes(&[if b { BIT_1 } else { BIT_0 }], &[], &format!("{what}M")),
                     (false, true) => becomes(b"", &[], &format!("{what}D")),
                     // The case comes right after the name of a function whose equation is meant.
-                    (false, false) if what == "Eqn" => becomes(&[END_MARK], &[], "Case"),
+                    (false, false) if what == "Eqn" => becomes(&[END_MARK, b'@'], &[], "Case"),
                     (false, false) => self.ends(&[END_MARK, b' ']),
                 }
             }
@@ -159,11 +159,11 @@ pub fn generate(
 ) -> Vec<(&'static str, u32)> {
     let close = d.define_rec(|n| [E, E, lit(&ascii(") "), one(n, V0))]);
     let past = d.define_rec(|n| [E, V0, one(n, V0)]);
-    let waiting = d.table(WIDTH, E, |key| match symbol(PRINTER, key) {
+    let waiting = d.table(WIDTH, lit(MISTAKE, E), |key| match symbol(PRINTER, key) {
         Some(at) if WAITING.contains(&at) => lit(key, V0),
         _ => lit(MISTAKE, E),
     });
-    let command = d.table(WIDTH, E, |key| {
+    let command = d.table(WIDTH, lit(MISTAKE, E), |key| {
         if key == code(PRINTER, "Cmd") { lit(key, V0) } else { lit(MISTAKE, E) }
     });
     let no_data = d.define(E, V0, E);

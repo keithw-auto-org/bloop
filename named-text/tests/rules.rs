@@ -122,7 +122,7 @@ fn names() {
 #[test]
 fn words() {
     for (wrong, why) in [
-        ("define f.a v00 e e", "\"v00\""), ("define f.a v4294967296 e e", "\"v4294967296\""),
+        ("define f.a v00 e e", "\"v00\""), ("define f.a v4294967296 e e", "\"v4294967296\" has a number that is too large"),
         ("define f.a 2 e e", "\"2\""), ("define f.a 0.e e e", "\"0.e\""), ("define f.a 0.1 e e", ""),
         ("define f.a x e e", "\"x\""), ("defines f.a e e e", "\"defines\""), ("Define f.a e e e", "\"Define\""),
         ("rewrite t.a e C", ""), ("rewrite t.a e", "ends before"), ("define", "ends before"),

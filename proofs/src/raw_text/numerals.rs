@@ -17,7 +17,7 @@ pub struct Numerals {
     /// Every digit of D is one, given that p of the first were already read.
     valid: u32,
     /// The numeral with D’s value, all of it.
-    pub(super) value: u32,
+    pub(crate) value: u32,
     pub(super) s: Strings,
 }
 
