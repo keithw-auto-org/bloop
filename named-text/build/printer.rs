@@ -251,16 +251,10 @@ pub fn generate(
         rule
     }, true, None);
 
-    // The functions of the layer. `print` needs all names, and then those of functions and those
-    // of theorems.
+    // The functions of the layer. `print` needs all names.
     let start = || lit(&stack(&["Cmd"]), E);
     let marked = |x: Term| call(run, names.rest(x), start());
-    let lists = |x: Term| {
-        let all = || names.names(x.clone());
-        let both = pair(names.of_functions(all()), names.of_theorems(all()));
-        pair(all(), both)
-    };
-    let print = d.unary(|x| marks.put_in(marked(x.clone()), lists(x)));
+    let print = d.unary(|x| marks.put_in(marked(x.clone()), names.names(x)));
     let lower = d.unary(|x| call(copy_lower, names.rest(x), start()));
     let canonicalize = d.unary(|x| {
         let defaults = names.default(names.kinds(names.names(x.clone())));
@@ -270,22 +264,28 @@ pub fn generate(
         let defaults = names.default(call(copy_kinds, x.clone(), start()));
         append(defaults, lit(END, call(copy_flagged, x, start())))
     });
+    // Whether a program with these two parts is fine: x has the second one after a 1, and p has
+    // the names.
+    let parts_are_fine = {
+        let (rest, all) = (|| V0, || V1);
+        let commands = || call(copy_commands, rest(), start());
+        // The program ends properly, its names fit its commands, and it stands for a Bloop
+        // program.
+        let ends = call(copy_ends, rest(), start());
+        let fit = call(EQUAL, names.kinds(all()), commands());
+        let is_bloop = one(BLOOP_WELL_FORMED, call(copy_lower, rest(), start()));
+        // Writing the names one after the other gives the list, and there is a fine one for each
+        // command that gives one, and for each number that is used.
+        let in_order = call(EQUAL, names.in_order(commands(), all()), all());
+        let missing = marks.missing(call(copy_marks, rest(), start()), all());
+        let fine = names.lists_are_fine(all());
+        let of_names = and(names.each_fine(commands(), all()), and(not(missing), fine));
+        d.define(E, E, and(ends, and(fit, and(is_bloop, and(in_order, of_names)))))
+    };
     let well_formed = d.unary(|x| {
-        let all = || names.names(x.clone());
-        let fine = names.lists_are_fine(lists(x.clone()));
-        let missing = marks.missing(call(copy_marks, names.rest(x.clone()), start()), lists(x.clone()));
         // There has to be an end of the names. If so, something is after it here.
         let has_end = names.rest(append(x.clone(), lit("1", E)));
-        // The program ends properly, its names fit its commands, and it stands for a Bloop
-        // program. And the names are fine, and there is one for each number that is used.
-        let ends = call(copy_ends, names.rest(x.clone()), start());
-        let commands = || call(copy_commands, names.rest(x.clone()), start());
-        let fit = call(EQUAL, names.kinds(all()), commands());
-        // Writing the names one after the other gives the list.
-        let in_order = call(EQUAL, names.in_order(commands(), all()), all());
-        let whole = and(has_end, and(in_order, and(names.each_fine(commands(), all()), and(not(missing), fine))));
-        let is_bloop = one(BLOOP_WELL_FORMED, one(lower, x.clone()));
-        and(ends, and(fit, and(is_bloop, whole)))
+        and(call(parts_are_fine, lit("1", names.rest(x.clone())), names.names(x)), has_end)
     });
     // Those of `copy_plain`: after `run` and `copy_lower`, it's the third one that writes.
     let (plain_say, plain_next) = tables[2];

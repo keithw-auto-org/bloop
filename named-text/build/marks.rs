@@ -23,22 +23,22 @@ const IN_THEOREM: &str = "011";
 const IN_NUMBER: &str = "100";
 
 impl Marks {
-    /// A text with the names and numbers for its marks. `lists` has all names, and then those of
-    /// functions and those of theorems.
-    pub fn put_in(&self, text: Term, lists: Term) -> Term {
-        call(self.put_in, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
+    /// A text with the names and numbers for its marks. `names` has all
+    /// names. Those of functions and of theorems follow from that, and are only worked out once,
+    /// since the evaluator remembers them.
+    pub fn put_in(&self, text: Term, names: Term) -> Term {
+        call(self.put_in, text, lit(&format!("{FIRST_BIT}{TEXT}00"), names))
     }
 
     /// Something for each number of a function or theorem that there is no name for, and for each
     /// number that has zeros at its end.
-    pub fn missing(&self, text: Term, lists: Term) -> Term {
-        call(self.missing, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
+    pub fn missing(&self, text: Term, names: Term) -> Term {
+        call(self.missing, text, lit(&format!("{FIRST_BIT}{TEXT}00"), names))
     }
 
-    /// A text with marks for its names and numbers. `tables` has those for looking up functions
-    /// and theorems, as a pair.
-    pub fn take_out(&self, text: Term, tables: Term) -> Term {
-        call(self.take_out, text, lit(&format!("{FIRST_BIT}{AT_WORD}0"), tables))
+    /// A text with marks for its names and numbers. `names` has all names.
+    pub fn take_out(&self, text: Term, names: Term) -> Term {
+        call(self.take_out, text, lit(&format!("{FIRST_BIT}{AT_WORD}0"), names))
     }
 }
 
@@ -60,14 +60,13 @@ pub fn generate(
     d: &mut Defs, h: &Helpers, names: &Names, lists: &Lists,
 ) -> (Marks, Vec<(&'static str, u32)>) {
     // After the state come the number so far, with the last bit first, how many names were
-    // given, and the lists.
+    // given, and all names.
     let numeral = || call(REVAPP, part(V0), E);
     let (given, all) = (|| part(after(V0)), || after(after(V0)));
     let name = |state: &str| {
-        let of = after(all());
-        lists.item(numeral(), if state == IN_THEOREM { after(of) } else { part(of) })
+        lists.item(numeral(), names.of_kind(state != IN_THEOREM, all()))
     };
-    let next_given = || lists.item(given(), part(all()));
+    let next_given = || lists.item(given(), all());
     let next = |state: &str, c: Option<u8>| -> Term {
         let to = |state: &str, data: Term| lit(state, data);
         match (state, c) {
@@ -104,7 +103,7 @@ pub fn generate(
     }, |_| E);
 
     // And taking them out. What comes after the state is the name or number so far, in the same
-    // way, and then the tables.
+    // way, and then all names.
     let keep = |state: &str, bits: Term| (E, lit(state, append(one(CODE, call(REVAPP, bits, E)), V0)));
     let number = |mark: u8, n: Term, rest: Term| {
         // A mark for each bit, and one for the end.
@@ -120,8 +119,7 @@ pub fn generate(
         let done = |state: &str| lit(state, lit("0", after(V0)));
         let found = |kind: char, mark: u8, then: Term| {
             let name = lit(&seven(kind), call(REVAPP, part(V0), E));
-            let table = if kind == 'f' { part(after(V0)) } else { after(after(V0)) };
-            let n = one(TAIL, lists.look_up(name, table));
+            let n = one(TAIL, lists.look_up(name, names.of_kind(kind == 'f', after(V0))));
             number(mark, one(as_marks, n), then)
         };
         let copy = |state: &str| (V1, lit(state, V0));

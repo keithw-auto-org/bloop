@@ -15,7 +15,6 @@ pub struct Lists {
     pub first: u32,
     rest: u32,
     item: u32,
-    table_for: u32,
     look_up: u32,
     /// A bit for each item.
     pub each: u32,
@@ -39,14 +38,9 @@ impl Lists {
         call(self.item, n, list)
     }
 
-    /// What `look_up` needs for a list.
-    pub fn table(&self, list: Term) -> Term {
-        one(self.table_for, list)
-    }
-
     /// The number of an item, after a 1, or nothing.
-    pub fn look_up(&self, item: Term, table: Term) -> Term {
-        call(self.look_up, item, table)
+    pub fn look_up(&self, item: Term, list: Term) -> Term {
+        call(self.look_up, item, list)
     }
 }
 
@@ -230,11 +224,11 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
         };
         [E, go("0"), go("1")]
     });
-    // The number of a name in a table, after a 1. p has the table as an index code, and then
-    // the list.
+    // The number of a name in a list p, after a 1. The table for that is only made once, since
+    // the evaluator remembers it.
     let look_up = d.unary_with(|x, p| {
-        let candidates = call(narrowed, one(hash, x.clone()), call(UNPAIR, p.clone(), E));
-        call(pick, candidates, lit("0", pair(x, after(p))))
+        let candidates = call(narrowed, one(hash, x.clone()), one(table, p.clone()));
+        call(pick, candidates, lit("0", pair(x, p)))
     });
     // And the simple way, for people: the first number whose item is the name. This tries one
     // for each bit of x. p has the next number, and then the name, both as index codes, and
@@ -248,27 +242,23 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
         };
         [E, go(), go()]
     });
-    // Whether each item is found with its own number, with a table that is made once. x has a bit for
-    // each. p has the next number, and then the table, both as index codes, and then the list.
+    // Whether each item is found with its own number. x has a bit for each. p has the next
+    // number, and then the list.
     let try_from = d.define_rec(|n| {
         let go = || {
-            let both = || after(V1);
-            let name = call(item, number(), after(both()));
-            let found = call(look_up, name, both());
-            and(call(EQUAL, found, lit("1", number())), call(n, V0, pair(one(SUCC, number()), both())))
+            let found = call(look_up, call(item, number(), list()), list());
+            and(call(EQUAL, found, lit("1", number())), call(n, V0, pair(one(SUCC, number()), list())))
         };
         [lit("1", E), go(), go()]
     });
     let try_all = d.unary(|x| {
-        let both = pair(one(table, x.clone()), x.clone());
-        call(try_from, one(each, x), lit("0", both))
+        call(try_from, one(each, x.clone()), lit("0", x))
     });
-    let table_for = d.unary(|x| pair(one(table, x.clone()), x));
-    let lists = Lists { first, rest, item, table_for, look_up, each, plain, all_different: try_all };
+    let lists = Lists { first, rest, item, look_up, each, plain, all_different: try_all };
     let functions = vec![
         ("LIST_SKIP", skip), ("LIST_FROM", from), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
         ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("PLAIN_NUMBER", plain), ("LIST_EACH", each),
-        ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_TABLE_FOR", table_for), ("LIST_NARROW", narrow),
+        ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_NARROW", narrow),
         ("LIST_NARROWED", narrowed), ("LIST_PICK", pick), ("LIST_LOOK_UP", look_up),
         ("LIST_INDEX", index), ("LIST_TRY_FROM", try_from), ("LIST_ALL_DIFFERENT", try_all),
     ];

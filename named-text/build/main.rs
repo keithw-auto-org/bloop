@@ -40,7 +40,7 @@ fn main() {
     let (marks, more) = marks::generate(&mut d, &h, &names, &lists);
     functions.extend(more);
     functions.extend(printer::generate(&mut d, &names, &marks));
-    functions.extend(parser::generate(&mut d, &h, &names, &lists, &marks));
+    functions.extend(parser::generate(&mut d, &h, &marks));
     let own = bloop_raw_text::definitions().len();
     // Skipping items of a list is meant to: it's about those calls being remembered.
     let skip = functions.iter().find(|(name, _)| *name == "LIST_SKIP").unwrap().1;

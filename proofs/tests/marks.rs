@@ -2,7 +2,6 @@ use bloop::{Command, Term, check_commands};
 use bloop_named_text::functions::*;
 use bloop_named_text::symbols::{PRINTER, code};
 use bloop_prove::*;
-use bloop_raw_text::functions::{APPEND, CODE, UNPAIR};
 
 const AND: u32 = 0;
 const NOT: u32 = 54;
@@ -18,8 +17,6 @@ fn text_that_is_printed() {
         _ => None,
     }).collect();
     let (program, lists) = (V0, V1);
-    let pair = |a: &Term, b: &Term| call(APPEND, &one(CODE, a), &lit("0", b));
-    let (part, after) = (|x: &Term| one(UNPAIR, x), |x: &Term| one(AFTER_CODE, x));
     // What the first pass of `print` writes, with marks.
     let start = lit(&format!("{}0", code(PRINTER, "Cmd")), &E);
     let marked = call(NAMED_RUN, &program, &start);
@@ -32,8 +29,7 @@ fn text_that_is_printed() {
         call(AND, &one(LISTS_ARE_FINE, &lists), &call(AND, &one(NOT, &missing), &ends))
     };
     let text = call(MARKS_PUT_IN, &marked, &state);
-    let [functions, theorems] = [part(&after(&lists)), after(&after(&lists))].map(|list| one(LIST_TABLE_FOR, &list));
-    let taken_out = call(MARKS_TAKE_OUT, &text, &lit("1111111000000", &pair(&functions, &theorems)));
+    let taken_out = call(MARKS_TAKE_OUT, &text, &lit("1111111000000", &lists));
     assert_eq!(stated.len(), 3);
     // Before those conditions, there is one more: there is a fine name for each command that
     // gives one. Which those are is said by a function of the proof's own.

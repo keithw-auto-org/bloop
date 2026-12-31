@@ -169,12 +169,10 @@ fn lifting(p: &mut Prover, strings: Strings) -> [Thm; 2] {
         let good = call(EQUAL, &in_order, &names);
         // There is a name for each number, and all lists of names are fine.
         let marked = call(COPY_MARKS, &after_names(&V0), &lit(CMD, &E));
-        let of = |f: u32| one(f, &names);
-        let lists = strings.pair(&names, &strings.pair(&of(NAMES_OF_FUNCTIONS), &of(NAMES_OF_THEOREMS)));
-        let missing = call(MARKS_MISSING, &marked, &lit("1111111000000", &lists));
+        let missing = call(MARKS_MISSING, &marked, &lit("1111111000000", &names));
         let each_fine = call(NAMES_EACH_FINE, &commands, &lit("0", &names));
-        let last = and(&not(&missing), &one(LISTS_ARE_FINE, &lists));
-        and(&has_end, &and(&good, &and(&each_fine, &last)))
+        let last = and(&not(&missing), &and(&one(LISTS_ARE_FINE, &names), &has_end));
+        and(&good, &and(&each_fine, &last))
     };
     let (others, whole) = (whole.clone(), and(&bloop, &whole));
     let when = |t: &Term| and(&ends, &and(&fit, &and(&whole, t)));

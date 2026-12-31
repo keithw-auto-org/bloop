@@ -54,6 +54,10 @@ impl Names {
         one(self.theorems, names)
     }
 
+    pub fn of_kind(&self, function: bool, names: Term) -> Term {
+        if function { self.of_functions(names) } else { self.of_theorems(names) }
+    }
+
     /// The text of a name, with the dot after its first character.
     pub fn spell(&self, name: Term) -> Term {
         call(self.spell, name, lit("0", E))
@@ -69,10 +73,10 @@ impl Names {
         call(self.kinds, names, lit(START, E))
     }
 
-    /// Whether the lists of functions and theorems are fine, after that of all names. Each name
+    /// Whether the functions and theorems among some names are fine. Each name
     /// can be written, and those of functions are all different, and those of theorems.
-    pub fn lists_are_fine(&self, lists: Term) -> Term {
-        one(self.lists_are_fine, lists)
+    pub fn lists_are_fine(&self, names: Term) -> Term {
+        one(self.lists_are_fine, names)
     }
 
     /// Whether there is a name for each bit of x, and all of those can be written.
@@ -298,7 +302,8 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         [E, go(), go()]
     });
     let lists_are_fine = d.unary(|x| {
-        let (functions, theorems) = (|| part(after(x.clone())), || after(after(x.clone())));
+        let of = |f: u32| move |x: &Term| one(f, x.clone());
+        let (functions, theorems) = (|| of(functions)(&x), || of(theorems)(&x));
         let different = |list| one(l.all_different, list);
         let fine = |k: usize, list| one(all_fine[k], list);
         let last = and(fine(0, functions()), fine(1, theorems()));

@@ -421,8 +421,8 @@ fn whole_names(p: &mut Prover, _: Strings, reader: &Reader) -> Vec<Name> {
             let end = lit(&bytes(&[marks::END, next]), &read(&V2, to));
             lit(&bytes(&[mark]), &app(&one(MARKS_OF_NUMBER, n), &end))
         };
-        let table = if list == 1 { after(&V3) } else { part(&V3) };
-        let look_up = call(LIST_LOOK_UP, &V0, &table);
+        let names = one([NAMES_OF_FUNCTIONS, NAMES_OF_THEOREMS][list], &V3);
+        let look_up = call(LIST_LOOK_UP, &V0, &names);
         let is_right = call(EQUAL, &look_up, &lit("1", &V1));
         // First it comes out with the number that looking it up gives.
         let t = p.prove(&l, &fine(&marked(&tail(&look_up))), &[(0, 7)]);
@@ -655,14 +655,8 @@ struct Lists {
 }
 
 fn lists_in(x: &Term) -> Lists {
-    let (part, after) = (|x: &Term| one(UNPAIR, x), |x: &Term| one(AFTER_CODE, x));
-    Lists { all: part(x), functions: part(&after(x)), theorems: after(&after(x)) }
-}
-
-/// The tables for those, as `parse` has them.
-fn tables_for(s: Strings, x: &Term) -> Term {
-    let lists = lists_in(x);
-    s.pair(&one(LIST_TABLE_FOR, &lists.functions), &one(LIST_TABLE_FOR, &lists.theorems))
+    let of = |f: u32| one(f, x);
+    Lists { all: x.clone(), functions: of(NAMES_OF_FUNCTIONS), theorems: of(NAMES_OF_THEOREMS) }
 }
 
 /// The facts about whole names, if all lists are fine and there is a name: for one that is used,
@@ -679,7 +673,6 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
     let all_parts = parts[..3].iter().rfold(parts[3].clone(), |t, c| and(c, &t));
     let is_parts = p.prove(&fine, &all_parts, &[(20, 1)]);
     let [_, _, back, of_functions, of_theorems, _] = known else { unreachable!() };
-    let table = p.prove(&one(LIST_TABLE_FOR, &V1), &s.pair(&one(LIST_TABLE, &V1), &V1), &[(1, 1)]);
     let mut all = Vec::new();
     for name in names {
         if name.is_given {
@@ -704,7 +697,7 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
         // What is known of this name.
         let name_is_fine = one([NAMES_FINE_FUNCTION, NAMES_FINE_THEOREM][k], &item);
         let of = p.inst(of, &[(0, V1), (1, list.clone())]);
-        let found = call(EQUAL, &call(LIST_LOOK_UP, &item, &one(LIST_TABLE_FOR, list)), &lit("1", &V1));
+        let found = call(EQUAL, &call(LIST_LOOK_UP, &item, list), &lit("1", &V1));
         let used = and(&plain, &item);
         // Only for marks does it matter that looking it up gives its number.
         let is_looked_up = name.conditions == 2;
@@ -722,10 +715,6 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
         if is_looked_up {
             // And looking it up gives its number, since all are different.
             let back = p.inst(back, &[(0, V1), (1, list.clone())]);
-            let table = p.inst(&table, &[(1, list.clone())]);
-            let to_table = replace(&back.l, &table.r, &HOLE);
-            let t = p.within(&to_table, &table);
-            let back = p.trans(&t, &back);
             let back = p.within(&and(&all_parts, &and(&name_is_fine, &and(&HOLE, &yes()))), &back);
             let from = same_conditions(p, &is(&right), &back.l, &atoms);
             let to = same_conditions(p, &back.r, &is(&name_is_fine), &atoms);
@@ -748,7 +737,7 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
 
         // So the fact about the name holds without that condition.
         let conditions = name.conditions;
-        let name = p.inst(&name.fact, &[(0, item.clone()), (3, tables_for(s, &x))]);
+        let name = p.inst(&name.fact, &[(0, item.clone()), (3, x.clone())]);
         let name = p.simplify(&name);
         let name = under_more(p, &name, 2);
         let rest = |t: &Term| {
@@ -1090,7 +1079,7 @@ fn whole_text(
     p.prove_rule(&and(&not(&not(&V0)), &V1), &and(&V0, &V1), &[(0, 1)]);
     p.prove_rule(&not(&app(&V0, &V1)), &and(&not(&V0), &not(&V1)), &[(0, 1)]);
     let printed = put_in(&text, &app(&put_state, &s.pair(&count, &all_lists)));
-    let l = when(&read(&printed, &app(&take_state, &reader.data(&tables_for(s, &all_lists)))));
+    let l = when(&read(&printed, &app(&take_state, &reader.data(&all_lists))));
     let r = when(&match reader.gives {
         Gives::Marks => app(&held, &text),
         Gives::Names => {

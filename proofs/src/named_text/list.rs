@@ -173,7 +173,7 @@ fn table(p: &mut Prover, s: Strings) -> Thm {
     let t = p.simplify(&t);
     let table = call(LIST_BUILD, &one(LIST_EACH, &V0), &lit("0", &V0));
     p.prove_rule(&one(LIST_TABLE, &V0), &table, &[(0, 1)]);
-    let look_up = call(LIST_LOOK_UP, &V0, &pair(&one(LIST_TABLE, &V1), &V1));
+    let look_up = call(LIST_LOOK_UP, &V0, &V1);
     let is_found = p.prove(&look_up, &t.r, &[(0, 1)]);
     let t = p.sym(&t);
     let t = p.trans(&is_found, &t);
@@ -188,13 +188,13 @@ fn different(p: &mut Prover, s: Strings) -> (u32, Thm) {
     let pair = |a: &Term, b: &Term| s.pair(a, b);
     let or = |a: &Term, b: &Term| call(OR, a, b);
     let (part, after) = (|x: &Term| one(UNPAIR, x), |x: &Term| one(AFTER_CODE, x));
-    // v1 has some number n, the next number that is tried, and the table and the list.
-    let (n, next, both) = (part(&V1), part(&after(&V1)), after(&after(&V1)));
+    // v1 has some number n, the next number that is tried, and the list.
+    let (n, next, list) = (part(&V1), part(&after(&V1)), after(&after(&V1)));
     let is_found = |n: &Term| {
-        let item = call(LIST_ITEM, n, &after(&both));
-        call(EQUAL, &call(LIST_LOOK_UP, &item, &both), &lit("1", n))
+        let item = call(LIST_ITEM, n, &list);
+        call(EQUAL, &call(LIST_LOOK_UP, &item, &list), &lit("1", n))
     };
-    let more = pair(&n, &pair(&one(SUCC, &next), &both));
+    let more = pair(&n, &pair(&one(SUCC, &next), &list));
     // Whether n is among the numbers that are tried, one for each bit of v0, and whether that
     // one was found.
     let is_n = call(EQUAL, &next, &n);
@@ -206,12 +206,12 @@ fn different(p: &mut Prover, s: Strings) -> (u32, Thm) {
         });
         call(f, &V0, &V1)
     });
-    let all = |next: &Term| call(LIST_TRY_FROM, &V0, &pair(next, &both));
+    let all = |next: &Term| call(LIST_TRY_FROM, &V0, &pair(next, &list));
     let t = p.with_local_rules(|p| {
         // If two numbers are equal, one is found if the other is.
         let [a, b, c] = [V2, V3, V4];
         let found_in_v4 = |n: &Term| {
-            let item = call(LIST_ITEM, n, &after(&c));
+            let item = call(LIST_ITEM, n, &c);
             call(EQUAL, &call(LIST_LOOK_UP, &item, &c), &lit("1", n))
         };
         let same = p.replace();
@@ -230,8 +230,8 @@ fn different(p: &mut Prover, s: Strings) -> (u32, Thm) {
         p.rule(same);
         // So the one that is n was found exactly if n is found.
         let n_found = {
-            let item = call(LIST_ITEM, &n, &after(&both));
-            call(EQUAL, &call(LIST_LOOK_UP, &item, &both), &lit("1", &n))
+            let item = call(LIST_ITEM, &n, &list);
+            call(EQUAL, &call(LIST_LOOK_UP, &item, &list), &lit("1", &n))
         };
         let f = p.define(|f| {
             let go = choose(&n_found, &call(f, &V0, &more));
@@ -399,9 +399,8 @@ fn numbers_come_back(p: &mut Prover, s: Strings, among: u32, known: [&Thm; 4]) -
     };
     // v0 is n, and v1 the list.
     let (count, each) = (one(COUNT, &V0), p.simp(&one(LIST_EACH, &V1)).r.as_ref().clone());
-    let both = pair(&one(LIST_TABLE, &V1), &V1);
     let has_item = call(LIST_NTH, &count, &V1);
-    let is_among = |n: &Term, each: &Term| call(among, each, &pair(n, &pair(&E, &both)));
+    let is_among = |n: &Term, each: &Term| call(among, each, &pair(n, &pair(&E, &V1)));
     // For an item, n is among the numbers that are tried: there are enough bits, and it's what
     // counting to it gives.
     let bits = p.inst(bits, &[(0, count.clone())]);
@@ -427,7 +426,7 @@ fn numbers_come_back(p: &mut Prover, s: Strings, among: u32, known: [&Thm; 4]) -
     let is_among = p.trans(&t, &to);
 
     // So it's one of those that are found.
-    let found = p.inst(found, &[(0, each.clone()), (1, pair(&V0, &pair(&E, &both)))]);
+    let found = p.inst(found, &[(0, each.clone()), (1, pair(&V0, &pair(&E, &V1)))]);
     let found = p.simplify(&found);
     let Tail::Call(_, all, rest) = &found.l.tail else { unreachable!() };
     let Tail::Call(_, _, is_right) = &rest.tail else { unreachable!() };
@@ -448,11 +447,11 @@ fn numbers_come_back(p: &mut Prover, s: Strings, among: u32, known: [&Thm; 4]) -
     p.rule_back(item_is_nth);
     let t = p.simplify(&t);
     // As others would say it.
-    let start = lit("0", &both);
+    let start = lit("0", &V1);
     let every = call(LIST_TRY_FROM, &one(LIST_EACH, &V1), &start);
     p.prove_rule(&one(LIST_ALL_DIFFERENT, &V1), &every, &[(1, 1)]);
     let item = call(LIST_ITEM, &V0, &V1);
-    let found = call(EQUAL, &call(LIST_LOOK_UP, &item, &both), &lit("1", &V0));
+    let found = call(EQUAL, &call(LIST_LOOK_UP, &item, &V1), &lit("1", &V0));
     let when = |t: &Term| {
         and(&one(LIST_ALL_DIFFERENT, &V1), &and(&one(PLAIN_NUMBER, &V0), &and(&item, t)))
     };

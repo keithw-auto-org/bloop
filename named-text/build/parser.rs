@@ -4,9 +4,8 @@
 use crate::decimal::*;
 use crate::define::*;
 use crate::helpers::*;
-use crate::list::Lists;
 use crate::marks::Marks;
-use crate::names::{END, Names};
+use crate::names::END;
 use crate::symbols::marks::{BIT_0, BIT_1, CALL, END as END_MARK, EQUATION, THEOREM};
 use crate::symbols::{MISTAKE, PARSER, WIDTH, code, symbol};
 use bloop::Term;
@@ -146,7 +145,7 @@ const BITS: &str = "110";
 
 /// Adds `tokenize` and the parser, and gives the numbers of the functions with names.
 pub fn generate(
-    d: &mut Defs, h: &Helpers, names: &Names, lists: &Lists, marks: &Marks,
+    d: &mut Defs, h: &Helpers, marks: &Marks,
 ) -> Vec<(&'static str, u32)> {
     let plain = d.table(8, E, |key| {
         let c = (0..8).fold(0, |n, i| n | u8::from(key.as_bytes()[i] == b'1') << i);
@@ -188,8 +187,7 @@ pub fn generate(
     );
     // parse: what the tokens are for, if they are for a program. x is that after a 1, and p the
     // names. First it takes those out of the text, and the numbers.
-    let tables = pair(lists.table(names.of_functions(V1)), lists.table(names.of_theorems(V1)));
-    let program = call(read, marks.take_out(V0, tables), lit(&format!("{FIRST_BIT}{}", stack(&["Cmd"])), E));
+    let program = call(read, marks.take_out(V0, V1), lit(&format!("{FIRST_BIT}{}", stack(&["Cmd"])), E));
     let parse_with = d.define(E, E, append(V1, lit(END, program)));
     let parse = d.unary(|x| call(parse_with, lit("1", x.clone()), given(x)));
     vec![("NAMES_GIVEN", given_from), ("NAMED_TOKENS", tokens), ("NAMED_TOKENIZE", tokenize), ("NAMED_READ", read), ("NAMED_PARSE", parse)]

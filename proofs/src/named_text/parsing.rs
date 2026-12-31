@@ -110,7 +110,6 @@ fn has_two_parts(p: &mut Prover, s: Strings) -> Thm {
 pub struct Program {
     pub names: Term,
     pub rest: Term,
-    pub lists: Term,
     /// What `print` writes.
     pub text: Term,
     pub ends: Term,
@@ -122,14 +121,12 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn new(s: Strings) -> Program {
+    pub fn new() -> Program {
         let start = lit(CMD, &E);
         let of = |f: u32, x: &Term| call(f, x, &lit(START, &E));
         let (names, rest) = (of(NAMES_BEFORE_END, &V0), of(NAMES_AFTER_END, &V0));
-        let kinds = |f: u32| one(f, &names);
-        let lists = s.pair(&names, &s.pair(&kinds(NAMES_OF_FUNCTIONS), &kinds(NAMES_OF_THEOREMS)));
         let marked = call(NAMED_RUN, &rest, &start);
-        let state = lit("1111111000000", &lists);
+        let state = lit("1111111000000", &names);
         let commands = call(COPY_COMMANDS, &rest, &start);
         let marks = call(COPY_MARKS, &rest, &start);
         Program {
@@ -138,8 +135,8 @@ impl Program {
             in_order: call(NAMES_IN_ORDER, &commands, &lit("0", &names)),
             each_fine: call(NAMES_EACH_FINE, &commands, &lit("0", &names)),
             has_end: of(NAMES_AFTER_END, &app(&V0, &lit("1", &E))),
-            fine: [one(LISTS_ARE_FINE, &lists), not(&call(MARKS_MISSING, &marks, &state))],
-            names, rest, lists,
+            fine: [one(LISTS_ARE_FINE, &names), not(&call(MARKS_MISSING, &marks, &state))],
+            names, rest,
         }
     }
 
@@ -150,8 +147,9 @@ impl Program {
         let bloop = one(bloop_raw_text::LAYER.well_formed, &one(NAMED_LOWER, &V0));
         let [fine, none_missing] = self.fine.clone();
         let parts = vec![
-            self.ends.clone(), call(EQUAL, &kinds, &commands), bloop, self.has_end.clone(),
+            self.ends.clone(), call(EQUAL, &kinds, &commands), bloop,
             call(EQUAL, &self.in_order, &self.names), self.each_fine.clone(), none_missing, fine,
+            self.has_end.clone(),
         ];
         let (last, first) = parts.split_last().unwrap();
         let all = first.iter().rfold(last.clone(), |t, part| and(part, &t));
@@ -171,7 +169,7 @@ pub fn equations(p: &mut Prover, s: Strings) -> [Thm; 2] {
         marks::theorem(p, s, reads, gives, &lists)
     });
     let only_marks = marks::only_marks_matter(p, s);
-    let program = Program::new(s);
+    let program = Program::new();
     let well_formed = program.well_formed(p);
     // From here on, all of these are about the program, and in terms of what is checked.
     p.rule(same_end);
@@ -181,7 +179,7 @@ pub fn equations(p: &mut Prover, s: Strings) -> [Thm; 2] {
     p.both_rule(f, &V1, &one(AFTER_CODE, &s.pair(&V0, &V1)), &V1, &[]);
     p.prove_rule(&one(TAIL, &and(&V0, &tagged(&V1))), &and(&V0, &V1), &[(0, 1)]);
     let of_text = of_text.map(|t| {
-        let t = p.inst(&t, &[(0, program.rest.clone()), (1, program.lists.clone())]);
+        let t = p.inst(&t, &[(0, program.rest.clone()), (1, program.names.clone())]);
         let t = p.simplify(&t);
         untagged(p, &t)
     });
@@ -225,11 +223,7 @@ pub fn equations(p: &mut Prover, s: Strings) -> [Thm; 2] {
     p.prove_rule(&one(NAMED_TOKENIZE, &V0), &call(NAMED_TOKENS, &V0, &start("00")), any);
     let given_in = call(NAMES_GIVEN, &V0, &start("000"));
     let parsed = {
-        let [functions, theorems] = [NAMES_OF_FUNCTIONS, NAMES_OF_THEOREMS].map(|of| {
-            one(LIST_TABLE_FOR, &one(of, &given_in))
-        });
-        let tables = lit("1111111000000", &s.pair(&functions, &theorems));
-        let marked = call(MARKS_TAKE_OUT, &V0, &tables);
+        let marked = call(MARKS_TAKE_OUT, &V0, &lit("1111111000000", &given_in));
         app(&given_in, &lit(END, &call(NAMED_READ, &marked, &start(CMD))))
     };
     p.prove_rule(&one(NAMED_PARSE, &V0), &parsed, any);

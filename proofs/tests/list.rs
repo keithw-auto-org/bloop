@@ -18,16 +18,15 @@ fn the_theorems() {
     let (x, list) = (V0, V1);
     // Item number x is the one that counting gives.
     let item = (call(LIST_ITEM, &x, &list), call(LIST_NTH, &one(COUNT, &x), &list));
-    // Looking up x in the table of a list gives the first number whose item is x.
-    let table = pair(&one(LIST_TABLE, &list), &list);
+    // Looking up x in a list gives the first number whose item is x.
     let index = call(LIST_INDEX, &one(LIST_EACH, &list), &lit("0", &pair(&x, &list)));
-    let look_up = (call(LIST_LOOK_UP, &x, &table), index);
+    let look_up = (call(LIST_LOOK_UP, &x, &list), index);
     // If all items are different, and x is a number that has one, looking that up gives x.
     let when = |t: &Term| {
         let conditions = [one(LIST_ALL_DIFFERENT, &list), one(PLAIN_NUMBER, &x), item.0.clone()];
         conditions.iter().rfold(t.clone(), |t, condition| call(AND, condition, &t))
     };
-    let found = call(LIST_LOOK_UP, &item.0, &pair(&one(LIST_TABLE, &list), &list));
+    let found = call(LIST_LOOK_UP, &item.0, &list);
     let found = call(EQUAL, &found, &lit("1", &x));
     let comes_back = (when(&found), when(&lit("1", &E)));
     // If all items are fine, item number x is, if there is one.

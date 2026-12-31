@@ -175,17 +175,13 @@ fn lists(
     all.extend(all_different);
     all.extend(all_fine(p, s, &names, fine));
     let has = has_names(p, s, &names, &known[5], without);
-    // The lists of a program, and those of its canonical version, from the names of the first.
-    let one_of = |f: u32, x: &Term| one(f, x);
-    let of_program = |x: &Term| {
-        s.pair(x, &s.pair(&one_of(NAMES_OF_FUNCTIONS, x), &one_of(NAMES_OF_THEOREMS, x)))
-    };
+    // The names of a program, and those of its canonical version, from the first.
+    let of_program = |x: &Term| x.clone();
     let of_canonical = |x: &Term| {
         let kinds = call(NAMES_KINDS, x, &lit("00000", &E));
-        let default = call(NAMES_DEFAULT, &kinds, &lit("00", &E));
-        let of = |k: usize| call(names.all[k], &one(names.each[k], &kinds), &E);
-        s.pair(&default, &s.pair(&of(0), &of(1)))
+        call(NAMES_DEFAULT, &kinds, &lit("00", &E))
     };
+    all[3..5].iter().for_each(|t| p.rule(t.clone()));
     let others = marks::OtherLists { from: &of_program, to: &of_canonical, known: &has };
     let none_missing = marks::none_missing(p, s, &others);
     join(p, s, &all, &none_missing)
@@ -786,8 +782,7 @@ fn different(
             let list = |x: &Term, k: &Term| from(&app(&count(k), &ones(x)), &E);
             let tried = |x: &Term, k: &Term| {
                 let list = list(x, k);
-                let both = s.pair(&one(LIST_TABLE, &list), &list);
-                call(LIST_TRY_FROM, x, &s.pair(k, &both))
+                call(LIST_TRY_FROM, x, &s.pair(k, &list))
             };
             let f = p.define(|f| {
                 let more = and(&plain(&V1), &call(f, &V0, &succ(&V1)));
@@ -804,8 +799,7 @@ fn different(
             p.both_rule(f, &V1, &ones(&ones(&V0)), &ones(&V0), &[]);
             let t = p.inst(&t, &[(0, ones(&V0))]);
             let tried = one(LIST_ALL_DIFFERENT, &V1);
-            let checked = s.pair(&one(LIST_TABLE, &V1), &V1);
-            let checked = call(LIST_TRY_FROM, &one(LIST_EACH, &V1), &lit("0", &checked));
+            let checked = call(LIST_TRY_FROM, &one(LIST_EACH, &V1), &lit("0", &V1));
             let is_tried = p.prove(&tried, &checked, &[(1, 1)]);
             let list = from(&ones(&V0), &E);
             let is_tried = p.inst(&is_tried, &[(1, list.clone())]);
@@ -1065,7 +1059,7 @@ fn join(p: &mut Prover, s: Strings, known: &[Thm], none_missing: &Thm) -> Thm {
         p.rule_back(&t);
     }
     let only_marks = marks::only_marks_matter(p, s);
-    let program = Program::new(s);
+    let program = Program::new();
     let well_formed = program.well_formed(p);
 
     // What is known about default names, and the functions of the layer for anything.
@@ -1080,7 +1074,7 @@ fn join(p: &mut Prover, s: Strings, known: &[Thm], none_missing: &Thm) -> Thm {
     p.prove_rule(&one(NAMED_CANONICALIZE, &V0), &app(&default, &lit(END, &plain)), &[(0, 1)]);
     p.prove_rule(&one(NAMED_LOWER, &V0), &call(COPY_LOWER, &of(NAMES_AFTER_END, &V0, "00000"), &start), &[(0, 1)]);
     // The lists are fine if each of these is.
-    let (functions, theorems) = (one(UNPAIR, &one(AFTER_CODE, &V0)), one(AFTER_CODE, &one(AFTER_CODE, &V0)));
+    let (functions, theorems) = (one(NAMES_OF_FUNCTIONS, &V0), one(NAMES_OF_THEOREMS, &V0));
     let parts = [
         one(LIST_ALL_DIFFERENT, &functions), one(LIST_ALL_DIFFERENT, &theorems),
         one(NAMES_ALL_FUNCTIONS, &functions), one(NAMES_ALL_THEOREMS, &theorems),
@@ -1115,7 +1109,7 @@ fn join(p: &mut Prover, s: Strings, known: &[Thm], none_missing: &Thm) -> Thm {
     let same = p.sym(&same);
     step(p, fit, commands, kinds, &same);
     // No name is missing, since none is in the program.
-    let none = &well_formed.parts[6];
+    let none = &well_formed.parts[5];
     let known = p.inst(&none_missing, &[(0, program.rest.clone()), (1, program.names.clone())]);
     let known = p.simplify(&known);
     let Tail::Call(_, _, in_canonical) = &known.l.tail else { unreachable!() };

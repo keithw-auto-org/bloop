@@ -102,13 +102,17 @@ small library, `build/list.rs`, which other layers can use as well:
 
 - `LIST_ITEM` gives item number n of a list. It skips the n items before that, in powers of
   2, the largest first. To skip 8 items, it skips 4 of them twice, and so on.
-- `LIST_LOOK_UP` gives the number of an item. For that, a table has a hash and a number for
-  each item. It keeps the entries whose hash starts with the right bit, and then those with
+- `LIST_LOOK_UP` gives the number of an item in a list. For that, it makes a table with a
+  hash and a number for each item, which is remembered as well. It keeps the entries whose hash starts with the right bit, and then those with
   the right next bit, 12 times. For the few that are left, it compares the items.
 
 These are fast because the evaluator remembers calls. So however many items are asked for,
-it goes over a list about once, and each item only takes a few steps after that. They are proved to give the same as the simple ways (`proofs/src/named_text/list.rs`): counting
-to item number n, and going through all items until one is right.
+it goes over a list about once, and each item only takes a few steps after that. They are
+proved to give the same as the simple ways (`proofs/src/named_text/list.rs`): counting to
+item number n, and going through all items until one is right.
+
+It's also why the functions that go over a text only carry the list of all names. Those of
+functions or theorems follow from that, and are only worked out once.
 
 ## Going over long strings
 
