@@ -32,6 +32,7 @@ pub struct Names {
     kinds: u32,
     lists_are_fine: u32,
     in_order: u32,
+    each_fine: u32,
 }
 
 impl Names {
@@ -68,10 +69,15 @@ impl Names {
         call(self.kinds, names, lit(START, E))
     }
 
-    /// Whether all lists are fine: that of all names, and then those of functions and theorems.
-    /// Each name can be written, and those of functions are all different, and those of theorems.
+    /// Whether the lists of functions and theorems are fine, after that of all names. Each name
+    /// can be written, and those of functions are all different, and those of theorems.
     pub fn lists_are_fine(&self, lists: Term) -> Term {
         one(self.lists_are_fine, lists)
+    }
+
+    /// Whether there is a name for each bit of x, and all of those can be written.
+    pub fn each_fine(&self, x: Term, names: Term) -> Term {
+        call(self.each_fine, x, lit("0", names))
     }
 
     /// The list of names number 0, 1, and so on, one for each bit of x.
@@ -222,7 +228,9 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         let after = next(at, b)?;
         let is_new = at == "c2" && !later;
         let out = if !is_new { "" } else if *b == seven('f')[1..2] { "0" } else { "1" };
-        Some((out.into(), state(&after, (later || is_new) && at != "e7")))
+        // As above, this is after the first character unless it just started, or has ended.
+        let is_before = !later && (at == "" && b == "1" || at == "c1");
+        Some((out.into(), state(&after, !is_before && at != "e7")))
     };
     let out = d.table(7, E, |key| lit(&step(key).unwrap_or_default().0, E));
     let next = d.table(7, E, |key| lit(&step(key).unwrap_or_default().1, E));
@@ -263,12 +271,22 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         d.table(7, E, |key| if kinds.chars().any(|c| key == seven(c)) { rest.clone() } else { E })
     });
     // Whether all items of a list are. This looks at one for each bit of x.
-    let all_fine = fine.map(|fine| {
+    let all_fine = [fine[0], fine[1]].map(|fine| {
         let all = d.define_rec(|n| {
             let go = || and(one(fine, l.first(V1)), call(n, V0, l.rest(V1)));
             [lit("1", E), go(), go()]
         });
         d.unary(|x| call(all, one(l.each, x.clone()), x))
+    });
+    // Whether there is a name for each bit of x that can be written. p has the number of the next
+    // one, and the names.
+    let each_fine = d.define_rec(|n| {
+        let go = || {
+            let (number, names) = (|| part(V1), || after(V1));
+            let more = call(n, V0, pair(one(SUCC, number()), names()));
+            and(one(fine[2], l.item(number(), names())), more)
+        };
+        [lit("1", E), go(), go()]
     });
     // A list of names, one after the other. p has the number of the next one, and the names.
     let in_order = d.define_rec(|n| {
@@ -283,18 +301,18 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         let (functions, theorems) = (|| part(after(x.clone())), || after(after(x.clone())));
         let different = |list| one(l.all_different, list);
         let fine = |k: usize, list| one(all_fine[k], list);
-        let last = and(fine(1, theorems()), fine(2, part(x.clone())));
-        and(different(functions()), and(different(theorems()), and(fine(0, functions()), last)))
+        let last = and(fine(0, functions()), fine(1, theorems()));
+        and(different(functions()), and(different(theorems()), last))
     });
     let names = Names {
-        before_end, after_end, functions, theorems, spell, default, kinds, lists_are_fine, in_order,
+        before_end, after_end, functions, theorems, spell, default, kinds, lists_are_fine, in_order, each_fine,
     };
     let functions = vec![
         ("NAMES_BEFORE_END", before_end), ("NAMES_AFTER_END", after_end),
         ("NAMES_OF_FUNCTIONS", functions), ("NAMES_OF_THEOREMS", theorems), ("NAMES_SPELL", spell),
-        ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_ALLOWED", allowed), ("NAMES_CHARACTERS", characters), ("NAMES_IS_CHARACTER", is_character),
+        ("NAMES_SEVENS", sevens), ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_ALLOWED", allowed), ("NAMES_CHARACTERS", characters), ("NAMES_IS_CHARACTER", is_character),
         ("NAMES_ALL_FUNCTIONS", all_fine[0]), ("NAMES_ALL_THEOREMS", all_fine[1]),
-        ("NAMES_ALL", all_fine[2]), ("NAMES_FINE_FUNCTION", fine[0]),
+        ("NAMES_EACH_FINE", each_fine), ("NAMES_FINE_FUNCTION", fine[0]),
         ("NAMES_FINE_THEOREM", fine[1]), ("NAMES_FINE", fine[2]), ("LISTS_ARE_FINE", lists_are_fine), ("NAMES_IN_ORDER", in_order),
     ];
     (names, functions)

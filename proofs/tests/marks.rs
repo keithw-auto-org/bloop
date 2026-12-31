@@ -35,14 +35,18 @@ fn text_that_is_printed() {
     let [functions, theorems] = [part(&after(&lists)), after(&after(&lists))].map(|list| one(LIST_TABLE_FOR, &list));
     let taken_out = call(MARKS_TAKE_OUT, &text, &lit("1111111000000", &pair(&functions, &theorems)));
     assert_eq!(stated.len(), 3);
+    // Before those conditions, there is one more: there is a fine name for each command that
+    // gives one. Which those are is said by a function of the proof's own.
+    let is = |t: &str, end: &Term| {
+        t.starts_with(&format!("f{AND} f{NAMES_EACH_FINE} ")) && t.ends_with(&show(&when(end)))
+    };
+    let [marks, given, tokens] = [&stated[0], &stated[1], &stated[2]];
     // The first pass of `parse` takes out the names that the second one of `print` puts in.
-    assert_eq!(stated[0], (show(&when(&taken_out)), show(&when(&marked))));
-    // The names that are given come out in order. Which commands give one is said by a function
-    // of the proof's own, so this only looks at the start.
-    let given = call(NAMES_GIVEN, &text, &lit("11111110000", &E));
-    assert_eq!(stated[1].0, show(&when(&given)));
-    assert!(stated[1].1.contains(&format!("f{NAMES_IN_ORDER} ")));
+    assert!(is(&marks.0, &taken_out) && is(&marks.1, &marked));
+    // The names that are given come out in order.
+    assert!(is(&given.0, &call(NAMES_GIVEN, &text, &lit("11111110000", &E))));
+    assert!(given.1.contains(&format!("f{NAMES_IN_ORDER} ")));
     // And `tokenize` leaves the text as it is.
-    let tokens = call(NAMED_TOKENS, &text, &lit("1111111000", &E));
-    assert_eq!(stated[2], (show(&when(&tokens)), show(&when(&text))));
+    assert!(is(&tokens.0, &call(NAMED_TOKENS, &text, &lit("1111111000", &E))));
+    assert!(is(&tokens.1, &text));
 }

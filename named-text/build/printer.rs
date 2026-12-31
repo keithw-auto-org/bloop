@@ -156,6 +156,16 @@ fn copies(p: &Printer, at: &str, b: bool, has_flags: bool) -> Rule {
     rule
 }
 
+/// The marks in what the printer writes at a step, without the text around them.
+fn marks_of(p: &Printer, at: &str, b: bool) -> String {
+    let at = if at.ends_with("Paren") { "Paren" } else { at };
+    let bits: String = p.rule(at, b).text.bits.iter().map(|b| if *b { '1' } else { '0' }).collect();
+    let marks = CALL..=END_MARK;
+    let bytes_of = |mark: &u8| bytes(&[*mark]);
+    let all: Vec<String> = marks.map(|mark| bytes_of(&mark)).collect();
+    (0..bits.len() / 8).map(|i| &bits[8 * i..8 * i + 8]).filter(|byte| all.iter().any(|m| m == byte)).collect()
+}
+
 /// Adds these functions, and gives the numbers of those that have names.
 pub fn generate(
     d: &mut Defs, names: &Names, marks: &Marks,
@@ -234,6 +244,12 @@ pub fn generate(
     let copy_kinds = follow(&|at, b| kinds(&p, at, b), true, None);
     let copy_commands = follow(&|at, b| commands(&p, at, b), true, None);
     let copy_ends = follow(&|at, b| copies(&p, at, b, true), false, is_whole());
+    // Only the marks for names and numbers that the first pass of `print` writes.
+    let copy_marks = follow(&|at, b| {
+        let mut rule = copies(&p, at, b, true);
+        rule.text = lit(&marks_of(&p, at, b), E);
+        rule
+    }, true, None);
 
     // The functions of the layer. `print` needs all names, and then those of functions and those
     // of theorems.
@@ -257,7 +273,7 @@ pub fn generate(
     let well_formed = d.unary(|x| {
         let all = || names.names(x.clone());
         let fine = names.lists_are_fine(lists(x.clone()));
-        let missing = marks.missing(marked(x.clone()), lists(x.clone()));
+        let missing = marks.missing(call(copy_marks, names.rest(x.clone()), start()), lists(x.clone()));
         // There has to be an end of the names. If so, something is after it here.
         let has_end = names.rest(append(x.clone(), lit("1", E)));
         // The program ends properly, its names fit its commands, and it stands for a Bloop
@@ -267,7 +283,7 @@ pub fn generate(
         let fit = call(EQUAL, names.kinds(all()), commands());
         // Writing the names one after the other gives the list.
         let in_order = call(EQUAL, names.in_order(commands(), all()), all());
-        let whole = and(has_end, and(in_order, and(not(missing), fine)));
+        let whole = and(has_end, and(in_order, and(names.each_fine(commands(), all()), and(not(missing), fine))));
         let is_bloop = one(BLOOP_WELL_FORMED, one(lower, x.clone()));
         and(ends, and(fit, and(is_bloop, whole)))
     });
@@ -279,6 +295,7 @@ pub fn generate(
         ("COPY_LOWER", copy_lower), ("COPY_PLAIN", copy_plain), ("COPY_FLAGGED", copy_flagged),
         ("COPY_PLAIN_SAY", plain_say), ("COPY_PLAIN_NEXT", plain_next), ("COPY_KINDS", copy_kinds), ("COPY_COMMANDS", copy_commands),
         ("COPY_COMMANDS_SAY", commands_say), ("COPY_ENDS", copy_ends),
+        ("COPY_MARKS", copy_marks),
         ("WAITING", waiting), ("AT_COMMAND", command), ("PAST", past), ("CLOSE", close),
         ("NO_DATA", no_data), ("THEN_EQUATION", equation), ("RUN_SAY", run_say), ("RUN_NEXT", run_next), ("NAMED_RUN", run), ("RUN_ENDS", run_ends), ("NAMED_PRINT", print), ("NAMED_LOWER", lower),
         ("NAMED_CANONICALIZE", canonicalize), ("NAMED_LIFT", lift), ("NAMED_WELL_FORMED", well_formed),

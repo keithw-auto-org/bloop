@@ -165,11 +165,11 @@ fn structure(p: &mut Prover, s: Strings) -> Thm {
     p.rule(t);
 
     // After a rewrite without an equation, that only shows when the next command starts.
-    let q = one(AT_COMMAND, &V1);
+    let q = one(AT_COMMAND, &one(NO_DATA, &V1));
     let when = |t: &Term| and(&ends(&V0, &q), &tagged(t));
-    let l = when(&read(&run(&V0, &q), &parser("How", &lit("0", &whole(&V1)))));
+    let l = when(&read(&run(&V0, &q), &parser("How", &lit("0", &in_data(&V1)))));
     let r = when(&lit("1", &read(&run(&V0, &q), &one(top, &q))));
-    let t = p.prove(&l, &r, &[(1, 7), (0, 2)]);
+    let t = p.prove(&l, &r, &[(1, 8), (0, 2)]);
     p.rule(t);
 
     // Now the whole: for a program that ends properly, reading what is written gives the
@@ -202,7 +202,7 @@ fn structure(p: &mut Prover, s: Strings) -> Thm {
     let when = |t: &Term| and(&ends(&V0, &V1), &tagged(t));
     let l = when(&app(&one(behind, &V1), &V0));
     let r = when(&read(&run(&V0, &V1), &one(top, &V1)));
-    let t = p.both(f, &V1, &l, &r, &[(1, 8)]);
+    let t = p.both(f, &V1, &l, &r, &[(1, 7)]);
     let t = p.inst(&t, &[(1, printer("Cmd", &lit("0", &E)))]);
     p.simplify(&t)
 }

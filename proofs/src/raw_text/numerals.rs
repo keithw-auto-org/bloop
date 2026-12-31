@@ -16,6 +16,8 @@ pub struct Numerals {
     pub(crate) digit: u32,
     /// Every digit of D is one, given that p of the first were already read.
     pub(crate) valid: u32,
+    /// Whether a list has any digit, which that of a number has.
+    pub(crate) any: u32,
     /// The numeral with D’s value, all of it.
     pub(crate) value: u32,
     pub(super) s: Strings,
@@ -55,7 +57,7 @@ impl Numerals {
         let valid = p.define(|f| {
             [not(&V1), and(&one(digit, &V1), &one(f, &V0)), call(f, &V0, &lit("1", &V1))]
         });
-        let n = Numerals { digit, valid, value, s };
+        let n = Numerals { digit, valid, any: 0, value, s };
 
         // The value of D doubled, with p of its first digit already read.
         let twice = p.define(|f| {
@@ -133,8 +135,8 @@ impl Numerals {
         });
         p.both_rule(f, &V1, &one(strip, &ends_in_1), &ends_in_1, &[]);
 
-        n.has_digits(p, &ends_in_1);
-        n
+        let any = n.has_digits(p, &ends_in_1);
+        Numerals { any, ..n }
     }
 
     /// Proves what doubling D with each carry does, if D is valid: that the
@@ -174,7 +176,8 @@ impl Numerals {
     }
 
     /// A numeral that ends in a 1 has digits, so its text is theirs.
-    fn has_digits(&self, p: &mut Prover, ends_in_1: &Term) {
+    /// This gives the function for whether a list has any.
+    fn has_digits(&self, p: &mut Prover, ends_in_1: &Term) -> u32 {
         let any0 = p.define(|f| [E, yes(), one(f, &V0)]);
         let or = p.define(|_| [V1, yes(), yes()]);
         p.prove_rule(&call(or, &V0, &yes()), &yes(), &[(0, 1)]);
@@ -200,6 +203,7 @@ impl Numerals {
         let zero = lit("00001100", &E);
         let text = app(&and(&has, &one(TEXT, &digits(&V0))), &and(&not(&has), &zero));
         p.prove_rule(&one(DECIMAL, &V0), &text, &[(0, 1)]);
+        any0
     }
 
     /// Adds the rule for reading a numeral's printed digits, for a function

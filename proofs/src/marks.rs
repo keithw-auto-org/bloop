@@ -28,8 +28,8 @@ const OUTSIDE: &str = "000";
 pub enum Gives {
     /// The text with marks for its names and numbers.
     Marks,
-    /// The names that are given. This has the function for the commands that do so.
-    Names(u32),
+    /// The names that are given.
+    Names,
     /// The text itself.
     Text,
 }
@@ -71,7 +71,7 @@ impl Reader {
                 names: [("1000", With::Collects), ("1001", With::Collects), ("0010", With::Skips)],
                 before_given: "00100",
             },
-            Gives::Names(_) => Reader {
+            Gives::Names => Reader {
                 gives, f: NAMES_GIVEN, at_word: "000", after_dot: "000", bits: "110", other: "001",
                 number: "001", names: [("001", With::Skips), ("001", With::Skips), ("101", With::Lists)],
                 before_given: "011",
@@ -95,7 +95,9 @@ impl Reader {
 }
 
 /// Text that `print` wrote for a whole program, as one of those functions sees it.
-pub fn theorem(p: &mut Prover, s: Strings, gives: Gives, lists: &[Thm]) -> Thm {
+///
+/// `commands` is the function for the commands that give a name.
+pub fn theorem(p: &mut Prover, s: Strings, gives: Gives, commands: u32, lists: &[Thm]) -> Thm {
     let reader = Reader::new(gives);
     p.with_local_rules(|p| {
         characters(p, s, &reader);
@@ -103,9 +105,45 @@ pub fn theorem(p: &mut Prover, s: Strings, gives: Gives, lists: &[Thm]) -> Thm {
         let numbers = p.with_local_rules(|p| numbers(p, s, &reader));
         let names = whole_names(p, s, &reader);
         let mut facts = with_lists(p, s, &reader, &names, lists);
-        facts.push(under_more(p, &numbers));
+        facts.push(under_more(p, &numbers, 2));
         facts.into_iter().for_each(|t| p.rule(t));
-        whole_text(p, s, &reader)
+        whole_text(p, s, &reader, commands, About::Reader)
+    })
+}
+
+/// What `whole_text` proves.
+#[derive(Clone, Copy)]
+enum About<'a> {
+    /// What a reader gives.
+    Reader,
+    /// That only the marks matter for `missing`. This has a function for the plain stack.
+    OnlyMarks(&'a dyn Fn(&Term) -> Term),
+    /// That no name is missing in other lists either.
+    Lists(&'a OtherLists<'a>),
+}
+
+/// Two kinds of lists that are made from the same names, and what is known about them: if a
+/// name number v0 is in one for v1, it's in the other one. v2 has more conditions.
+pub struct OtherLists<'a> {
+    pub from: &'a dyn Fn(&Term) -> Term,
+    pub to: &'a dyn Fn(&Term) -> Term,
+    pub known: &'a [Thm],
+}
+
+/// If no name is missing in some lists, for a program v0, none is in some others. Both are made
+/// from the names v1.
+pub fn none_missing(p: &mut Prover, s: Strings, lists: &OtherLists) -> Thm {
+    p.with_local_rules(|p| whole_text(p, s, &Reader::new(Gives::Text), 0, About::Lists(lists)))
+}
+
+/// Whether a name is missing only depends on the marks: what `print` writes with those, for a
+/// program v0 and lists v1, is the same for this as the marks alone.
+pub fn only_marks_matter(p: &mut Prover, s: Strings) -> Thm {
+    p.with_local_rules(|p| {
+        let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
+        p.both_rule(f, &V1, &after(&s.pair(&V0, &V1)), &V1, &[]);
+        let plain = crate::parsing::plain_stack(p);
+        whole_text(p, s, &Reader::new(Gives::Text), 0, About::OnlyMarks(&plain))
     })
 }
 
@@ -115,9 +153,9 @@ pub fn prove() -> Vec<Command> {
     let s = Strings::new(&mut p);
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
     let lists = p.with_local_rules(|p| crate::list::theorems(p, s));
-    let gives = commands(&mut p);
-    for gives in [Gives::Marks, Gives::Names(gives), Gives::Text] {
-        let t = theorem(&mut p, s, gives, &lists);
+    let commands = commands(&mut p);
+    for gives in [Gives::Marks, Gives::Names, Gives::Text] {
+        let t = theorem(&mut p, s, gives, commands, &lists);
         p.qed(&t);
     }
     p.finish(definitions.len()).program
@@ -266,6 +304,12 @@ fn characters(p: &mut Prover, s: Strings, reader: &Reader) {
     }
 }
 
+/// Taking a number out of a text: v0, with a space and v1 after it.
+pub fn number_taken_out(p: &mut Prover, s: Strings) -> Thm {
+    let t = p.with_local_rules(|p| numbers(p, s, &Reader::new(Gives::Marks)));
+    p.inst(&t, &[(2, E)])
+}
+
 /// A number without zeros at its end comes through as well: v0, with v1 after it, and v2 as the
 /// data. This is with a space, which always follows.
 fn numbers(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
@@ -395,7 +439,7 @@ fn whole_names(p: &mut Prover, _: Strings, reader: &Reader) -> Vec<Name> {
     let then = lit(&bytes(b" "), &read(&V2, reader.at_word));
     let r = match reader.gives {
         Gives::Marks => lit(&bytes(&[marks::GIVEN]), &then),
-        Gives::Names(_) => app(&as_item(&V0), &read(&V2, reader.at_word)),
+        Gives::Names => app(&as_item(&V0), &read(&V2, reader.at_word)),
         Gives::Text => app(&spell, &then),
     };
     let t = p.prove(&fine(&read(&spelled(b' '), reader.before_given)), &fine(&r), &[(0, 7)]);
@@ -408,7 +452,7 @@ fn tail(t: &Term) -> Term {
 }
 
 /// The fact about numbers for any number without zeros at its end.
-fn any_number(p: &mut Prover, s: Strings, known: &[Thm]) -> Thm {
+pub fn any_number(p: &mut Prover, s: Strings, known: &[Thm]) -> Thm {
     // One that isn't 0 is something and then a 1. Here, v1 has the bit before v0, so that there
     // always is one.
     let bit = p.table(&[("0".into(), lit("0", &E)), ("1".into(), lit("1", &E))], &lit("0", &E));
@@ -475,9 +519,10 @@ fn any_number(p: &mut Prover, s: Strings, known: &[Thm]) -> Thm {
     t
 }
 
-/// The same under two more conditions, v4 and v5, after those that it has.
-fn under_more(p: &mut Prover, t: &Thm) -> Thm {
-    let more = |t: &Term| and(&V4, &and(&Term::var(5), t));
+/// The same under some more conditions, after those that it has: v4, v5, v21 and so on.
+fn under_more(p: &mut Prover, t: &Thm, count: usize) -> Thm {
+    let others = &[4, 5, 21, 22][..count];
+    let more = |t: &Term| others.iter().rfold(t.clone(), |t, c| and(&Term::var(*c), &t));
     // What is after the conditions, and those.
     fn split(t: &Term) -> (Vec<Term>, Term) {
         match &t.tail {
@@ -491,7 +536,8 @@ fn under_more(p: &mut Prover, t: &Thm) -> Thm {
     }
     let (conditions, _) = split(&t.l);
     let vars: Vec<_> = (6..).map(Term::var).take(conditions.len()).collect();
-    let splits: Vec<_> = (4..6 + conditions.len() as u32).map(|x| (x, 1)).collect();
+    let own = 6..6 + conditions.len() as u32;
+    let splits: Vec<_> = others.iter().copied().chain(own).map(|x| (x, 1)).collect();
     let all = |t: &Term| vars.iter().rfold(t.clone(), |t, c| and(c, &t));
     // It doesn't matter in which order they are.
     let moved = |p: &mut Prover, rest: &Term| {
@@ -507,17 +553,98 @@ fn under_more(p: &mut Prover, t: &Thm) -> Thm {
     p.trans(&t, &to)
 }
 
-/// `l = r` for some conditions, whatever they are: they only have to be the same ones, in any
-/// order and number. If one is a part of another, that comes first.
+/// `l = r` for terms that only differ in their conditions: these have to be the same ones, in
+/// any order and number. What comes after them is the same, or simplifies to that.
 pub fn same_conditions(p: &mut Prover, l: &Term, r: &Term, conditions: &[&Term]) -> Thm {
-    let var = |i: usize| Term::var(10 + i as u32);
-    let general = |t: &Term| {
-        conditions.iter().enumerate().fold(t.clone(), |t, (i, c)| replace(&t, c, &var(i)))
+    // The conditions of a term, in order, and what is after them.
+    fn split(t: &Term, conditions: &[&Term], all: &mut Vec<Term>) -> Term {
+        match &t.tail {
+            Tail::Call(0, c, rest) if t.bits.is_empty() => {
+                if conditions.contains(&c.as_ref()) {
+                    all.push(c.as_ref().clone());
+                    return split(rest, conditions, all);
+                }
+                // Some of them together.
+                let mut some = Vec::new();
+                let last = split(c, conditions, &mut some);
+                if !some.is_empty() && (last == yes() || conditions.contains(&&last)) {
+                    all.extend(some);
+                    if last != yes() {
+                        all.push(last);
+                    }
+                    return split(rest, conditions, all);
+                }
+            }
+            _ => {}
+        }
+        t.clone()
+    }
+    let (mut of_l, mut of_r) = (Vec::new(), Vec::new());
+    let last = split(l, conditions, &mut of_l);
+    let last_of_r = split(r, conditions, &mut of_r);
+    let all = |c: &[Term], t: &Term| c.iter().rfold(t.clone(), |t, c| and(c, &t));
+
+    // Two can be swapped, and one that is there twice is only needed once.
+    let twice = p.prove(&and(&V0, &and(&V0, &V1)), &and(&V0, &V1), &[(0, 1)]);
+    let swap = p.prove(&and(&V0, &and(&V1, &V2)), &and(&V1, &and(&V0, &V2)), &[(0, 1), (1, 1)]);
+    // `and c (all of some, then t)` is the same with c after n of them.
+    let inside = |p: &mut Prover, c: &Term, some: &[Term], t: &Term| {
+        let mut done: Option<Thm> = None;
+        for n in 0..some.len() {
+            let rest = all(&some[n + 1..], t);
+            let step = p.inst(&swap, &[(0, c.clone()), (1, some[n].clone()), (2, rest)]);
+            let step = p.within(&all(&some[..n], &HOLE), &step);
+            done = Some(match done {
+                Some(done) => p.trans(&done, &step),
+                None => step,
+            });
+        }
+        done
     };
-    let splits: Vec<_> = (0..conditions.len()).map(|i| (10 + i as u32, 1)).collect();
-    let t = p.prove(&general(l), &general(r), &splits);
-    let with: Vec<_> = conditions.iter().enumerate().map(|(i, c)| (10 + i as u32, (*c).clone())).collect();
-    p.inst(&t, &with)
+    let then = |p: &mut Prover, a: Option<Thm>, b: Thm| match a {
+        Some(a) => p.trans(&a, &b),
+        None => b,
+    };
+    // First, those of r come before all of l, one after the other, from the last one.
+    let mut now = p.prove(l, &all(&of_l, &last), &[]);
+    for n in (0..of_r.len()).rev() {
+        let c = &of_r[n];
+        let mut some = of_r[n + 1..].to_vec();
+        some.extend(of_l.iter().cloned());
+        // It's among those of l, and is there twice after that.
+        let place = of_r.len() - 1 - n + of_l.iter().position(|x| x == c).expect("it's in both");
+        let moved = inside(p, c, &some[..place], &all(&some[place..], &last));
+        let once = p.inst(&twice, &[(0, c.clone()), (1, all(&some[place + 1..], &last))]);
+        let once = p.within(&all(&some[..place], &HOLE), &once);
+        let added = then(p, moved, once);
+        let added = p.sym(&added);
+        now = p.trans(&now, &added);
+    }
+    // Then those of l aren't needed after them.
+    for n in 0..of_l.len() {
+        let (c, rest) = (&of_l[n], all(&of_l[n + 1..], &last));
+        let place = of_r.iter().position(|x| x == c).expect("it's in both");
+        let moved = inside(p, c, &of_r[place + 1..], &rest);
+        let after = all(&of_r[place + 1..], &rest);
+        let once = p.inst(&twice, &[(0, c.clone()), (1, after)]);
+        let step = match moved {
+            Some(moved) => {
+                let moved = p.sym(&moved);
+                let moved = p.within(&and(c, &HOLE), &moved);
+                p.trans(&moved, &once)
+            }
+            None => once,
+        };
+        let step = p.within(&all(&of_r[..place], &HOLE), &step);
+        now = p.trans(&now, &step);
+    }
+    if last != last_of_r {
+        let same = p.prove(&last, &last_of_r, &[]);
+        let same = p.within(&all(&of_r, &HOLE), &same);
+        now = p.trans(&now, &same);
+    }
+    let end = p.prove(&now.r, r, &[]);
+    p.trans(&now, &end)
 }
 
 /// What the lists are: all names, then those of functions, and then those of theorems.
@@ -548,33 +675,45 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
     let parts = [
         one(LIST_ALL_DIFFERENT, &lists.functions), one(LIST_ALL_DIFFERENT, &lists.theorems),
         one(NAMES_ALL_FUNCTIONS, &lists.functions), one(NAMES_ALL_THEOREMS, &lists.theorems),
-        one(NAMES_ALL, &lists.all),
     ];
-    let all_parts = parts[..4].iter().rfold(parts[4].clone(), |t, c| and(c, &t));
+    let all_parts = parts[..3].iter().rfold(parts[3].clone(), |t, c| and(c, &t));
     let is_parts = p.prove(&fine, &all_parts, &[(20, 1)]);
-    let [_, _, back, of_functions, of_theorems, of_all] = known else { unreachable!() };
+    let [_, _, back, of_functions, of_theorems, _] = known else { unreachable!() };
     let table = p.prove(&one(LIST_TABLE_FOR, &V1), &s.pair(&one(LIST_TABLE, &V1), &V1), &[(1, 1)]);
     let mut all = Vec::new();
     for name in names {
-        let is_given = name.is_given;
+        if name.is_given {
+            // This one only has to be fine by itself. It has four more conditions after that.
+            let given = under_more(p, &name.fact, 4);
+            if matches!(reader.gives, Gives::Names) {
+                all.push(given);
+                continue;
+            }
+            for keyword in ["define ", "rewrite ", "induct "] {
+                let keyword = lit(&bytes(keyword.as_bytes()), &E);
+                let t = p.within(&call(s.then, &HOLE, &keyword), &given);
+                all.push(p.simplify(&t));
+            }
+            continue;
+        }
         let k = name.list;
-        let list = [&lists.functions, &lists.theorems, &lists.all][k];
-        let of = [of_functions, of_theorems, of_all][k];
+        let list = [&lists.functions, &lists.theorems][k];
+        let of = [of_functions, of_theorems][k];
         let item = call(LIST_ITEM, &V1, list);
         let plain = one(PLAIN_NUMBER, &V1);
         // What is known of this name.
-        let name_is_fine = one([NAMES_FINE_FUNCTION, NAMES_FINE_THEOREM, NAMES_FINE][k], &item);
+        let name_is_fine = one([NAMES_FINE_FUNCTION, NAMES_FINE_THEOREM][k], &item);
         let of = p.inst(of, &[(0, V1), (1, list.clone())]);
         let found = call(EQUAL, &call(LIST_LOOK_UP, &item, &one(LIST_TABLE_FOR, list)), &lit("1", &V1));
         let used = and(&plain, &item);
         // Only for marks does it matter that looking it up gives its number.
         let is_looked_up = name.conditions == 2;
-        let known_here = if is_given { item.clone() } else { used };
+        let known_here = used;
         let right = if is_looked_up { and(&found, &name_is_fine) } else { name_is_fine.clone() };
         let atoms: Vec<&Term> = parts.iter().chain([&found, &name_is_fine, &plain, &item]).collect();
         let is = |t: &Term| and(&all_parts, &and(&known_here, &and(t, &yes())));
         // It's fine, since all are.
-        let others = if is_given { all_parts.clone() } else { and(&all_parts, &plain) };
+        let others = and(&all_parts, &plain);
         let of = p.within(&and(&others, &HOLE), &of);
         let from = same_conditions(p, &is(&name_is_fine), &of.l, &atoms);
         let to = same_conditions(p, &of.r, &is(&yes()), &atoms);
@@ -611,7 +750,7 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
         let conditions = name.conditions;
         let name = p.inst(&name.fact, &[(0, item.clone()), (3, tables_for(s, &x))]);
         let name = p.simplify(&name);
-        let name = under_more(p, &name);
+        let name = under_more(p, &name, 2);
         let rest = |t: &Term| {
             // After its own conditions, one or two.
             let mut t = t.clone();
@@ -635,15 +774,7 @@ fn with_lists(p: &mut Prover, s: Strings, reader: &Reader, names: &[Name], known
         let t = p.trans(&t, &between);
         let t = p.trans(&t, &to);
         let t = p.simplify(&t);
-        if is_given && !matches!(reader.gives, Gives::Names(_)) {
-            for keyword in ["define ", "rewrite ", "induct "] {
-                let keyword = lit(&bytes(keyword.as_bytes()), &E);
-                let t = p.within(&call(s.then, &HOLE, &keyword), &t);
-                all.push(p.simplify(&t));
-            }
-        } else {
-            all.push(t);
-        }
+        all.push(t);
     }
     all
 }
@@ -681,7 +812,11 @@ const AT: &[(&str, &str, At, Option<u8>)] = &[
 type Row = (&'static str, &'static str, At, Option<u8>);
 
 /// Taking out what was put in, over a whole text that the printer writes.
-fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
+///
+/// Or something else about it.
+fn whole_text(
+    p: &mut Prover, s: Strings, reader: &Reader, commands: u32, about: About,
+) -> Thm {
     let is_marks = reader.gives == Gives::Marks;
     let state_at = |at: At| match at {
         At::Word => reader.at_word,
@@ -697,11 +832,13 @@ fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
         s.pair(z, &s.pair(given, &s.pair(rest, lists)))
     };
     let rows = |f: &dyn Fn(&str, Option<&Row>) -> Term| -> Vec<_> {
-        (0..1 << WIDTH).map(|n| format!("{n:0WIDTH$b}")).map(|key| {
-            let at = AT.iter().find(|(at, ..)| code(PRINTER, at) == key);
-            let t = f(&key, at);
+        // Everything else is like a mistake, so that the proof doesn't have to look at each.
+        let of_mistake = (MISTAKE.to_string(), f(MISTAKE, None));
+        AT.iter().map(|row| {
+            let key = code(PRINTER, row.0);
+            let t = f(&key, Some(row));
             (key, t)
-        }).collect()
+        }).chain([of_mistake]).collect()
     };
     let (z, given) = (part(&V0), part(&after(&V0)));
     let (rest, lists) = (part(&after(&after(&V0))), after(&after(&after(&V0))));
@@ -731,7 +868,7 @@ fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
     let at_word = |rest: &Term| lit(&format!("{FIRST_BIT}{}", reader.at_word), rest);
 
     // The `)` after a word stay as they are.
-    let copies_them = !matches!(reader.gives, Gives::Names(_));
+    let copies_them = !matches!(reader.gives, Gives::Names);
     for (go, is_reader, copies) in [
         (MARKS_PUT_IN, false, true), (reader.f, true, copies_them), (MARKS_MISSING, false, false),
     ] {
@@ -778,14 +915,18 @@ fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
     }
     // After a mistake, nothing comes any more.
     let nothing = p.define(|f| [E, call(f, &V0, &V1), call(f, &V0, &V1)]);
-    for f in [NAMED_RUN, RUN_ENDS] {
+    for f in [NAMED_RUN, RUN_ENDS].into_iter().chain((commands != 0).then_some(commands)) {
         p.both_rule(nothing, &E, &call(f, &V0, &lit(MISTAKE, &E)), &E, &[]);
     }
     // For each step: what has to be right, what comes out, and the next state.
     let number = call(REVAPP, &z, &E);
-    let of = lists_in(&lists);
+    let of = match about {
+        About::Lists(others) => lists_in(&(others.from)(&lists)),
+        _ => lists_in(&lists),
+    };
     let used = |list: &Term| and(&one(PLAIN_NUMBER, &number), &call(LIST_ITEM, &number, list));
     let has_name = call(LIST_ITEM, &given, &of.all);
+    let mut given_names = Vec::new();
     let (mut right, mut out, mut next) = (Vec::new(), Vec::new(), Vec::new());
     for (at, _, _, held_back) in AT {
         for b in ["0", "1"] {
@@ -800,9 +941,9 @@ fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
                 ("VarM", true) => one(PLAIN_NUMBER, &number),
                 ("CallM" | "RestCallM" | "EqnM", true) => used(&of.functions),
                 ("ThmM", true) => used(&of.theorems),
-                _ if gives => has_name.clone(),
                 _ => yes(),
             }));
+            given_names.push((key.clone(), if gives { one(NAMES_FINE, &has_name) } else { yes() }));
             // A mark for a number is held back until that is complete, and then all of it comes.
             let held_now = held_back.filter(|_| is_marks).map(|mark| {
                 lit(&bytes(&[mark]), &one(MARKS_OF_NUMBER, &number))
@@ -855,37 +996,110 @@ fn whole_text(p: &mut Prover, s: Strings, reader: &Reader) -> Thm {
         }
     }
     let mistake = lit(MISTAKE, &four(&E, &E, &E, &E));
+    if let About::OnlyMarks(plain) = about {
+        // For each mark, `missing` says if the name isn't there.
+        let gives: Vec<_> = right.iter().map(|(key, right)| {
+            (key.clone(), if *right == yes() { E } else { not(right) })
+        }).collect();
+        let (gives, next) = (p.table(&gives, &E), p.table(&next, &mistake));
+        let f = p.define(|f| {
+            let step = |b: &str| {
+                let key = lit(b, &V1);
+                app(&one(gives, &key), &call(f, &V0, &one(next, &key)))
+            };
+            [E, step("0"), step("1")]
+        });
+        let state = app(&put_state, &s.pair(&count, &all_lists));
+        let l = missing(&call(NAMED_RUN, &V0, &q), &state);
+        let r = missing(&call(COPY_MARKS, &V0, &plain(&q)), &state);
+        p.both_rule(nothing, &E, &call(COPY_MARKS, &V0, &lit(MISTAKE, &E)), &E, &[]);
+        let t = p.both(f, &V1, &l, &r, &[(1, 7)]);
+        let start = lit(&code(PRINTER, "Cmd"), &four(&E, &E, &lit("0", &E), &V1));
+        let t = p.inst(&t, &[(1, start)]);
+        return p.simplify(&t);
+    }
+    if let About::Lists(others) = about {
+        p.prove_rule(&and(&not(&not(&V0)), &V1), &and(&V0, &V1), &[(0, 1)]);
+        p.prove_rule(&not(&app(&V0, &V1)), &and(&not(&V0), &not(&V1)), &[(0, 1)]);
+        let once = |t: &Term| and(&V0, &and(&V1, t));
+        p.prove_rule(&once(&and(&V0, &V2)), &once(&V2), &[(0, 1)]);
+        let twice = |t: &Term| and(&V0, &and(&V1, &and(&V2, t)));
+        p.prove_rule(&twice(&and(&V0, &V3)), &twice(&V3), &[(0, 1)]);
+        // What is known, with another condition in between.
+        let swap = p.prove(&and(&V0, &and(&V1, &V2)), &and(&V1, &and(&V0, &V2)), &[(0, 1), (1, 1)]);
+        for t in others.known {
+            let (Tail::Call(_, has, both), Tail::Call(_, _, rest)) = (&t.l.tail, &t.r.tail) else {
+                unreachable!()
+            };
+            let mut swapped = |x: &Term| p.inst(&swap, &[(0, (**has).clone()), (1, V3), (2, x.clone())]);
+            let (from, to) = (swapped(both), swapped(rest));
+            let t2 = p.within(&and(&V3, &HOLE), t);
+            let t2 = p.trans(&from, &t2);
+            let to = p.sym(&to);
+            let t2 = p.trans(&t2, &to);
+            p.rule(t2);
+        }
+        let (right, next) = (p.table(&right, &yes()), p.table(&next, &mistake));
+        let f = p.define(|f| {
+            let step = |b: &str| {
+                let key = lit(b, &V1);
+                and(&one(right, &key), &call(f, &V0, &one(next, &key)))
+            };
+            [yes(), step("0"), step("1")]
+        });
+        let text = call(NAMED_RUN, &V0, &q);
+        let none = |lists: &Term| not(&missing(&text, &app(&put_state, &s.pair(&count, lists))));
+        let first = none(&(others.from)(&all_lists));
+        let l = and(&first, &and(&none(&(others.to)(&all_lists)), &yes()));
+        let t = p.both(f, &V1, &l, &and(&first, &yes()), &[(1, 7)]);
+        let start = lit(&code(PRINTER, "Cmd"), &four(&E, &E, &lit("0", &E), &V1));
+        let t = p.inst(&t, &[(1, start)]);
+        return p.simplify(&t);
+    }
     let (right, out, next) = (p.table(&right, &yes()), p.table(&out, &E), p.table(&next, &mistake));
+    let given = p.table(&given_names, &yes());
     let ends = |x: &Term| call(RUN_ENDS, x, &q);
     let fine = one(LISTS_ARE_FINE, &all_lists);
+    // There is a fine name for each command that is still to come.
+    let still_fine = |x: &Term, state: &Term| {
+        let at = |t: &Term| subst(t, &[(1, state.clone())]);
+        let names = s.pair(&at(&count), &lists_in(&at(&all_lists)).all);
+        call(NAMES_EACH_FINE, &call(commands, x, &at(&q)), &names)
+    };
     // It doesn't matter if something is said twice.
     let later = |t: &Term| and(&V0, &and(&V1, t));
     p.prove_rule(&later(&and(&V0, &V2)), &later(&V2), &[(0, 1)]);
     p.prove_rule(&later(&and(&V2, &and(&V0, &V3))), &later(&and(&V2, &V3)), &[(0, 1)]);
+    let later = |t: &Term| later(&and(&V2, &and(&V3, t)));
+    p.prove_rule(&later(&and(&V0, &V4)), &later(&V4), &[(0, 1)]);
     let f = p.define(|f| {
         let step = |b: &str| {
             let key = lit(b, &V1);
             let more = call(s.then, &call(f, &V0, &one(next, &key)), &one(out, &key));
-            and(&fine, &and(&one(right, &key), &more))
+            let later = still_fine(&V0, &one(next, &key));
+            and(&one(given, &key), &and(&later, &and(&fine, &and(&one(right, &key), &more))))
         };
         [and(&fine, &and(&ends(&E), &tagged(&E))), step("0"), step("1")]
     });
     let text = call(NAMED_RUN, &V0, &q);
     let is_right = not(&missing(&text, &app(&put_state, &s.pair(&count, &all_lists))));
-    let when = |t: &Term| and(&fine, &and(&is_right, &and(&ends(&V0), &tagged(t))));
+    let when = |t: &Term| {
+        let t = and(&fine, &and(&is_right, &and(&ends(&V0), &tagged(t))));
+        and(&still_fine(&V0, &V1), &t)
+    };
     p.prove_rule(&and(&not(&not(&V0)), &V1), &and(&V0, &V1), &[(0, 1)]);
     p.prove_rule(&not(&app(&V0, &V1)), &and(&not(&V0), &not(&V1)), &[(0, 1)]);
     let printed = put_in(&text, &app(&put_state, &s.pair(&count, &all_lists)));
     let l = when(&read(&printed, &app(&take_state, &reader.data(&tables_for(s, &all_lists)))));
     let r = when(&match reader.gives {
         Gives::Marks => app(&held, &text),
-        Gives::Names(gives) => {
+        Gives::Names => {
             let names = s.pair(&count, &lists_in(&all_lists).all);
-            call(NAMES_IN_ORDER, &call(gives, &V0, &q), &names)
+            call(NAMES_IN_ORDER, &call(commands, &V0, &q), &names)
         }
         Gives::Text => printed,
     });
-    let t = p.both(f, &V1, &l, &r, &[(1, 8)]);
+    let t = p.both(f, &V1, &l, &r, &[(1, 7)]);
     // At the start of a program, v0, whose lists are v1.
     let start = lit(&code(PRINTER, "Cmd"), &four(&E, &E, &lit("0", &E), &V1));
     let t = p.inst(&t, &[(1, start)]);

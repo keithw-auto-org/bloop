@@ -24,21 +24,21 @@ pub fn prove() -> Vec<Command> {
 }
 
 /// What `well_formed` says about a program, v0.
-struct WellFormed {
+pub struct WellFormed {
     /// Each of its parts, in order, and all together.
-    parts: Vec<Term>,
-    whole: Thm,
+    pub parts: Vec<Term>,
+    pub whole: Thm,
 }
 
 impl WellFormed {
     /// Something, if the program is well-formed.
-    fn when(&self, t: &Term) -> Term {
+    pub fn when(&self, t: &Term) -> Term {
         self.parts.iter().rfold(t.clone(), |t, part| and(part, &t))
     }
 
     /// If `and c a = and c b`, where c is about parts of this, a can be replaced by b in a term
     /// with a hole.
-    fn replace(&self, p: &mut Prover, c: &Term, a: &Term, b: &Term, same: &Thm, t: &Term) -> Thm {
+    pub fn replace(&self, p: &mut Prover, c: &Term, a: &Term, b: &Term, same: &Thm, t: &Term) -> Thm {
         let parts: Vec<&Term> = self.parts.iter().collect();
         let inside = inside_if(p, OR, c, a, b, same, &self.when(t));
         let fill = |x: &Term| self.when(&subst(t, &[(9, x.clone())]));
@@ -107,21 +107,22 @@ fn has_two_parts(p: &mut Prover, s: Strings) -> Thm {
 }
 
 /// The parts of a program, v0, and what is checked about it.
-struct Program {
-    names: Term,
-    rest: Term,
-    lists: Term,
+pub struct Program {
+    pub names: Term,
+    pub rest: Term,
+    pub lists: Term,
     /// What `print` writes.
-    text: Term,
-    ends: Term,
-    in_order: Term,
-    has_end: Term,
+    pub text: Term,
+    pub ends: Term,
+    pub in_order: Term,
+    pub each_fine: Term,
+    pub has_end: Term,
     /// The lists are fine, and no name is missing.
-    fine: [Term; 2],
+    pub fine: [Term; 2],
 }
 
 impl Program {
-    fn new(s: Strings) -> Program {
+    pub fn new(s: Strings) -> Program {
         let start = lit(CMD, &E);
         let of = |f: u32, x: &Term| call(f, x, &lit(START, &E));
         let (names, rest) = (of(NAMES_BEFORE_END, &V0), of(NAMES_AFTER_END, &V0));
@@ -130,17 +131,19 @@ impl Program {
         let marked = call(NAMED_RUN, &rest, &start);
         let state = lit("1111111000000", &lists);
         let commands = call(COPY_COMMANDS, &rest, &start);
+        let marks = call(COPY_MARKS, &rest, &start);
         Program {
             text: call(MARKS_PUT_IN, &marked, &state),
             ends: call(COPY_ENDS, &rest, &start),
             in_order: call(NAMES_IN_ORDER, &commands, &lit("0", &names)),
+            each_fine: call(NAMES_EACH_FINE, &commands, &lit("0", &names)),
             has_end: of(NAMES_AFTER_END, &app(&V0, &lit("1", &E))),
-            fine: [one(LISTS_ARE_FINE, &lists), not(&call(MARKS_MISSING, &marked, &state))],
+            fine: [one(LISTS_ARE_FINE, &lists), not(&call(MARKS_MISSING, &marks, &state))],
             names, rest, lists,
         }
     }
 
-    fn well_formed(&self, p: &mut Prover) -> WellFormed {
+    pub fn well_formed(&self, p: &mut Prover) -> WellFormed {
         let start = lit(CMD, &E);
         let kinds = call(NAMES_KINDS, &self.names, &lit(START, &E));
         let commands = call(COPY_COMMANDS, &self.rest, &start);
@@ -148,7 +151,7 @@ impl Program {
         let [fine, none_missing] = self.fine.clone();
         let parts = vec![
             self.ends.clone(), call(EQUAL, &kinds, &commands), bloop, self.has_end.clone(),
-            call(EQUAL, &self.in_order, &self.names), none_missing, fine,
+            call(EQUAL, &self.in_order, &self.names), self.each_fine.clone(), none_missing, fine,
         ];
         let (last, first) = parts.split_last().unwrap();
         let all = first.iter().rfold(last.clone(), |t, part| and(part, &t));
@@ -163,14 +166,16 @@ fn equations(p: &mut Prover, s: Strings) -> Vec<Thm> {
     let [same_end, same_commands] = p.with_local_rules(|p| same_way(p, gives));
     let structure = crate::structure::theorem(p, s);
     let lists = p.with_local_rules(|p| crate::list::theorems(p, s));
-    let of_text = [Gives::Marks, Gives::Names(gives), Gives::Text].map(|gives| {
-        marks::theorem(p, s, gives, &lists)
+    let of_text = [Gives::Marks, Gives::Names, Gives::Text].map(|reads| {
+        marks::theorem(p, s, reads, gives, &lists)
     });
+    let only_marks = marks::only_marks_matter(p, s);
     let program = Program::new(s);
     let well_formed = program.well_formed(p);
     // From here on, all of these are about the program, and in terms of what is checked.
     p.rule(same_end);
     p.rule(same_commands);
+    p.rule(only_marks);
     let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
     p.both_rule(f, &V1, &one(AFTER_CODE, &s.pair(&V0, &V1)), &V1, &[]);
     p.prove_rule(&one(TAIL, &and(&V0, &tagged(&V1))), &and(&V0, &V1), &[(0, 1)]);
@@ -206,7 +211,7 @@ fn equations(p: &mut Prover, s: Strings) -> Vec<Thm> {
         let t = p.trans(&from, t);
         (c, l, r, p.trans(&t, &to))
     };
-    let [taken_out, given, tokens] = of_text.map(|t| grouped(p, &t, 3));
+    let [taken_out, given, tokens] = of_text.map(|t| grouped(p, &t, 4));
     let (ends, rest, read, structure) = grouped(p, &structure, 1);
     let structure = p.sym(&structure);
     let (has_end, both, whole, two_parts) = grouped(p, &two_parts, 1);
@@ -260,12 +265,11 @@ fn equations(p: &mut Prover, s: Strings) -> Vec<Thm> {
     vec![undone, tokenized]
 }
 
-/// `print` and the functions that copy bits go through a program in the same way. The printer
-/// also has how many calls end with a term, which is what `plain` leaves out of its stack,
-/// and if a call comes right after some bits.
+/// The printer's stack as the functions that copy bits have it. They don't know how many calls
+/// end with a term, and if a call comes right after some bits.
 ///
-/// This gives that both end properly, and that both see the same commands that give names.
-fn same_way(p: &mut Prover, gives: u32) -> [Thm; 2] {
+/// This gives a function for that, and adds rules for what happens when something is dropped.
+pub fn plain_stack(p: &mut Prover) -> impl Fn(&Term) -> Term + use<> {
     // The state: the first bits of what is on the stack, or in its data. For `How`, that is
     // kept, since the printer sees it as a mistake.
     let mut states: Vec<String> = vec!["leave out".into(), "keep".into()];
@@ -305,7 +309,8 @@ fn same_way(p: &mut Prover, gives: u32) -> [Thm; 2] {
         };
         [E, step("0"), step("1")]
     });
-    let plain = |x: &Term, state: &str| call(plain, x, &lit(&id(state), &E));
+    let function = plain;
+    let plain = |x: &Term, state: &str| call(function, x, &lit(&id(state), &E));
 
     // Dropping something is the same with and without that.
     let f = p.define(|f| [E, plain(&V0, ""), call(f, &V0, &V1)]);
@@ -315,9 +320,16 @@ fn same_way(p: &mut Prover, gives: u32) -> [Thm; 2] {
     p.prove_rule(&plain(&command(&V0), ""), &command(&plain(&V0, "keep")), &[(0, 8)]);
     let then = |x: &Term| one(THEN_EQUATION, x);
     p.prove_rule(&plain(&then(&V0), ""), &then(&plain(&V0, "keep")), &[(0, 1)]);
+    let start = lit(&id(""), &E);
+    move |x| call(function, x, &start)
+}
 
+/// `print` and the functions that copy bits go through a program in the same way: both end
+/// properly, and both see the same commands that give names.
+fn same_way(p: &mut Prover, gives: u32) -> [Thm; 2] {
+    let plain = plain_stack(p);
     [(RUN_ENDS, COPY_ENDS), (gives, COPY_COMMANDS)].map(|(f, copies)| {
-        let t = p.induct(f, &V1, &call(copies, &V0, &plain(&V1, "")), &[(1, 7)]);
+        let t = p.induct(f, &V1, &call(copies, &V0, &plain(&V1)), &[(1, 7)]);
         let start = lit(&format!("{}0", code(PRINTER, "Cmd")), &E);
         let t = p.inst(&t, &[(1, start)]);
         p.simplify(&t)

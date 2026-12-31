@@ -38,6 +38,5 @@ fn the_theorems() {
     };
     let functions = fine(NAMES_ALL_FUNCTIONS, NAMES_FINE_FUNCTION);
     let theorems = fine(NAMES_ALL_THEOREMS, NAMES_FINE_THEOREM);
-    let either = fine(NAMES_ALL, NAMES_FINE);
-    assert_eq!(stated, [item, look_up, comes_back, functions, theorems, either].map(|(l, r)| (show(&l), show(&r))));
+    assert_eq!(stated, [item, look_up, comes_back, functions, theorems].map(|(l, r)| (show(&l), show(&r))));
 }

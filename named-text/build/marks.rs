@@ -29,7 +29,8 @@ impl Marks {
         call(self.put_in, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
     }
 
-    /// Something for each mark that there is no name for, or whose number has zeros at its end.
+    /// Something for each number of a function or theorem that there is no name for, and for each
+    /// number that has zeros at its end.
     pub fn missing(&self, text: Term, lists: Term) -> Term {
         call(self.missing, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
     }
@@ -94,7 +95,6 @@ pub fn generate(
     }, |_| E);
     let missing = h.by_characters(d, 3, |state, c| {
         let out = match (state, c) {
-            (TEXT, Some(GIVEN)) => not(next_given()),
             (TEXT, _) => E,
             (IN_NUMBER, Some(END)) => not(one(lists.plain, numeral())),
             (_, Some(END)) => not(and(one(lists.plain, numeral()), name(state))),

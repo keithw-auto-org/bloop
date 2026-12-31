@@ -26,12 +26,14 @@ fn first(x: &Term) -> Term {
 pub fn prove() -> Vec<Command> {
     let mut p = Prover::new(bloop_named_text::definitions());
     let strings = Strings::new(&mut p);
-    theorems(&mut p, strings).iter().for_each(|t| p.qed(t));
+    theorems(&mut p, strings).iter().take(5).for_each(|t| p.qed(t));
     p.finish(bloop_named_text::definitions().len()).program
 }
 
 /// What is proved about lists and tables: that `item` is right, that `look_up` is, that numbers
-/// come back, and that each name is fine if all are, for functions, theorems, and either.
+/// come back, and that each name is fine if all are, for functions and theorems.
+///
+/// The last one is for other proofs: how many bits `each` gives at least if there is an item.
 pub fn theorems(p: &mut Prover, strings: Strings) -> Vec<Thm> {
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
     let bits = |n: usize, width: usize| format!("{n:0width$b}");
@@ -104,10 +106,11 @@ pub fn theorems(p: &mut Prover, strings: Strings) -> Vec<Thm> {
     let item = [&item_is_nth, &found, &counted, &bits];
     let back = numbers_come_back(p, strings, among, item);
     let mut all = vec![item_is_nth.clone(), look_up, back];
-    for (names, fine) in [(NAMES_ALL_FUNCTIONS, NAMES_FINE_FUNCTION), (NAMES_ALL_THEOREMS, NAMES_FINE_THEOREM), (NAMES_ALL, NAMES_FINE)] {
+    for (names, fine) in [(NAMES_ALL_FUNCTIONS, NAMES_FINE_FUNCTION), (NAMES_ALL_THEOREMS, NAMES_FINE_THEOREM)] {
         let t = each_item_is_fine(p, names, fine, &item_is_nth, &bits);
         all.push(t);
     }
+    all.push(bits);
     all
 }
 
@@ -324,7 +327,7 @@ fn different(p: &mut Prover, s: Strings) -> (u32, Thm) {
 /// Counting to a number gives that number, if it has no zeros at its end.
 ///
 /// This gives the function that adds a number and as many as something has bits.
-fn counting(p: &mut Prover, s: Strings) -> (u32, Thm) {
+pub fn counting(p: &mut Prover, s: Strings) -> (u32, Thm) {
     // v1 plus as many as v0 has bits.
     let add = p.define(|f| {
         let more = call(f, &V0, &one(SUCC, &V1));
