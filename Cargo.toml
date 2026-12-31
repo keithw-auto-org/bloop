@@ -12,3 +12,8 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 0
+
+# The evaluator is one large loop. This makes it about a fifth faster, since the compiler sees
+# all of the crate at once.
+[profile.release.package.bloop]
+codegen-units = 1

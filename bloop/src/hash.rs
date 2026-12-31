@@ -130,12 +130,11 @@ fn hash(item: &impl Hash) -> u32 {
     hasher.finish() as u32
 }
 
-/// How often some keys were seen lately, without having them. Two keys can share a count,
-/// so one may be too high.
+/// How often some keys were seen lately, without having them. Each place has part of a key's
+/// hash, and how often that was seen since another key took the place.
 #[derive(Clone)]
 pub struct Counts {
-    counts: Vec<u8>,
-    seen: usize,
+    places: Vec<u32>,
 }
 
 impl Default for Counts {
@@ -145,26 +144,24 @@ impl Default for Counts {
 }
 
 impl Counts {
-    /// How many counts there are, which is a power of two.
+    /// How many places there are, which is a power of two.
     const SIZE: usize = 1 << 16;
 
     pub fn new() -> Counts {
-        Counts { counts: vec![0; Counts::SIZE], seen: 0 }
+        Counts { places: vec![0; Counts::SIZE] }
     }
 
     /// Counts a key once more, and gives its count.
     pub fn see(&mut self, key: &impl Hash) -> u8 {
-        // Start again now and then. Otherwise all counts would get high in time.
-        self.seen += 1;
-        if self.seen > 4 * Counts::SIZE {
-            *self = Counts::new();
-        }
         let mut mixer = Mixer::default();
         key.hash(&mut mixer);
-        // The highest bits depend on all others.
-        let count = &mut self.counts[(mixer.finish() >> 48) as usize % Counts::SIZE];
-        *count = count.saturating_add(1);
-        *count
+        // The highest bits depend on all others: 16 for the place, and 24 to tell keys apart.
+        let hash = mixer.finish();
+        let place = &mut self.places[(hash >> 48) as usize % Counts::SIZE];
+        let tag = (hash >> 24) as u32 & 0xff_ffff;
+        let count = if *place >> 8 == tag { (*place as u8).saturating_add(1) } else { 1 };
+        *place = tag << 8 | u32::from(count);
+        count
     }
 }
 
