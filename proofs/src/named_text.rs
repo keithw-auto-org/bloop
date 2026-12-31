@@ -113,7 +113,7 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let past = p.table(&rows(&|key, is| if is { call_of(&V0) } else { lit(key, &V0) }), &E);
     let pad = p.table(&rows(&|_, is| if is { lit("0", &E) } else { E }), &E);
     let past = |q: &Term| one(past, q);
-    for f in [WAITING, AT_COMMAND] {
+    for f in [WAITING, AT_COMMAND, THEN_EQUATION] {
         let below = one(f, &V0);
         p.prove_rule(&past(&below), &below, &[(0, 7)]);
         p.prove_rule(&one(pad, &below), &E, &[(0, 7)]);
@@ -158,7 +158,8 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let bloop = one(bloop_raw_text::LAYER.well_formed, &one(NAMED_LOWER, &V0));
     let whole = {
         let has_end = after_names(&app(&V0, &lit("1", &E)));
-        let good = call(NAMES_GOOD, &names, &lit("00", &E));
+        let in_order = call(NAMES_IN_ORDER, &commands, &lit("0", &names));
+        let good = call(EQUAL, &in_order, &names);
         // There is a name for each number, and all lists of names are fine.
         let marked = call(NAMED_RUN, &after_names(&V0), &lit(CMD, &E));
         let of = |f: u32| one(f, &names);

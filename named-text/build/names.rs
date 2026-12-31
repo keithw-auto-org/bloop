@@ -30,8 +30,8 @@ pub struct Names {
     spell: u32,
     default: u32,
     kinds: u32,
-    good: u32,
     lists_are_fine: u32,
+    in_order: u32,
 }
 
 impl Names {
@@ -74,9 +74,9 @@ impl Names {
         one(self.lists_are_fine, lists)
     }
 
-    /// Whether these are names that can be written.
-    pub fn good(&self, names: Term) -> Term {
-        call(self.good, names, lit("00", E))
+    /// The list of names number 0, 1, and so on, one for each bit of x.
+    pub fn in_order(&self, x: Term, names: Term) -> Term {
+        call(self.in_order, x, lit("0", names))
     }
 }
 
@@ -235,10 +235,7 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         d.define(E, call(kinds, lit("0", V0), lit(&start, E)), call(kinds, lit("1", V0), lit(&start, E)))
     };
 
-    // Whether these are names, each with a kind and one or more characters that a name can
-    // have. The state: how many characters there were, up to two, and then a 1 for each bit
-    // that is left of a group.
-    let kind = d.table(7, E, |key| if key == seven('f') || key == seven('t') { lit("1", E) } else { E });
+    // Whether a name can have a character.
     let allowed = d.table(7, E, |key| {
         let byte = (0..7).fold(0u8, |n, i| n | u8::from(key.as_bytes()[i] == b'1') << i);
         if byte.is_ascii_graphic() && !b"()#@".contains(&byte) { lit("1", E) } else { E }
@@ -273,6 +270,15 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         });
         d.unary(|x| call(all, one(l.each, x.clone()), x))
     });
+    // A list of names, one after the other. p has the number of the next one, and the names.
+    let in_order = d.define_rec(|n| {
+        let go = || {
+            let (number, names) = (|| part(V1), || after(V1));
+            let item = append(call(grouped, l.item(number(), names()), E), lit("00000000", E));
+            append(item, call(n, V0, pair(one(SUCC, number()), names())))
+        };
+        [E, go(), go()]
+    });
     let lists_are_fine = d.unary(|x| {
         let (functions, theorems) = (|| part(after(x.clone())), || after(after(x.clone())));
         let different = |list| one(l.all_different, list);
@@ -280,32 +286,8 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         let last = and(fine(1, theorems()), fine(2, part(x.clone())));
         and(different(functions()), and(different(theorems()), and(fine(0, functions()), last)))
     });
-    let zeros = d.table(7, E, |key| if key == "0000000" { lit("1", E) } else { E });
-    let good = d.define_rec(|n| {
-        let left = || tails(2, V1);
-        let first = || starts("0", V1);
-        let second = || and(starts("1", V1), starts("0", one(TAIL, V1)));
-        let third = || starts("1", one(TAIL, V1));
-        let go = |b: &str| {
-            let keep = |t: Term| append(or(and(first(), lit("00", E)), or(and(second(), lit("10", E)), lit("11", E))), t);
-            let state = if b == "1" {
-                let after = or(and(first(), lit("10", E)), lit("11", E));
-                choose(left(), keep(one(TAIL, left())), append(after, lit("1111111", E)))
-            } else {
-                // The end of a name, whose bits don't matter for what comes next.
-                choose(left(), keep(one(TAIL, left())), lit("001111111", E))
-            };
-            let ok = if b == "1" {
-                or(and(first(), one(kind, V0)), and(not(first()), one(allowed, V0)))
-            } else {
-                and(third(), one(zeros, V0))
-            };
-            and(or(left(), ok), call(n, V0, state))
-        };
-        [first(), go("0"), go("1")]
-    });
     let names = Names {
-        before_end, after_end, functions, theorems, spell, default, kinds, good, lists_are_fine,
+        before_end, after_end, functions, theorems, spell, default, kinds, lists_are_fine, in_order,
     };
     let functions = vec![
         ("NAMES_BEFORE_END", before_end), ("NAMES_AFTER_END", after_end),
@@ -313,7 +295,7 @@ pub fn generate(d: &mut Defs, h: &Helpers, l: &Lists) -> (Names, Vec<(&'static s
         ("NAMES_GROUPED", grouped), ("NAMES_DEFAULT", default), ("NAMES_KINDS", kinds), ("NAMES_ALLOWED", allowed), ("NAMES_CHARACTERS", characters), ("NAMES_IS_CHARACTER", is_character),
         ("NAMES_ALL_FUNCTIONS", all_fine[0]), ("NAMES_ALL_THEOREMS", all_fine[1]),
         ("NAMES_ALL", all_fine[2]), ("NAMES_FINE_FUNCTION", fine[0]),
-        ("NAMES_FINE_THEOREM", fine[1]), ("NAMES_FINE", fine[2]), ("LISTS_ARE_FINE", lists_are_fine), ("NAMES_GOOD", good),
+        ("NAMES_FINE_THEOREM", fine[1]), ("NAMES_FINE", fine[2]), ("LISTS_ARE_FINE", lists_are_fine), ("NAMES_IN_ORDER", in_order),
     ];
     (names, functions)
 }

@@ -13,9 +13,9 @@ use bloop_prove::*;
 #[derive(Clone, Copy)]
 pub struct Numerals {
     /// p is at most nine ones.
-    digit: u32,
+    pub(crate) digit: u32,
     /// Every digit of D is one, given that p of the first were already read.
-    valid: u32,
+    pub(crate) valid: u32,
     /// The numeral with D’s value, all of it.
     pub(crate) value: u32,
     pub(super) s: Strings,

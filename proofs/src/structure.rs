@@ -24,6 +24,7 @@ const AT: &[(&str, &[&str], &str)] = &[
     ("RestBit", &["Rest"], "01"), ("RestParen", &["Rest"], "11"),
     ("VarM", &["Bits", "Space"], ""), ("VarD", &["Bits", "Space"], "1"),
     ("CallM", &["Bits", "Space"], ""), ("CallD", &["Bits", "Space"], "1"),
+    ("RestCallM", &["Bits", "Space"], ""), ("RestCallD", &["Bits", "Space"], "1"),
     ("EqnM", &["Bits", "Case"], ""), ("EqnD", &["Bits", "Case"], "1"),
     ("ThmM", &["Bits", "Space"], ""), ("ThmD", &["Bits", "Space"], "1"),
     ("Fact", &["Fact"], ""), ("Eqn", &["Eqn"], ""), ("Case", &["Case"], ""), ("Case1", &["Case"], "1"),
@@ -41,11 +42,17 @@ pub fn prove() -> Vec<Command> {
     let mut p = Prover::new(definitions.clone());
     let s = Strings::new(&mut p);
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
-    structure(&mut p, s);
+    let t = theorem(&mut p, s);
+    p.qed(&t);
     p.finish(definitions.len()).program
 }
 
-fn structure(p: &mut Prover, s: Strings) {
+/// For a program that ends properly, reading what is written gives that program.
+pub fn theorem(p: &mut Prover, s: Strings) -> Thm {
+    p.with_local_rules(|p| structure(p, s))
+}
+
+fn structure(p: &mut Prover, s: Strings) -> Thm {
     // The parser's stack for the printer's. v1 is how much was read of something on that: up to
     // 7 bits of what it is, and then its data.
     let sigma = {
@@ -140,7 +147,7 @@ fn structure(p: &mut Prover, s: Strings) {
     let printer = |at: &str, rest: &Term| lit(&code(PRINTER, at), rest);
     let parser = |at: &str, rest: &Term| lit(&code(PARSER, at), rest);
     // v1 is the data of what is on top and what is below, and v2 what the parser has below.
-    for (at, then, bit, splits) in [("Fact", "Term", "0", 3), ("Fact", "Eqn", "1", 1), ("How", "Eqn", "0", 1)] {
+    for (at, then, bit, splits) in [("Fact", "Term", "0", 3), ("Fact", "Eqn", "1", 1)] {
         let q = printer(then, &V1);
         let when = |t: &Term| and(&ends(&V0, &q), &tagged(t));
         let l = when(&read(&run(&V0, &q), &parser(at, &V2)));
@@ -148,6 +155,15 @@ fn structure(p: &mut Prover, s: Strings) {
         let t = p.prove(&l, &r, &[(0, splits)]);
         p.rule(t);
     }
+    // The equation of a rewrite, which has its own state if no call ends there.
+    let q = one(THEN_EQUATION, &V1);
+    p.prove_rule(&one(behind, &q), &E, &[(1, 1)]);
+    let when = |t: &Term| and(&ends(&V0, &q), &tagged(t));
+    let l = when(&read(&run(&V0, &q), &parser("How", &lit("0", &in_data(&V1)))));
+    let r = when(&lit("0", &read(&run(&V0, &q), &one(top, &q))));
+    let t = p.prove(&l, &r, &[(1, 1), (0, 1)]);
+    p.rule(t);
+
     // After a rewrite without an equation, that only shows when the next command starts.
     let q = one(AT_COMMAND, &V1);
     let when = |t: &Term| and(&ends(&V0, &q), &tagged(t));
@@ -188,6 +204,5 @@ fn structure(p: &mut Prover, s: Strings) {
     let r = when(&read(&run(&V0, &V1), &one(top, &V1)));
     let t = p.both(f, &V1, &l, &r, &[(1, 8)]);
     let t = p.inst(&t, &[(1, printer("Cmd", &lit("0", &E)))]);
-    let t = p.simplify(&t);
-    p.qed(&t);
+    p.simplify(&t)
 }

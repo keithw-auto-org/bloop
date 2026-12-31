@@ -134,7 +134,7 @@ fn step(at: &str, c: Option<u8>) -> Step {
 }
 
 /// Where the function is that collects the names: at the start of a word, in one that doesn't
-/// matter, in a keyword that has a name after it, before the two characters that a name starts
+/// matter, in bits, in a keyword that has a name after it, before the two characters that a name starts
 /// with, and in the rest of it.
 const AT_WORD: &str = "000";
 const OTHER: &str = "001";
@@ -142,6 +142,7 @@ const KEYWORD: &str = "010";
 const BEFORE: &str = "011";
 const DOT: &str = "100";
 const NAME: &str = "101";
+const BITS: &str = "110";
 
 /// Adds `tokenize` and the parser, and gives the numbers of the functions with names.
 pub fn generate(
@@ -163,8 +164,10 @@ pub fn generate(
         let to = |out: Term, state| (out, lit(state, E));
         match (state, c.unwrap_or(0)) {
             (AT_WORD, b'd' | b'r' | b'i') => to(E, KEYWORD),
-            (AT_WORD | OTHER, b' ') => to(E, AT_WORD),
-            (AT_WORD | OTHER, _) => to(E, OTHER),
+            // What comes after bits and a dot is like a word.
+            (AT_WORD | OTHER | BITS, b' ') | (BITS, b'.') => to(E, AT_WORD),
+            (AT_WORD | BITS, b'0' | b'1') => to(E, BITS),
+            (AT_WORD | OTHER | BITS, _) => to(E, OTHER),
             (KEYWORD, b' ') => to(E, BEFORE),
             (KEYWORD, _) => to(E, KEYWORD),
             (BEFORE, _) => to(group(), DOT),
@@ -174,7 +177,8 @@ pub fn generate(
             _ => to(E, OTHER),
         }
     }, |_| E);
-    let given = |x: Term| call(given, x, lit(&format!("{FIRST_BIT}{AT_WORD}"), E));
+    let given_from = given;
+    let given = |x: Term| call(given_from, x, lit(&format!("{FIRST_BIT}{AT_WORD}"), E));
 
     let read = h.by_characters(
         d, WIDTH,
@@ -188,5 +192,5 @@ pub fn generate(
     let program = call(read, marks.take_out(V0, tables), lit(&format!("{FIRST_BIT}{}", stack(&["Cmd"])), E));
     let parse_with = d.define(E, E, append(V1, lit(END, program)));
     let parse = d.unary(|x| call(parse_with, lit("1", x.clone()), given(x)));
-    vec![("NAMED_TOKENIZE", tokenize), ("NAMED_READ", read), ("NAMED_PARSE", parse)]
+    vec![("NAMES_GIVEN", given_from), ("NAMED_TOKENS", tokens), ("NAMED_TOKENIZE", tokenize), ("NAMED_READ", read), ("NAMED_PARSE", parse)]
 }

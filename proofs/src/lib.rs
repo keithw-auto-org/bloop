@@ -4,6 +4,7 @@
 pub mod list;
 pub mod marks;
 pub mod named_text;
+pub mod parsing;
 pub mod raw_text;
 pub mod structure;
 mod strings;

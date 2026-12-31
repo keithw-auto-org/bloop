@@ -14,8 +14,8 @@ pub const PRINTER: &[&str] = &[
     // Whether a call has parentheses, at the start of a term or after some bits.
     "Paren", "RestParen",
     // An index, and one that has another bit. It's that of a variable, a function that is
-    // called, one whose equation is meant, or a theorem.
-    "VarM", "VarD", "CallM", "CallD", "EqnM", "EqnD", "ThmM", "ThmD",
+    // called, or called right after some bits, one whose equation is meant, or a theorem.
+    "VarM", "VarD", "CallM", "CallD", "RestCallM", "RestCallD", "EqnM", "EqnD", "ThmM", "ThmD",
     "Fact", "Eqn", "Case", "Case1", "PathS", "PathS0", "PathS1", "Path", "Path0", "Path1", "How",
 ];
 

@@ -51,6 +51,8 @@ struct Printer {
     command: u32,
     /// What is below something, if no call ends with that.
     no_data: u32,
+    /// `Eqn` instead of something, if no call ends with that.
+    equation: u32,
 }
 
 /// What can wait on the stack until what is above it ends.
@@ -100,7 +102,8 @@ impl Printer {
                     ("Paren", false) => (b"", ""),
                     (_, false) => (b".", ""),
                 };
-                let next = stack(&["CallM", "Term"]) + &code(PRINTER, "Term") + more;
+                let index = if (at, b) == ("RestParen", false) { "RestCallM" } else { "CallM" };
+                let next = stack(&[index, "Term"]) + &code(PRINTER, "Term") + more;
                 Rule { text: lit(&bytes(&[text, &[CALL]].concat()), E), next: lit(&next, V0) }
             }
             // Facts and equations.
@@ -122,7 +125,7 @@ impl Printer {
                     // Only another command can come after this, and no call ends with it.
                     Rule { text: E, next: one(self.command, one(self.no_data, V0)) }
                 } else {
-                    becomes(b"", &[], "Eqn")
+                    Rule { text: E, next: one(self.equation, V0) }
                 }
             }
             // An index: whether another bit comes, that bit, and the end of it.
@@ -141,10 +144,11 @@ impl Printer {
 }
 
 /// What the functions that only copy bits do. They don't have to know how many calls end with a
-/// term. Without the bit for parentheses, a call comes right away.
+/// term, or if a call comes right after bits. Without the bit for parentheses, one comes right
+/// away.
 fn copies(p: &Printer, at: &str, b: bool, has_flags: bool) -> Rule {
     let mut rule = match at {
-        "Paren" | "RestParen" => p.rule(at, false),
+        "Paren" | "RestParen" => p.rule("Paren", false),
         "Term1" | "Rest1" if b && !has_flags => p.rule("Paren", false),
         _ => p.rule(at, b),
     };
@@ -166,7 +170,9 @@ pub fn generate(
         if key == code(PRINTER, "Cmd") { lit(key, V0) } else { lit(MISTAKE, E) }
     });
     let no_data = d.define(E, V0, E);
-    let p = Printer { close, past, waiting, command, no_data };
+    let mistake_now = || lit(MISTAKE, E);
+    let equation = d.define(mistake_now(), lit(&stack(&["Eqn"]), V0), mistake_now());
+    let p = Printer { close, past, waiting, command, no_data, equation };
     // A table for a rule, and a function that follows it.
     let mut tables = Vec::new();
     let mut follow = |rule: &dyn Fn(&str, bool) -> Rule, writes: bool, end: Option<(String, Term, Term)>| {
@@ -196,7 +202,7 @@ pub fn generate(
     // The first pass of `print`.
     let run = follow(&|at, b| p.rule(at, b), true, None);
     // Whether that goes through a whole program.
-    let is_whole = || Some((stack(&["Cmd"]), lit("1", E), E));
+    let is_whole = || Some((code(PRINTER, "Cmd"), lit("1", E), E));
     let run_ends = follow(&|at, b| p.rule(at, b), false, is_whole());
     // What copies bits.
     let copy = |change: &'static dyn Fn(&str, bool) -> &'static str, has_flags: bool| {
@@ -257,20 +263,24 @@ pub fn generate(
         // The program ends properly, its names fit its commands, and it stands for a Bloop
         // program. And the names are fine, and there is one for each number that is used.
         let ends = call(copy_ends, names.rest(x.clone()), start());
-        let commands = call(copy_commands, names.rest(x.clone()), start());
-        let fit = call(EQUAL, names.kinds(all()), commands);
-        let whole = and(has_end, and(names.good(all()), and(not(missing), fine)));
+        let commands = || call(copy_commands, names.rest(x.clone()), start());
+        let fit = call(EQUAL, names.kinds(all()), commands());
+        // Writing the names one after the other gives the list.
+        let in_order = call(EQUAL, names.in_order(commands(), all()), all());
+        let whole = and(has_end, and(in_order, and(not(missing), fine)));
         let is_bloop = one(BLOOP_WELL_FORMED, one(lower, x.clone()));
         and(ends, and(fit, and(is_bloop, whole)))
     });
     // Those of `copy_plain`: after `run` and `copy_lower`, it's the third one that writes.
     let (plain_say, plain_next) = tables[2];
     let (run_say, run_next) = tables[0];
+    let (commands_say, _) = tables[5];
     let functions = vec![
         ("COPY_LOWER", copy_lower), ("COPY_PLAIN", copy_plain), ("COPY_FLAGGED", copy_flagged),
-        ("COPY_PLAIN_SAY", plain_say), ("COPY_PLAIN_NEXT", plain_next), ("COPY_KINDS", copy_kinds), ("COPY_COMMANDS", copy_commands), ("COPY_ENDS", copy_ends),
+        ("COPY_PLAIN_SAY", plain_say), ("COPY_PLAIN_NEXT", plain_next), ("COPY_KINDS", copy_kinds), ("COPY_COMMANDS", copy_commands),
+        ("COPY_COMMANDS_SAY", commands_say), ("COPY_ENDS", copy_ends),
         ("WAITING", waiting), ("AT_COMMAND", command), ("PAST", past), ("CLOSE", close),
-        ("NO_DATA", no_data), ("RUN_SAY", run_say), ("RUN_NEXT", run_next), ("NAMED_RUN", run), ("RUN_ENDS", run_ends), ("NAMED_PRINT", print), ("NAMED_LOWER", lower),
+        ("NO_DATA", no_data), ("THEN_EQUATION", equation), ("RUN_SAY", run_say), ("RUN_NEXT", run_next), ("NAMED_RUN", run), ("RUN_ENDS", run_ends), ("NAMED_PRINT", print), ("NAMED_LOWER", lower),
         ("NAMED_CANONICALIZE", canonicalize), ("NAMED_LIFT", lift), ("NAMED_WELL_FORMED", well_formed),
     ];
     functions

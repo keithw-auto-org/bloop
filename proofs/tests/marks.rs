@@ -7,10 +7,10 @@ use bloop_raw_text::functions::{APPEND, CODE, UNPAIR};
 const AND: u32 = 0;
 const NOT: u32 = 54;
 
-/// The first pass of `parse` undoes the second one of `print`, if a program ends properly and
+/// What three functions do with the text that `print` writes, if a program ends properly and
 /// nothing is wrong with its names and numbers.
 #[test]
-fn names_come_through() {
+fn text_that_is_printed() {
     let program = bloop_proofs::marks::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
@@ -34,5 +34,15 @@ fn names_come_through() {
     let text = call(MARKS_PUT_IN, &marked, &state);
     let [functions, theorems] = [part(&after(&lists)), after(&after(&lists))].map(|list| one(LIST_TABLE_FOR, &list));
     let taken_out = call(MARKS_TAKE_OUT, &text, &lit("1111111000000", &pair(&functions, &theorems)));
-    assert_eq!(stated, [(show(&when(&taken_out)), show(&when(&marked)))]);
+    assert_eq!(stated.len(), 3);
+    // The first pass of `parse` takes out the names that the second one of `print` puts in.
+    assert_eq!(stated[0], (show(&when(&taken_out)), show(&when(&marked))));
+    // The names that are given come out in order. Which commands give one is said by a function
+    // of the proof's own, so this only looks at the start.
+    let given = call(NAMES_GIVEN, &text, &lit("11111110000", &E));
+    assert_eq!(stated[1].0, show(&when(&given)));
+    assert!(stated[1].1.contains(&format!("f{NAMES_IN_ORDER} ")));
+    // And `tokenize` leaves the text as it is.
+    let tokens = call(NAMED_TOKENS, &text, &lit("1111111000", &E));
+    assert_eq!(stated[2], (show(&when(&tokens)), show(&when(&text))));
 }
