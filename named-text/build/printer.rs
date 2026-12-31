@@ -12,7 +12,6 @@
 use crate::decimal::*;
 use crate::define::*;
 use crate::helpers::*;
-use crate::list::Lists;
 use crate::marks::Marks;
 use crate::names::{END, Names};
 use bloop_raw_text::LAYER as RAW_TEXT;
@@ -155,7 +154,7 @@ fn copies(p: &Printer, at: &str, b: bool, has_flags: bool) -> Rule {
 
 /// Adds these functions, and gives the numbers of those that have names.
 pub fn generate(
-    d: &mut Defs, names: &Names, library: &Lists, marks: &Marks,
+    d: &mut Defs, names: &Names, marks: &Marks,
 ) -> Vec<(&'static str, u32)> {
     let close = d.define_rec(|n| [E, E, lit(&ascii(") "), one(n, V0))]);
     let past = d.define_rec(|n| [E, V0, one(n, V0)]);
@@ -230,14 +229,14 @@ pub fn generate(
     let copy_commands = follow(&|at, b| commands(&p, at, b), true, None);
     let copy_ends = follow(&|at, b| copies(&p, at, b, true), false, is_whole());
 
-    // The functions of the layer. `print` needs the names that are left to give, up to `END`,
-    // and then those of all functions and theorems, as a pair.
+    // The functions of the layer. `print` needs all names, and then those of functions and those
+    // of theorems.
     let start = || lit(&stack(&["Cmd"]), E);
     let marked = |x: Term| call(run, names.rest(x), start());
     let lists = |x: Term| {
         let all = || names.names(x.clone());
         let both = pair(names.of_functions(all()), names.of_theorems(all()));
-        append(all(), lit(END, both))
+        pair(all(), both)
     };
     let print = d.unary(|x| marks.put_in(marked(x.clone()), lists(x)));
     let lower = d.unary(|x| call(copy_lower, names.rest(x), start()));
@@ -251,8 +250,8 @@ pub fn generate(
     });
     let well_formed = d.unary(|x| {
         let all = || names.names(x.clone());
-        let different = |list| one(library.all_different, list);
-        let fine = and(different(names.of_functions(all())), different(names.of_theorems(all())));
+        let fine = names.lists_are_fine(lists(x.clone()));
+        let missing = marks.missing(marked(x.clone()), lists(x.clone()));
         // There has to be an end of the names. If so, something is after it here.
         let has_end = names.rest(append(x.clone(), lit("1", E)));
         // The program ends properly, its names fit its commands, and it stands for a Bloop
@@ -260,7 +259,7 @@ pub fn generate(
         let ends = call(copy_ends, names.rest(x.clone()), start());
         let commands = call(copy_commands, names.rest(x.clone()), start());
         let fit = call(EQUAL, names.kinds(all()), commands);
-        let whole = and(has_end, and(names.good(all()), and(not(marks.missing(marked(x.clone()), lists(x.clone()))), fine)));
+        let whole = and(has_end, and(names.good(all()), and(not(missing), fine)));
         let is_bloop = one(BLOOP_WELL_FORMED, one(lower, x.clone()));
         and(ends, and(fit, and(is_bloop, whole)))
     });

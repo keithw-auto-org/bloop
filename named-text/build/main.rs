@@ -35,11 +35,11 @@ fn main() {
     let mut functions = helpers::Helpers::functions();
     let (lists, more) = list::generate(&mut d);
     functions.extend(more);
-    let (names, more) = names::generate(&mut d);
+    let (names, more) = names::generate(&mut d, &h, &lists);
     functions.extend(more);
     let (marks, more) = marks::generate(&mut d, &h, &names, &lists);
     functions.extend(more);
-    functions.extend(printer::generate(&mut d, &names, &lists, &marks));
+    functions.extend(printer::generate(&mut d, &names, &marks));
     functions.extend(parser::generate(&mut d, &h, &names, &lists, &marks));
     let own = bloop_raw_text::definitions().len();
     d.list.iter().enumerate().skip(own).for_each(|(n, command)| calls_itself_once(n as u32, command));

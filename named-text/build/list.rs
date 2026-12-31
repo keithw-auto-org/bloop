@@ -15,8 +15,10 @@ pub struct Lists {
     pub first: u32,
     rest: u32,
     item: u32,
-    table: u32,
+    table_for: u32,
     look_up: u32,
+    /// A bit for each item.
+    pub each: u32,
     /// Whether a number has no zeros at its end.
     pub plain: u32,
     /// Whether looking up each item gives its own number, so that all are different.
@@ -39,7 +41,7 @@ impl Lists {
 
     /// What `look_up` needs for a list.
     pub fn table(&self, list: Term) -> Term {
-        pair(one(self.table, list.clone()), list)
+        one(self.table_for, list)
     }
 
     /// The number of an item, after a 1, or nothing.
@@ -266,11 +268,12 @@ pub fn generate(d: &mut Defs) -> (Lists, Vec<(&'static str, u32)>) {
         let both = pair(one(table, x.clone()), x.clone());
         call(try_from, one(each, x), lit("0", both))
     });
-    let lists = Lists { first, rest, item, table, look_up, plain, all_different: try_all };
+    let table_for = d.unary(|x| pair(one(table, x.clone()), x));
+    let lists = Lists { first, rest, item, table_for, look_up, each, plain, all_different: try_all };
     let functions = vec![
         ("LIST_HALF", half), ("LIST_FIRST", first), ("LIST_ITEM", item), ("LIST_REST", rest),
         ("LIST_NTH", nth), ("DOUBLE", double), ("COUNT", count), ("PLAIN_NUMBER", plain), ("LIST_EACH", each),
-        ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_NARROW", narrow),
+        ("LIST_HASH", hash), ("LIST_BUILD", build), ("LIST_TABLE", table), ("LIST_TABLE_FOR", table_for), ("LIST_NARROW", narrow),
         ("LIST_NARROWED", narrowed), ("LIST_PICK", pick), ("LIST_LOOK_UP", look_up),
         ("LIST_INDEX", index), ("LIST_TRY_FROM", try_from), ("LIST_ALL_DIFFERENT", try_all),
     ];

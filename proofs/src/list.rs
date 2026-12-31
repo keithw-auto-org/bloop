@@ -4,7 +4,7 @@ use crate::strings::{Strings, and, app, inside_if, not, tagged, yes};
 use bloop::{Command, Tail, Term};
 use bloop_named_text::functions::*;
 use bloop_prove::*;
-use bloop_raw_text::functions::{EQUAL, SUCC, TAIL, UNPAIR};
+use bloop_raw_text::functions::{CODE, EQUAL, SUCC, TAIL, UNPAIR};
 
 /// The state of `half` at the start of an item, if that is kept, and if not.
 const KEPT: &str = "10000";
@@ -26,6 +26,13 @@ fn first(x: &Term) -> Term {
 pub fn prove() -> Vec<Command> {
     let mut p = Prover::new(bloop_named_text::definitions());
     let strings = Strings::new(&mut p);
+    theorems(&mut p, strings).iter().for_each(|t| p.qed(t));
+    p.finish(bloop_named_text::definitions().len()).program
+}
+
+/// What is proved about lists and tables: that `item` is right, that `look_up` is, that numbers
+/// come back, and that each name is fine if all are, for functions, theorems, and either.
+pub fn theorems(p: &mut Prover, strings: Strings) -> Vec<Thm> {
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
     let bits = |n: usize, width: usize| format!("{n:0width$b}");
     // The facts are about all states within an item. Any string says which one, by its first
@@ -36,10 +43,10 @@ pub fn prove() -> Vec<Command> {
     };
     // The first item of the kept half is that of the list. In an item, 3 bits say how much of a
     // group was read.
-    let at_half = states(&mut p, 3, &|n| lit(&format!("10{}", bits(n, 3)), &E));
-    let at_first = states(&mut p, 3, &|n| lit(&"1".repeat((8 - n) % 8), &E));
-    let next = states(&mut p, 3, &|n| lit(&bits((n + 1) % 8, 3), &E));
-    let inside = states(&mut p, 3, &|n| if n == 0 { E } else { lit("1", &E) });
+    let at_half = states(p, 3, &|n| lit(&format!("10{}", bits(n, 3)), &E));
+    let at_first = states(p, 3, &|n| lit(&"1".repeat((8 - n) % 8), &E));
+    let next = states(p, 3, &|n| lit(&bits((n + 1) % 8, 3), &E));
+    let inside = states(p, 3, &|n| if n == 0 { E } else { lit("1", &E) });
     let follow = p.define(|f| {
         let more = call(f, &V0, &one(next, &V1));
         let inside = one(inside, &V1);
@@ -48,22 +55,22 @@ pub fn prove() -> Vec<Command> {
     let l = call(LIST_FIRST, &call(LIST_HALF, &V0, &one(at_half, &V1)), &one(at_first, &V1));
     let r = call(LIST_FIRST, &V0, &one(at_first, &V1));
     let t = p.both(follow, &V1, &l, &r, &[(1, 3)]);
-    let first_of_half = at_start(&mut p, &t);
+    let first_of_half = at_start(p, &t);
     p.rule(first_of_half);
 
     // Without its first item, the kept half is the other half of the list without that. And the
     // other half is the kept one of the list without its first item. For these, a bit says if
     // the end of the item is read, and 3 more how much of a group.
     let next = [0, 1].map(|b| {
-        states(&mut p, 4, &|n| {
+        states(p, 4, &|n| {
             let (end, read) = if n % 8 == 0 { (1 - b, 0) } else { (n / 8, n % 8) };
             lit(&format!("{end}{}", bits((read + 1) % 8, 3)), &E)
         })
     });
-    let is_last = states(&mut p, 4, &|n| if n == 15 { lit("1", &E) } else { E });
-    let at_rest = states(&mut p, 4, &|n| lit(&bits(n, 4), &E));
+    let is_last = states(p, 4, &|n| if n == 15 { lit("1", &E) } else { E });
+    let at_rest = states(p, 4, &|n| lit(&bits(n, 4), &E));
     for (state, after) in [("1", DROPPED), ("0", KEPT)] {
-        let at_half = states(&mut p, 4, &|n| lit(&format!("{state}{}", bits(n, 4)), &E));
+        let at_half = states(p, 4, &|n| lit(&format!("{state}{}", bits(n, 4)), &E));
         let follow = p.define(|f| {
             let last = one(is_last, &V1);
             let step = |b: usize| {
@@ -76,7 +83,7 @@ pub fn prove() -> Vec<Command> {
         let l = if after == DROPPED { call(LIST_REST, &halved, &one(at_rest, &V1)) } else { halved };
         let r = half(&call(LIST_REST, &V0, &one(at_rest, &V1)), after);
         let t = p.both(follow, &V1, &l, &r, &[(1, 4)]);
-        let t = at_start(&mut p, &t);
+        let t = at_start(p, &t);
         p.rule(t);
     }
 
@@ -90,19 +97,22 @@ pub fn prove() -> Vec<Command> {
     );
     // The theorem: item number n is the one that counting to n gives.
     let item_is_nth = p.induct(LIST_ITEM, &V1, &call(LIST_NTH, &one(COUNT, &V0), &V1), &[]);
-    p.qed(&item_is_nth);
-    table(&mut p, strings);
-    let (among, found) = different(&mut p, strings);
-    let (add, counted) = counting(&mut p, strings);
-    let bits = exists(&mut p, strings, among, add);
+    let look_up = table(p, strings);
+    let (among, found) = different(p, strings);
+    let (add, counted) = counting(p, strings);
+    let bits = exists(p, strings, among, add);
     let item = [&item_is_nth, &found, &counted, &bits];
-    let t = numbers_come_back(&mut p, strings, among, item);
-    p.qed(&t);
-    p.finish(bloop_named_text::definitions().len()).program
+    let back = numbers_come_back(p, strings, among, item);
+    let mut all = vec![item_is_nth.clone(), look_up, back];
+    for (names, fine) in [(NAMES_ALL_FUNCTIONS, NAMES_FINE_FUNCTION), (NAMES_ALL_THEOREMS, NAMES_FINE_THEOREM), (NAMES_ALL, NAMES_FINE)] {
+        let t = each_item_is_fine(p, names, fine, &item_is_nth, &bits);
+        all.push(t);
+    }
+    all
 }
 
 /// Looking up a name in a table gives the same as going through the items.
-fn table(p: &mut Prover, s: Strings) {
+fn table(p: &mut Prover, s: Strings) -> Thm {
     let pair = |a: &Term, b: &Term| s.pair(a, b);
     // What comes after an index code.
     let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
@@ -236,7 +246,7 @@ fn table(p: &mut Prover, s: Strings) {
     let t = p.sym(&t);
     let t = p.trans(&is_found, &t);
     assert_eq!(*t.r, index);
-    p.qed(&t);
+    t
 }
 
 /// A fact about all states within an item, for its start.
@@ -542,4 +552,66 @@ fn numbers_come_back(p: &mut Prover, s: Strings, among: u32, known: [&Thm; 4]) -
     let to = p.sym(&to);
     let t = p.trans(&from, &t);
     p.trans(&t, &to)
+}
+
+/// If all items of a list are fine, each one is.
+fn each_item_is_fine(p: &mut Prover, all: u32, fine: u32, item_is_nth: &Thm, bits: &Thm) -> Thm {
+    // The function that goes over the list is right before the one that starts it.
+    let all_from = |x: &Term, list: &Term| call(all - 1, x, list);
+    let fine = |x: &Term| one(fine, x);
+    // How many there are doesn't matter, as long as there are enough: v0 and one more, and then
+    // v2. Those are the bits for a list that has an item number v0.
+    let Tail::Call(_, has_item, _) = &bits.l.tail else { unreachable!() };
+    let Tail::Call(_, _, enough) = &bits.r.tail else { unreachable!() };
+    let mut enough = enough.as_ref().clone();
+    enough.bits.remove(0);
+    let Tail::Call(append, ones, more) = &enough.tail else { unreachable!() };
+    let (ones, mut after) = (ones.as_ref().clone(), more.as_ref().clone());
+    after.bits.remove(0);
+    let Tail::Call(_, ones_of, _) = &ones.tail else { unreachable!() };
+    assert_eq!(**ones_of, V0);
+    // Here, v1 has those bits and then the list.
+    let (more, list) = (one(UNPAIR, &V1), one(AFTER_CODE, &V1));
+    let pair = |a: &Term, b: &Term| app(&one(CODE, a), &lit("0", b));
+    let first = one(LIST_FIRST, &list);
+    let f = p.define(|f| {
+        let step = and(&fine(&first), &call(f, &V0, &pair(&more, &rest(&list))));
+        [and(&fine(&first), &and(&all_from(&more, &rest(&list)), &yes())), step.clone(), step]
+    });
+    let given = all_from(&call(*append, &ones, &lit("1", &more)), &list);
+    // It doesn't matter if something is said twice.
+    p.prove_rule(&and(&V0, &and(&V1, &and(&V0, &V2))), &and(&V0, &and(&V1, &V2)), &[(0, 1)]);
+    let l = and(&given, &and(&fine(&call(LIST_NTH, &V0, &list)), &yes()));
+    let t = p.both(f, &V1, &l, &and(&given, &yes()), &[]);
+    let t = p.inst(&t, &[(1, pair(&after, &V1))]);
+    let t = p.simplify(&t);
+    // The list has that many, so it's about all of it.
+    let each = p.simp(&one(LIST_EACH, &V1)).r.as_ref().clone();
+    p.prove_rule(&one(TAIL, &and(&V0, &tagged(&V1))), &and(&V0, &V1), &[(0, 1)]);
+    let same = p.within(&one(TAIL, &HOLE), bits);
+    let same = p.simplify(&same);
+    let is_fine = fine(has_item);
+    let inside = |t: &Term| and(&all_from(&HOLE, &V1), t);
+    let from = inside_if(p, OR, has_item, &each, &enough, &same, &inside(&and(&is_fine, &yes())));
+    let to = inside_if(p, OR, has_item, &each, &enough, &same, &inside(&yes()));
+    let to = p.sym(&to);
+    let t = p.within(&and(has_item, &HOLE), &t);
+    let between = p.prove(&from.r, &t.l, &[]);
+    let t2 = p.trans(&from, &between);
+    let t2 = p.trans(&t2, &t);
+    let between = p.prove(&t.r, &to.l, &[]);
+    let t = p.trans(&t2, &between);
+    let t = p.trans(&t, &to);
+    // For item number n, that's the one that counting gives.
+    let t = p.inst(&t, &[(0, one(COUNT, &V0))]);
+    p.rule_back(item_is_nth);
+    let t = p.simplify(&t);
+    let (item, everything) = (call(LIST_ITEM, &V0, &V1), one(all, &V1));
+    p.prove_rule(&everything, &all_from(&one(LIST_EACH, &V1), &V1), &[(1, 1)]);
+    let when = |t: &Term| and(&item, &and(&everything, t));
+    let from = p.prove(&when(&and(&fine(&item), &yes())), &t.l, &[]);
+    let to = p.prove(&t.r, &when(&yes()), &[]);
+    let t = p.trans(&from, &t);
+    let t = p.trans(&t, &to);
+    t
 }

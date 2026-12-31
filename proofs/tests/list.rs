@@ -30,5 +30,14 @@ fn the_theorems() {
     let found = call(LIST_LOOK_UP, &item.0, &pair(&one(LIST_TABLE, &list), &list));
     let found = call(EQUAL, &found, &lit("1", &x));
     let comes_back = (when(&found), when(&lit("1", &E)));
-    assert_eq!(stated, [item, look_up, comes_back].map(|(l, r)| (show(&l), show(&r))));
+    // If all items are fine, item number x is, if there is one.
+    let fine = |all: u32, fine: u32| {
+        let when = |t: &Term| call(AND, &item.0, &call(AND, &one(all, &list), t));
+        let yes = lit("1", &E);
+        (when(&call(AND, &one(fine, &item.0), &yes)), when(&yes))
+    };
+    let functions = fine(NAMES_ALL_FUNCTIONS, NAMES_FINE_FUNCTION);
+    let theorems = fine(NAMES_ALL_THEOREMS, NAMES_FINE_THEOREM);
+    let either = fine(NAMES_ALL, NAMES_FINE);
+    assert_eq!(stated, [item, look_up, comes_back, functions, theorems, either].map(|(l, r)| (show(&l), show(&r))));
 }

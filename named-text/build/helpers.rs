@@ -67,7 +67,8 @@ pub fn bytes(text: &[u8]) -> String {
 pub struct Helpers {
     /// The first bits of x, as many as p has.
     pub take: u32,
-    insert: u32,
+    /// x with p after its first 0.
+    pub insert: u32,
 }
 
 impl Helpers {

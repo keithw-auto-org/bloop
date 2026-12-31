@@ -23,15 +23,15 @@ const IN_THEOREM: &str = "011";
 const IN_NUMBER: &str = "100";
 
 impl Marks {
-    /// A text with the names and numbers for its marks. `names` has those that are left to give,
-    /// up to `END`, and then those of all functions and theorems, as a pair.
-    pub fn put_in(&self, text: Term, names: Term) -> Term {
-        call(self.put_in, text, lit(&format!("{FIRST_BIT}{TEXT}0"), names))
+    /// A text with the names and numbers for its marks. `lists` has all names, and then those of
+    /// functions and those of theorems.
+    pub fn put_in(&self, text: Term, lists: Term) -> Term {
+        call(self.put_in, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
     }
 
-    /// Something for each mark that there is no name for.
-    pub fn missing(&self, text: Term, names: Term) -> Term {
-        call(self.missing, text, lit(&format!("{FIRST_BIT}{TEXT}0"), names))
+    /// Something for each mark that there is no name for, or whose number has zeros at its end.
+    pub fn missing(&self, text: Term, lists: Term) -> Term {
+        call(self.missing, text, lit(&format!("{FIRST_BIT}{TEXT}00"), lists))
     }
 
     /// A text with marks for its names and numbers. `tables` has those for looking up functions
@@ -58,14 +58,15 @@ const DIGITS: &str = "1010";
 pub fn generate(
     d: &mut Defs, h: &Helpers, names: &Names, lists: &Lists,
 ) -> (Marks, Vec<(&'static str, u32)>) {
-    // After the state comes the number so far, as an index code with the last bit first, and
-    // then the names.
+    // After the state come the number so far, with the last bit first, how many names were
+    // given, and the lists.
     let numeral = || call(REVAPP, part(V0), E);
-    let all = || names.rest(after(V0));
+    let (given, all) = (|| part(after(V0)), || after(after(V0)));
     let name = |state: &str| {
-        let list = if state == IN_THEOREM { after(all()) } else { part(all()) };
-        lists.item(numeral(), list)
+        let of = after(all());
+        lists.item(numeral(), if state == IN_THEOREM { after(of) } else { part(of) })
     };
+    let next_given = || lists.item(given(), part(all()));
     let next = |state: &str, c: Option<u8>| -> Term {
         let to = |state: &str, data: Term| lit(state, data);
         match (state, c) {
@@ -73,7 +74,7 @@ pub fn generate(
             (TEXT, Some(EQUATION)) => to(IN_EQUATION, V0),
             (TEXT, Some(THEOREM)) => to(IN_THEOREM, V0),
             (TEXT, Some(NUMBER)) => to(IN_NUMBER, V0),
-            (TEXT, Some(GIVEN)) => to(TEXT, lit("0", lists.rest(after(V0)))),
+            (TEXT, Some(GIVEN)) => to(TEXT, lit("0", pair(one(SUCC, given()), all()))),
             (TEXT, _) => to(TEXT, V0),
             (_, Some(BIT_0)) => to(state, lit("10", V0)),
             (_, Some(BIT_1)) => to(state, lit("11", V0)),
@@ -83,7 +84,7 @@ pub fn generate(
     let put_in = h.by_characters(d, 3, |state, c| {
         let out = match (state, c) {
             (TEXT, Some(CALL | EQUATION | THEOREM | NUMBER)) => E,
-            (TEXT, Some(GIVEN)) => names.spell(lists.first(after(V0))),
+            (TEXT, Some(GIVEN)) => names.spell(next_given()),
             (TEXT, _) => V1,
             (IN_NUMBER, Some(END)) => one(DECIMAL, numeral()),
             (_, Some(END)) => names.spell(name(state)),
@@ -91,46 +92,12 @@ pub fn generate(
         };
         (out, next(state, c))
     }, |_| E);
-    // This is for the proof, and isn't used otherwise: something for each mark that is a problem.
-    // Its state has the names after the number so far, as an index code as well, and then the
-    // tables for functions and theorems, as `take_out` has them.
-    let wrong = {
-        let names_here = || part(after(V0));
-        let tables = || after(after(V0));
-        let fine = |state: &str| {
-            let is_theorem = state == IN_THEOREM;
-            let all = || names.rest(names_here());
-            let list = if is_theorem { after(all()) } else { part(all()) };
-            let table = if is_theorem { after(tables()) } else { part(tables()) };
-            let name = || lists.item(numeral(), list.clone());
-            let found = call(EQUAL, lists.look_up(name(), table), lit("1", numeral()));
-            and(found, names.is_fine(!is_theorem, name()))
-        };
-        let given = || lists.first(names_here());
-        h.by_characters(d, 3, |state, c| {
-            let to = |state: &str, data: Term| lit(state, data);
-            let out = match (state, c) {
-                (TEXT, Some(GIVEN)) => {
-                    let (f, t) = (names.is_fine(true, given()), names.is_fine(false, given()));
-                    not(or(and(f, lit("1", E)), and(t, lit("1", E))))
-                }
-                (TEXT, _) => E,
-                (IN_NUMBER, Some(END)) => not(one(lists.plain, numeral())),
-                (_, Some(END)) => not(fine(state)),
-                _ => E,
-            };
-            let next = match (state, c) {
-                (TEXT, Some(GIVEN)) => to(TEXT, lit("0", pair(lists.rest(names_here()), tables()))),
-                (TEXT, _) | (_, Some(BIT_0 | BIT_1)) => next(state, c),
-                _ => to(TEXT, lit("0", after(V0))),
-            };
-            (out, next)
-        }, |_| E)
-    };
     let missing = h.by_characters(d, 3, |state, c| {
         let out = match (state, c) {
-            (TEXT | IN_NUMBER, _) => E,
-            (_, Some(END)) => not(name(state)),
+            (TEXT, Some(GIVEN)) => not(next_given()),
+            (TEXT, _) => E,
+            (IN_NUMBER, Some(END)) => not(one(lists.plain, numeral())),
+            (_, Some(END)) => not(and(one(lists.plain, numeral()), name(state))),
             _ => E,
         };
         (out, next(state, c))
@@ -192,7 +159,7 @@ pub fn generate(
     }, |_| E);
     let marks = Marks { put_in, missing, take_out };
     let functions = vec![
-        ("MARKS_PUT_IN", put_in), ("MARKS_MISSING", missing), ("MARKS_WRONG", wrong), ("MARKS_TAKE_OUT", take_out),
+        ("MARKS_PUT_IN", put_in), ("MARKS_MISSING", missing), ("MARKS_TAKE_OUT", take_out),
         ("MARKS_VALUE", value), ("MARKS_OF_NUMBER", as_marks),
     ];
     (marks, functions)

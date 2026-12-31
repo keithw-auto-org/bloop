@@ -157,17 +157,14 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let (ends, fit) = (at_start(COPY_ENDS, &program), call(EQUAL, &kinds, &commands));
     let bloop = one(bloop_raw_text::LAYER.well_formed, &one(NAMED_LOWER, &V0));
     let whole = {
-        let different = |f: u32| one(LIST_ALL_DIFFERENT, &one(f, &names));
         let has_end = after_names(&app(&V0, &lit("1", &E)));
         let good = call(NAMES_GOOD, &names, &lit("00", &E));
-        let different = and(&different(NAMES_OF_FUNCTIONS), &different(NAMES_OF_THEOREMS));
-        // There is a name for each number.
+        // There is a name for each number, and all lists of names are fine.
         let marked = call(NAMED_RUN, &after_names(&V0), &lit(CMD, &E));
         let of = |f: u32| one(f, &names);
-        let both = strings.pair(&of(NAMES_OF_FUNCTIONS), &of(NAMES_OF_THEOREMS));
-        let lists = lit("111111100000", &app(&names, &lit(END, &both)));
-        let missing = call(MARKS_MISSING, &marked, &lists);
-        and(&has_end, &and(&good, &and(&not(&missing), &different)))
+        let lists = strings.pair(&names, &strings.pair(&of(NAMES_OF_FUNCTIONS), &of(NAMES_OF_THEOREMS)));
+        let missing = call(MARKS_MISSING, &marked, &lit("1111111000000", &lists));
+        and(&has_end, &and(&good, &and(&not(&missing), &one(LISTS_ARE_FINE, &lists))))
     };
     let (others, whole) = (whole.clone(), and(&bloop, &whole));
     let when = |t: &Term| and(&ends, &and(&fit, &and(&whole, t)));
