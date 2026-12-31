@@ -7,7 +7,7 @@ const AND: u32 = 0;
 /// Two of the six equations of a layer, for named text.
 #[test]
 fn parsing_undoes_printing() {
-    let program = bloop_proofs::parsing::prove();
+    let program = bloop_proofs::named_text::parsing::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
         Command::Qed(_, l, r) => Some((show(l), show(r))),

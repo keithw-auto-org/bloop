@@ -1,5 +1,5 @@
 //! Lists that can be asked for item number n, and tables that have the number for an item.
-//! `proofs/src/list.rs` proves that these give the same as the simple ways to do it.
+//! `proofs/src/named_text/list.rs` proves that these give the same as the simple ways to do it.
 //!
 //! An item is made of groups of 8 bits. Each starts with a 1 and has 7 bits of the item, and
 //! 8 zeros end the item.

@@ -7,7 +7,7 @@ const AND: u32 = 0;
 /// The last of the six equations of a layer, for named text.
 #[test]
 fn the_canonical_version_is_well_formed() {
-    let program = bloop_proofs::canonical::prove();
+    let program = bloop_proofs::named_text::canonical::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
         Command::Qed(_, l, r) => Some((show(l), show(r))),

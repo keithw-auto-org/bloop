@@ -74,7 +74,7 @@ What people have to know about its functions, to know what a text means:
 | Function | What it does |
 | --- | --- |
 | `tokenize` | Leaves out comments. Each word is followed by one space, and each parenthesis is a word. A character that a comment can't have is kept, so that the text isn't valid. |
-| `print` | Writes the second part as words like that. This is like raw text, but for the rules above. Where a command gives a name, it writes the next one from the list. For function number 3, it writes the name of the fourth function in the list, and the same for theorems. |
+| `print` | Writes the second part as words like that, first with marks for names and numbers, and then with those put in. This is like raw text, but for the rules above. Where a command gives a name, it writes the next one from the list. For function number 3, it writes the name of the fourth function in the list, and the same for theorems. |
 | `lower` | Skips the names, and copies the second part without the bits for parentheses. |
 | `canonicalize` | Replaces the names by `f.0`, `f.1` and so on, and `t.0`, `t.1`, and makes the bits for parentheses 0. |
 
@@ -83,11 +83,17 @@ writes for each bit. `lower` and `canonicalize` follow the same table.
 
 Nobody has to know how the others work. `parse` finds the program for some words, and
 `lift` gives default names to a Bloop program. `well_formed` only accepts a program if
-`print` can write it, if its names are allowed and all different, and if there are as many
-as it gives.
 
-It isn't proved yet that these make a layer. Tests compare them with a simple version of
-named text in Rust, in `tests/model`.
+- it ends properly, and stands for a Bloop program,
+- its names fit its commands: there is one for each that gives a name, of the right kind and
+  in the same order,
+- all names are allowed, and those of functions are all different, and those of theorems,
+- and there is a name for each function and theorem that is used.
+
+It's proved that these make a layer (`proofs/src/named_text`). So a text that is accepted
+says exactly one program, whatever mistakes there may be in `parse` or `well_formed`. The
+proof doesn't say that every good text is accepted. For that, tests compare the functions
+with a simple version of named text in Rust, in `tests/model`.
 
 ## Looking up names
 
@@ -102,7 +108,7 @@ small library, `build/list.rs`, which other layers can use as well:
   the right next bit, 12 times. For the few that are left, it compares the items.
 
 These are fast because the evaluator remembers calls, so each half of a list is only made
-once. They are proved to give the same as the simple ways (`proofs/src/list.rs`): counting
+once. They are proved to give the same as the simple ways (`proofs/src/named_text/list.rs`): counting
 to item number n, and going through all items until one is right.
 
 ## Going over long strings

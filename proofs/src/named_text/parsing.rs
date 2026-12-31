@@ -1,6 +1,6 @@
 //! Parsing undoes printing, for named text.
 
-use crate::marks::{self, Gives, replace, same_conditions};
+use super::marks::{self, Gives, replace, same_conditions};
 use crate::strings::{Strings, and, app, inside_if, not, tagged};
 use bloop::{Command, Tail, Term};
 use bloop_named_text::functions::*;
@@ -160,12 +160,13 @@ impl Program {
     }
 }
 
-fn equations(p: &mut Prover, s: Strings) -> Vec<Thm> {
+/// Parsing undoes printing, and tokenizing leaves printed text alone.
+pub fn equations(p: &mut Prover, s: Strings) -> [Thm; 2] {
     let two_parts = p.with_local_rules(|p| has_two_parts(p, s));
     let gives = marks::commands(p);
     let [same_end, same_commands] = p.with_local_rules(|p| same_way(p, gives));
-    let structure = crate::structure::theorem(p, s);
-    let lists = p.with_local_rules(|p| crate::list::theorems(p, s));
+    let structure = super::structure::theorem(p, s);
+    let lists = p.with_local_rules(|p| super::list::theorems(p, s));
     let of_text = [Gives::Marks, Gives::Names, Gives::Text].map(|reads| {
         marks::theorem(p, s, reads, gives, &lists)
     });
@@ -262,7 +263,7 @@ fn equations(p: &mut Prover, s: Strings) -> Vec<Thm> {
     let tokenized = chain(p, &one(NAMED_TOKENIZE, &printed), &printed, &[
         (&tokens.0, &tokens.1, &tokens.2, &tokens.3),
     ]);
-    vec![undone, tokenized]
+    [undone, tokenized]
 }
 
 /// The printer's stack as the functions that copy bits have it. They don't know how many calls

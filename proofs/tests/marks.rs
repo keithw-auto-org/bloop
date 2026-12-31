@@ -11,7 +11,7 @@ const NOT: u32 = 54;
 /// nothing is wrong with its names and numbers.
 #[test]
 fn text_that_is_printed() {
-    let program = bloop_proofs::marks::prove();
+    let program = bloop_proofs::named_text::marks::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
         Command::Qed(_, l, r) => Some((show(l), show(r))),

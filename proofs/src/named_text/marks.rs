@@ -142,7 +142,7 @@ pub fn only_marks_matter(p: &mut Prover, s: Strings) -> Thm {
     p.with_local_rules(|p| {
         let f = p.define(|f| [V1, call(f, &V0, &V1), call(f, &V0, &V1)]);
         p.both_rule(f, &V1, &after(&s.pair(&V0, &V1)), &V1, &[]);
-        let plain = crate::parsing::plain_stack(p);
+        let plain = super::parsing::plain_stack(p);
         whole_text(p, s, &Reader::new(Gives::Text), 0, About::OnlyMarks(&plain))
     })
 }
@@ -152,7 +152,7 @@ pub fn prove() -> Vec<Command> {
     let mut p = Prover::new(definitions.clone());
     let s = Strings::new(&mut p);
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
-    let lists = p.with_local_rules(|p| crate::list::theorems(p, s));
+    let lists = p.with_local_rules(|p| super::list::theorems(p, s));
     let commands = commands(&mut p);
     for gives in [Gives::Marks, Gives::Names, Gives::Text] {
         let t = theorem(&mut p, s, gives, commands, &lists);

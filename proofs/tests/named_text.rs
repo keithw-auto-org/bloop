@@ -1,28 +1,43 @@
-use bloop::{Command, Term, check_commands};
-use bloop_named_text::functions::*;
-use bloop_prove::*;
+//! Named text as a layer that is proved right, and what it verifies.
 
-/// Named text isn't proved to be a layer yet. These are the equations so far, of the six.
+use bloop::{ProvedLayer, SAME, Wrong};
+use bloop_named_text::{LAYER, definitions, parse};
+use bloop_proofs::{named_text, proved_named_text_by};
+
+const ASSOCIATIVE: &str = include_str!("../../named-text/tests/examples/append_associative.txt");
+
 #[test]
-fn the_equations_so_far() {
-    let program = bloop_proofs::named_text::prove();
-    check_commands(program.clone()).unwrap();
-    let stated: Vec<_> = program.iter().filter_map(|command| match command {
-        Command::Qed(_, l, r) => Some((show(l), show(r))),
-        _ => None,
-    }).collect();
-    const AND: u32 = 0;
-    let of = |f: u32, x: &Term| one(f, x);
-    let when = |t: &Term| call(AND, &of(NAMED_WELL_FORMED, &V0), t);
-    let (lower, canonical) = (of(NAMED_LOWER, &V0), of(NAMED_CANONICALIZE, &V0));
-    let bloop = of(bloop_raw_text::LAYER.well_formed, &lower);
-    let equations = [
-        // Lowering ignores what canonicalize changes. That's true of any string.
-        (of(NAMED_LOWER, &canonical), lower.clone()),
-        // The canonical version of a program only depends on what it lowers to.
-        (when(&canonical), when(&of(NAMED_LIFT, &lower))),
-        // And that is a Bloop program.
-        (when(&call(AND, &bloop, &lit("1", &E))), when(&lit("1", &E))),
-    ];
-    assert_eq!(stated, equations.map(|(l, r)| (show(&l), show(&r))));
+fn named_text_is_a_layer() {
+    let proof = named_text::prove();
+    // It says what it has to, and nothing else.
+    bloop::check_claims(&named_text::claims(), proof.clone()).unwrap();
+    // Other functions, for which nothing like that is proved.
+    let mut other = LAYER;
+    other.parse = SAME;
+    assert!(ProvedLayer::new(other, definitions(), proof.clone()).is_err());
+
+    let mut named_text = proved_named_text_by(proof).unwrap();
+    // A text with its own proof, and one that only has claims.
+    let program = || parse(ASSOCIATIVE.as_bytes()).unwrap();
+    assert_eq!(named_text.check(ASSOCIATIVE.as_bytes()), Ok(()));
+    let claims = "
+        # Appending is associative.
+        define f.join v1 0.(f.join v0 v1) 1.(f.join v0 v1)
+        qed t.anything (f.join (f.join v0 v1) v2) (f.join v0 (f.join v1 v2))
+    ";
+    let wrong_name = claims.as_bytes();
+    // A theorem that isn't given has no number, so this isn't the text of any program.
+    assert_eq!(named_text.verify(wrong_name, program()), Err(Wrong::Text));
+    let claims = claims.replace("t.anything", "f.join@e").replace("(f.join (f.join v0 v1) v2)", "(f.join e v1)")
+        .replace("(f.join v0 (f.join v1 v2))", "v1");
+    let trivial = "define f.x v1 0.(f.x v0 v1) 1.(f.x v0 v1) qed f.x@e (f.x e v1) v1";
+    let proof = || parse(trivial.as_bytes()).unwrap();
+    assert_eq!(named_text.verify(claims.as_bytes(), proof()).unwrap(), proof());
+    // Something else, which happens to be false.
+    let wrong = claims.replace("(f.join e v1) v1", "(f.join e v1) v0");
+    assert!(matches!(named_text.verify(wrong.as_bytes(), proof()), Err(Wrong::Other(_))));
+    // Not named text.
+    for text in ["define f.a e e", "define f.a (e) e e", "define a e e e", "\0"] {
+        assert_eq!(named_text.check(text.as_bytes()), Err(Wrong::Text));
+    }
 }

@@ -1,9 +1,9 @@
 //! The canonical version of a well-formed program is well-formed: its default names pass all
 //! that is checked.
 
-use crate::marks::{self, replace};
+use super::marks::{self, replace};
 use crate::raw_text::numerals::Numerals;
-use crate::parsing::Program;
+use super::parsing::Program;
 use crate::strings::{Strings, and, app, inside_if, not, tagged, yes};
 use bloop::{Command, Tail, Term};
 use bloop_named_text::functions::*;
@@ -21,14 +21,19 @@ pub fn prove() -> Vec<Command> {
     let mut p = Prover::new(definitions.clone());
     let s = Strings::new(&mut p);
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
-    let known = p.with_local_rules(|p| crate::list::theorems(p, s));
-    let counting = p.with_local_rules(|p| crate::list::counting(p, s));
-    let padded = padded(&mut p);
+    let t = equation(&mut p, s);
+    p.qed(&t);
+    p.finish(definitions.len()).program
+}
+
+/// If a program is well-formed, its canonical version is.
+pub fn equation(p: &mut Prover, s: Strings) -> Thm {
+    let known = p.with_local_rules(|p| super::list::theorems(p, s));
+    let counting = p.with_local_rules(|p| super::list::counting(p, s));
+    let padded = padded(p);
     let fine = p.with_local_rules(|p| names_are_fine(p, s, padded));
     let numbers = p.with_local_rules(|p| names_give_numbers(p, s, padded));
-    let t = lists(&mut p, s, &known, &counting, numbers, &fine, padded);
-    t.iter().for_each(|t| p.qed(t));
-    p.finish(definitions.len()).program
+    lists(p, s, &known, &counting, numbers, &fine, padded)
 }
 
 /// A function that goes over a list of names, bit by bit. Its state has the place in a group of
@@ -84,7 +89,7 @@ fn states_out(copies: bool, bits: &str) -> Term {
 fn lists(
     p: &mut Prover, s: Strings, known: &[Thm], counting: &(u32, Thm), numbers: (u32, Vec<Thm>),
     fine: &[Thm], padded: (u32, u32),
-) -> Vec<Thm> {
+) -> Thm {
     let place = |n: usize| format!("{n:05b}");
     let later = |n: usize, more: &str| format!("{}{more}", place(n));
     let start = |f: u32, state: &str| (f, state.to_string());
@@ -183,8 +188,7 @@ fn lists(
     };
     let others = marks::OtherLists { from: &of_program, to: &of_canonical, known: &has };
     let none_missing = marks::none_missing(p, s, &others);
-    let equation = equation(p, s, &all, &none_missing);
-    vec![equation]
+    join(p, s, &all, &none_missing)
 }
 
 /// A default name as an item of a list: its kind, and its number as text.
@@ -1047,7 +1051,7 @@ fn has_names(
 }
 
 /// The equation: if a program is well-formed, its canonical version is.
-fn equation(p: &mut Prover, s: Strings, known: &[Thm], none_missing: &Thm) -> Thm {
+fn join(p: &mut Prover, s: Strings, known: &[Thm], none_missing: &Thm) -> Thm {
     let start = lit("10000000", &E);
     // The functions that copy bits don't look at whether a call has parentheses.
     let nothing = p.define(|f| [E, call(f, &V0, &V1), call(f, &V0, &V1)]);

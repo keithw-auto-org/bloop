@@ -1,4 +1,4 @@
-//! That named text is a layer. This isn't finished: it has the equations that are proved so far.
+//! What `lower`, `lift` and `canonicalize` have to do with each other.
 
 use crate::strings::{Strings, and, app, inside_if, not, tagged};
 use bloop::{Command, Term};
@@ -16,11 +16,18 @@ const CMD: &str = "10000000";
 pub fn prove() -> Vec<Command> {
     let definitions = bloop_named_text::definitions();
     let mut p = Prover::new(definitions.clone());
-    let strings = Strings::new(&mut p);
+    let s = Strings::new(&mut p);
     p.prove_rule(&call(OR, &V0, &E), &V0, &[(0, 1)]);
-    lowering(&mut p, strings);
-    lifting(&mut p, strings);
+    equations(&mut p, s).iter().for_each(|t| p.qed(t));
     p.finish(definitions.len()).program
+}
+
+/// Lowering ignores what `canonicalize` changes, which is `lift` after `lower`, and gives a
+/// Bloop program.
+pub fn equations(p: &mut Prover, s: Strings) -> [Thm; 3] {
+    let lowered = lowering(p, s);
+    let [lifted, bloop] = lifting(p, s);
+    [lowered, lifted, bloop]
 }
 
 fn after_names(x: &Term) -> Term {
@@ -28,7 +35,7 @@ fn after_names(x: &Term) -> Term {
 }
 
 /// lower (canonicalize P) = lower P.
-fn lowering(p: &mut Prover, strings: Strings) {
+fn lowering(p: &mut Prover, strings: Strings) -> Thm {
     // After a mistake, nothing comes any more.
     let nothing = p.define(|f| [E, call(f, &V0, &V1), call(f, &V0, &V1)]);
     for f in [COPY_LOWER, COPY_PLAIN, COPY_FLAGGED, COPY_KINDS] {
@@ -91,11 +98,11 @@ fn lowering(p: &mut Prover, strings: Strings) {
     p.prove_rule(&one(NAMED_CANONICALIZE, &V0), &app(&defaults, &lit(END, &program)), any);
     let lower = |x: &Term| one(NAMED_LOWER, x);
     let t = p.prove(&lower(&one(NAMED_CANONICALIZE, &V0)), &lower(&V0), &[]);
-    p.qed(&t);
+    t
 }
 
 /// canonicalize P = lift (lower P), if P is well-formed.
-fn lifting(p: &mut Prover, strings: Strings) {
+fn lifting(p: &mut Prover, strings: Strings) -> [Thm; 2] {
     // `lift` follows a program without the bits for parentheses. Its stack is the same as that
     // of the other functions, except right before such a bit: then it's past that already.
     let code = |name: &str| bloop_named_text::symbols::code(bloop_named_text::symbols::PRINTER, name);
@@ -198,7 +205,7 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let to = p.prove(&r, &when(&named(&commands, &flagged)), &[]);
     let to = p.sym(&to);
     let t = p.trans(&t, &to);
-    p.qed(&t);
+    let lifted = t;
 
     // well_formed (lower P) for Bloop, if P is well-formed. That's one of the things it checks.
     let yes = |t: &Term| and(t, &tagged(&E));
@@ -212,7 +219,7 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let to = p.sym(&to);
     let t = p.trans(&from, &t);
     let t = p.trans(&t, &to);
-    p.qed(&t);
+    [lifted, t]
 }
 
 fn same_flagged(lowered: &Term, start: &Term) -> Term {

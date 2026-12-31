@@ -8,7 +8,7 @@ const AND: u32 = 0;
 /// What is proved about lists and tables, in words that don't need the proof.
 #[test]
 fn the_theorems() {
-    let program = bloop_proofs::list::prove();
+    let program = bloop_proofs::named_text::list::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
         Command::Qed(_, l, r) => Some((show(l), show(r))),

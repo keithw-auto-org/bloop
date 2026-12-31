@@ -8,7 +8,7 @@ const AND: u32 = 0;
 /// The last pass of `parse` undoes the first one of `print`, if a program ends properly.
 #[test]
 fn reading_undoes_writing() {
-    let program = bloop_proofs::structure::prove();
+    let program = bloop_proofs::named_text::structure::prove();
     check_commands(program.clone()).unwrap();
     let stated: Vec<_> = program.iter().filter_map(|command| match command {
         Command::Qed(_, l, r) => Some((show(l), show(r))),

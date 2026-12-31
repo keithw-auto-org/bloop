@@ -11,12 +11,13 @@
 //!
 //! `check` is for a file with its own proof, and `verify` for one that may have none: the
 //! program, in the binary format, has to prove everything that the file states. `format`
-//! lays out a file nicely, and writes it back. `profile` shows how much work it is to read a file, and which functions do most of it. The other
-//! two convert between named text and the binary format. That doesn't have names, so
+//! lays out a file nicely, and writes it back. `profile` shows how much work it is to read a
+//! file, and which functions do most of it. The other two convert between named text and the binary format. That doesn't have names, so
 //! `to-text` gives default ones, and writes everything on one line.
 //!
-//! It isn't proved yet that named text is a layer. So if this accepts a file, the program
-//! that was checked is written like the file, but it isn't certain that no other is.
+//! This relies on named text being a layer, which is proved in `proofs`. So if it accepts a
+//! file, that is the text of exactly one program, and everything that this states is true.
+//! `bloop-proofs --named` does the same, and also checks that proof.
 
 use std::io::{self, Read, Write};
 use std::{env, fs, process::ExitCode};

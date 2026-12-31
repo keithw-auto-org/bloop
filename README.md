@@ -32,10 +32,9 @@ everything this states is true. The first layer is raw text, as in the example: 
 plainest way to write a Bloop program. [`spec/README.md`](spec/README.md) explains
 layers, and [`raw-text/lib/layer.md`](raw-text/lib/layer.md) this one.
 
-People rather write *named text*, which has names, comments and parentheses. Its
-functions work, but it isn't proved yet that they make a layer.
-[`named-text/lib/layer.md`](named-text/lib/layer.md) has its rules and an example. There's
-also a formatter for it.
+People rather write *named text*, which has names, comments and parentheses. It's a layer
+as well, and [`named-text/lib/layer.md`](named-text/lib/layer.md) has its rules and an
+example. There's also a formatter for it.
 
 ## Using it
 
@@ -63,9 +62,9 @@ cargo run --release -p bloop -- program.bin
 | `bloop` | The checker. It's linked with nothing but Rust's standard library |
 | `spec` | What Bloop is, formally, and a proof that its rules are sound |
 | `raw-text` | Raw text, the first layer: programs as text. Its functions are written in Bloop |
-| `named-text` | Named text: how people write programs, with names, comments and parentheses. It isn't proved to be a layer yet |
+| `named-text` | Named text: how people write programs, with names, comments and parentheses. It's the second layer on Bloop |
 | `prove` | A library for making proofs |
-| `proofs` | The proof in Bloop that raw text is a layer |
+| `proofs` | The proofs in Bloop that raw text and named text are layers |
 
 `cargo test` runs the tests. `cargo test --all` also checks the proofs about the
 checker, and needs Verus.
