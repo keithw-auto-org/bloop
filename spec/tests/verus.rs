@@ -76,14 +76,13 @@ fn the_proofs_assume_nothing() {
     unchecked.sort();
     // Most of these are hash tables, whose answers are checked: one `Finder` for the store,
     // and one for every `Table`. `Forgotten` and `Wanted` only have to do with how much is
-    // remembered, and which leaps are made, and `Steps` counts steps for people. So have `calls_itself_once`, `shares_nothing`,
-    // `strict` and `is_large` with speed and memory. If `roots`, `last_uses` or
-    // `no_longer_cited` were wrong, a later command would fail, or the program would stop.
-    // The others make the text of errors, or stop the program.
+    // remembered, and which leaps are made, and `Steps` counts steps for people. So have
+    // `own_calls`, `shares_nothing`, `strict` and `is_large` with speed and memory. If `roots`,
+    // `last_uses` or `no_longer_cited` were wrong, a later command would fail, or the program
+    // would stop. The others make the text of errors, or stop the program.
     assert_eq!(unchecked, [
         "fn add_all<K: Key>(&mut self, keys: &Vec<K>)",
         "fn at_command(i: usize, why: String) -> String",
-        "fn calls_itself_once(store: &Store, n: u32, steps: [Id; 2]) -> bool",
         "fn clear(&mut self)",
         "fn clear(&mut self)",
         "fn count(&self, f: u32)",
@@ -102,6 +101,7 @@ fn the_proofs_assume_nothing() {
         "fn new() -> Wanted",
         "fn no_longer_cited(command: &Command, number: usize, made: usize, last: &Vec<u32>) -> [Option<u32>; 4]",
         "fn no_such_claim(i: usize) -> String",
+        "fn own_calls(store: &Store, n: u32, steps: [Id; 2]) -> [usize; 2]",
         "fn roots(defs: &Vec<Def>, theorems: &Vec<Option<(Id, Id)>>, memo: &Memo) -> Vec<Id>",
         "fn see(&mut self, call: &Call) -> u32",
         "fn shares_nothing(store: &Store, t: Id) -> bool",

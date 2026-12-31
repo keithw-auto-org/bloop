@@ -175,19 +175,10 @@ fn copies(store: &Store, n: u32, step: Id, bit: bool) -> (r: bool)
     false
 }
 
-/// Whether leaps may help. How often does each step call its own function?
-/// Twice could be the same call twice, and a leap would double that for every
-/// bit.
+/// How often each step calls its own function, written out in full.
 #[verifier::external_body]
-fn calls_itself_once(store: &Store, n: u32, steps: [Id; 2]) -> bool {
-    let own = steps.map(|body| store.count_calls(body, n));
-    own.iter().all(|&n| n <= 1) && own.contains(&1)
-}
-
-/// `Plan::calls_twice` for `fN`.
-#[verifier::external_body]
-fn calls_itself_twice(store: &Store, n: u32, steps: [Id; 2]) -> bool {
-    steps.iter().any(|&body| store.count_calls(body, n) > 1)
+fn own_calls(store: &Store, n: u32, steps: [Id; 2]) -> [usize; 2] {
+    steps.map(|body| store.count_calls(body, n))
 }
 
 /// `Plan::strict` for `fN`. This may miss some steps, but is right about others.
@@ -380,7 +371,11 @@ impl Leaps {
             let (step0, step1) = (bodies[1], bodies[2]);
             // Whether it copies each bit, and does nothing else.
             let copies = copies(store, n as u32, step0, false) && copies(store, n as u32, step1, true);
-            let once = calls_itself_once(store, n as u32, [step0, step1]);
+            // Whether leaps may help. Two calls could be the same one twice, and a leap would
+            // double that for every bit.
+            let own = own_calls(store, n as u32, [step0, step1]);
+            let calls_twice = own[0] > 1 || own[1] > 1;
+            let once = !calls_twice && (own[0] == 1 || own[1] == 1);
             let shortest = if once && !copies { 0 } else { 2 };
             #[cfg(test)]
             let (shortest, copies) = if self.off { (2, false) } else { (shortest, copies) };
@@ -395,7 +390,7 @@ impl Leaps {
                 strict: strict(store, n as u32, bodies),
                 is_simple: store.fns(bodies[0]) == 0 && store.fns(bodies[1]) == 0
                     && store.fns(bodies[2]) == 0,
-                calls_twice: calls_itself_twice(store, n as u32, [step0, step1]),
+                calls_twice,
             });
             proof {
                 assert forall|k: int| 0 <= k < self.plans@.len() && (#[trigger] self.plans@[k]).copies
