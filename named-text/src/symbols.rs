@@ -10,7 +10,7 @@ pub const PRINTER: &[&str] = &[
     // Between commands, and one that starts with a 0 or a 1.
     "Cmd", "Cmd0", "Cmd1",
     // A term, and one that starts with a 0 or a 1. And the rest of one after some bits.
-    "Term", "Term0", "Term1", "Bit", "Rest", "Rest0", "Rest1",
+    "Term", "Term0", "Term1", "Bit", "Rest", "Rest0", "Rest1", "RestBit",
     // Whether a call has parentheses, at the start of a term or after some bits.
     "Paren", "RestParen",
     // An index, and one that has another bit. It's that of a variable, a function that is

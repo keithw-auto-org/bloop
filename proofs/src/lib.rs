@@ -4,6 +4,7 @@
 pub mod list;
 pub mod named_text;
 pub mod raw_text;
+pub mod structure;
 mod strings;
 
 use bloop::{Command, ProvedLayer, Result};

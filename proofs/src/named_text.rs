@@ -113,9 +113,11 @@ fn lifting(p: &mut Prover, strings: Strings) {
     let past = p.table(&rows(&|key, is| if is { call_of(&V0) } else { lit(key, &V0) }), &E);
     let pad = p.table(&rows(&|_, is| if is { lit("0", &E) } else { E }), &E);
     let past = |q: &Term| one(past, q);
-    let below = one(WAITING, &V0);
-    p.prove_rule(&past(&below), &below, &[(0, 7)]);
-    p.prove_rule(&one(pad, &below), &E, &[(0, 7)]);
+    for f in [WAITING, AT_COMMAND] {
+        let below = one(f, &V0);
+        p.prove_rule(&past(&below), &below, &[(0, 7)]);
+        p.prove_rule(&one(pad, &below), &E, &[(0, 7)]);
+    }
 
     // The kinds of its commands are the same with and without those bits.
     let lowered = call(COPY_LOWER, &V0, &V1);

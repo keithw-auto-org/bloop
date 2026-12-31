@@ -48,6 +48,10 @@ struct Printer {
     past: u32,
     /// A stack if what is on top can wait there, and otherwise a mistake.
     waiting: u32,
+    /// The same for between commands.
+    command: u32,
+    /// What is below something, if no call ends with that.
+    no_data: u32,
 }
 
 /// What can wait on the stack until what is above it ends.
@@ -71,21 +75,21 @@ impl Printer {
         let two = |b: bool, one: &str, zero: &str| becomes(b"", &[], if b { one } else { zero });
         match at {
             // Commands.
-            "Cmd" => becomes(b"", &[if b { "Cmd1" } else { "Cmd0" }], "Cmd"),
-            "Cmd0" if !b => becomes(&[b"define ", &[GIVEN][..], b" "].concat(), &["Term", "Term"], "Term"),
-            "Cmd0" => becomes(&[b"rewrite ", &[GIVEN][..], b" "].concat(), &["Fact", "PathS"], "How"),
+            "Cmd" => two(b, "Cmd1", "Cmd0"),
+            "Cmd0" if !b => becomes(&[b"define ", &[GIVEN][..], b" "].concat(), &["Term", "Term", "Term"], "Cmd"),
+            "Cmd0" => becomes(&[b"rewrite ", &[GIVEN][..], b" "].concat(), &["Fact", "PathS", "How"], "Cmd"),
             "Cmd1" if !b => {
-                let next = ["CallM", "Term", "Term", "Fact", "Fact"];
-                becomes(&[b"induct ", &[GIVEN][..], b" ", &[CALL]].concat(), &next, "Fact")
+                let next = ["CallM", "Term", "Term", "Fact", "Fact", "Fact"];
+                becomes(&[b"induct ", &[GIVEN][..], b" ", &[CALL]].concat(), &next, "Cmd")
             }
-            "Cmd1" => becomes(b"qed ", &["Eqn", "Term"], "Term"),
+            "Cmd1" => becomes(b"qed ", &["Eqn", "Term", "Term"], "Cmd"),
             // A term, and the rest of one after some bits.
             "Term" => two(b, "Term1", "Term0"),
             "Term0" => if b { becomes(b"", &[], "Bit") } else { self.ends(b"e ") },
             "Term1" => if b { becomes(b"", &[], "Paren") } else { becomes(&[b'v', NUMBER], &[], "VarM") },
-            "Bit" => becomes(digit, &[], "Rest"),
+            "Bit" | "RestBit" => becomes(digit, &[], "Rest"),
             "Rest" => two(b, "Rest1", "Rest0"),
-            "Rest0" => if b { becomes(b"", &[], "Bit") } else { self.ends(b" ") },
+            "Rest0" => if b { becomes(b"", &[], "RestBit") } else { self.ends(b" ") },
             "Rest1" => {
                 if b { becomes(b"", &[], "RestParen") } else { becomes(&[b'.', b'v', NUMBER], &[], "VarM") }
             }
@@ -114,7 +118,14 @@ impl Printer {
             "Path" => two(b, "Path1", "Path0"),
             "Path0" => if b { becomes(b"S", &[], "Path") } else { self.ends(b" ") },
             // The equation of a rewrite, if it has one.
-            "How" => if b { self.ends(b"") } else { becomes(b"", &[], "Eqn") },
+            "How" => {
+                if b {
+                    // Only another command can come after this, and no call ends with it.
+                    Rule { text: E, next: one(self.command, one(self.no_data, V0)) }
+                } else {
+                    becomes(b"", &[], "Eqn")
+                }
+            }
             // An index: whether another bit comes, that bit, and the end of it.
             _ => {
                 let (what, is_bit) = (&at[..at.len() - 1], at.ends_with('D'));
@@ -152,7 +163,11 @@ pub fn generate(
         Some(at) if WAITING.contains(&at) => lit(key, V0),
         _ => lit(MISTAKE, E),
     });
-    let p = Printer { close, past, waiting };
+    let command = d.table(WIDTH, E, |key| {
+        if key == code(PRINTER, "Cmd") { lit(key, V0) } else { lit(MISTAKE, E) }
+    });
+    let no_data = d.define(E, V0, E);
+    let p = Printer { close, past, waiting, command, no_data };
     // A table for a rule, and a function that follows it.
     let mut tables = Vec::new();
     let mut follow = |rule: &dyn Fn(&str, bool) -> Rule, writes: bool, end: Option<(String, Term, Term)>| {
@@ -181,6 +196,9 @@ pub fn generate(
     };
     // The first pass of `print`.
     let run = follow(&|at, b| p.rule(at, b), true, None);
+    // Whether that goes through a whole program.
+    let is_whole = || Some((stack(&["Cmd"]), lit("1", E), E));
+    let run_ends = follow(&|at, b| p.rule(at, b), false, is_whole());
     // What copies bits.
     let copy = |change: &'static dyn Fn(&str, bool) -> &'static str, has_flags: bool| {
         move |p: &Printer, at: &str, b: bool| {
@@ -210,8 +228,7 @@ pub fn generate(
     let copy_flagged = follow(&|at, b| flagged(&p, at, b), true, None);
     let copy_kinds = follow(&|at, b| kinds(&p, at, b), true, None);
     let copy_commands = follow(&|at, b| commands(&p, at, b), true, None);
-    let is_whole = Some((stack(&["Cmd"]), lit("1", E), E));
-    let copy_ends = follow(&|at, b| copies(&p, at, b, true), false, is_whole);
+    let copy_ends = follow(&|at, b| copies(&p, at, b, true), false, is_whole());
 
     // The functions of the layer. `print` needs the names that are left to give, up to `END`,
     // and then those of all functions and theorems, as a pair.
@@ -249,10 +266,12 @@ pub fn generate(
     });
     // Those of `copy_plain`: after `run` and `copy_lower`, it's the third one that writes.
     let (plain_say, plain_next) = tables[2];
+    let (run_say, run_next) = tables[0];
     let functions = vec![
         ("COPY_LOWER", copy_lower), ("COPY_PLAIN", copy_plain), ("COPY_FLAGGED", copy_flagged),
         ("COPY_PLAIN_SAY", plain_say), ("COPY_PLAIN_NEXT", plain_next), ("COPY_KINDS", copy_kinds), ("COPY_COMMANDS", copy_commands), ("COPY_ENDS", copy_ends),
-        ("WAITING", waiting), ("NAMED_RUN", run), ("NAMED_PRINT", print), ("NAMED_LOWER", lower),
+        ("WAITING", waiting), ("AT_COMMAND", command), ("PAST", past), ("CLOSE", close),
+        ("NO_DATA", no_data), ("RUN_SAY", run_say), ("RUN_NEXT", run_next), ("NAMED_RUN", run), ("RUN_ENDS", run_ends), ("NAMED_PRINT", print), ("NAMED_LOWER", lower),
         ("NAMED_CANONICALIZE", canonicalize), ("NAMED_LIFT", lift), ("NAMED_WELL_FORMED", well_formed),
     ];
     functions
